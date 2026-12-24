@@ -125,17 +125,27 @@ the chosen backup engine package, `libpq5`. Anything else is outside scope (C-3)
 open:
 
 - **An unknown lag is `null`, never 0.** A standby knows its lag only while its
-  receiver streams. `lagBytes` counts up to the position the primary last told
-  it. `lagMilliseconds` is an upper limit: the age of the last message once
-  everything reported is replayed, otherwise the age of the last commit it
-  replayed. A cut line therefore reads as a growing number, and as `null` once
-  PostgreSQL gives the connection up. Clocks that disagree (a negative age)
-  give `null` too.
-- **Both sides are read by themselves.** On the primary a follower's
-  `lagMilliseconds` is PostgreSQL's own `replay_lag`, which is `null` when
-  nothing was written for a while; `lastReplyAt` says how old the answer is.
-  Whether two servers belong together, and which finding follows, is decided by
-  the Control Plane from both readings, never by the agent.
+  receiver streams and has heard from the server it streams from (its upstream)
+  on this connection. PostgreSQL shows a receiver as streaming before that, with
+  the position of the connection before.
+- **`lagMilliseconds` of a standby is an estimate.** Once everything reported is
+  replayed it is the time since the last message, so an idle pair that is fine
+  shows up to half of `wal_sender_timeout` (30 s by default). While it is behind
+  it is the age of the last commit it replayed, so the first record after a
+  quiet night can show hours for a moment. That age compares the primary's clock
+  with the standby's and is wrong by their difference; a negative age is `null`.
+- **A cut line shows late.** `lagBytes` counts up to the last position reported
+  and stays as it was, 0 included, until PostgreSQL gives the connection up
+  (`wal_receiver_timeout`); `lagMilliseconds` grows meanwhile. On the
+  primary a follower's numbers stay too, until `wal_sender_timeout`. A reader
+  looks at `lastMessageAt` and `lastReplyAt` before it trusts a lag.
+- **Against the upstream, not the first primary.** A standby of a standby can
+  show 0 bytes while the server between them is cut off.
+- **Both sides are read by themselves.** A follower's `lagMilliseconds` on the
+  primary is PostgreSQL's own `replay_lag`, `null` when nothing was written for a
+  while; `lastReplyAt` is by the follower's clock. Whether two servers belong
+  together, and which finding follows, is decided by the Control Plane from both
+  readings, never by the agent.
 - **The timeline of a standby can be a moment behind** right after a promotion:
   its control file names the new one at the next restart point. Steps that
   depend on it read it differently (ADR-0043).

@@ -996,7 +996,7 @@ type CapReplicationInspectResultFollower struct {
 	LagBytes *int64 `json:"lagBytes"`
 	// PostgreSQL's replay_lag; null when nothing was measured of late.
 	LagMilliseconds *int64 `json:"lagMilliseconds"`
-	// RFC 3339, UTC (Z).
+	// The follower's clock. The lag is from then: judge this first.
 	LastReplyAt *string `json:"lastReplyAt"`
 	// Pattern: ^[0-9A-F]{1,8}\/[0-9A-F]{1,8}$
 	ReplayedLsn *string `json:"replayedLsn"`
@@ -1038,28 +1038,31 @@ type CapReplicationInspectResultSlot struct {
 // CapReplicationInspectResultStandby is part of an exponetdb.node/v1 message.
 // null on a primary.
 type CapReplicationInspectResultStandby struct {
-	// Up to reportedLsn; null unless the receiver streams.
+	// Up to reportedLsn; null unless a streaming upstream server has sent a
+	// message.
 	LagBytes *int64 `json:"lagBytes"`
-	// At most this much behind: the age of the last message once everything
-	// reported is replayed, otherwise the age of the last replayed commit. null
-	// when unknown.
+	// An estimate against the upstream server, which can itself be behind: the
+	// time since its last message once everything reported is replayed, otherwise
+	// the age of the last replayed commit by the primary's clock. null when
+	// unknown.
 	LagMilliseconds *int64 `json:"lagMilliseconds"`
 	// RFC 3339, UTC (Z).
 	LastReplayedCommitAt *string `json:"lastReplayedCommitAt"`
 	// Pattern: ^[0-9A-F]{1,8}\/[0-9A-F]{1,8}$
 	ReceivedLsn *string `json:"receivedLsn"`
-	// null: nothing is received from a primary.
-	Receiver           *CapReplicationInspectResultStandbyReceiver `json:"receiver"`
-	ReplayPaused       bool                                        `json:"replayPaused"`
-	UpstreamConfigured bool                                        `json:"upstreamConfigured"`
+	// null: no connection to an upstream server.
+	Receiver *CapReplicationInspectResultStandbyReceiver `json:"receiver"`
+	// A pause was asked for.
+	ReplayPaused       bool `json:"replayPaused"`
+	UpstreamConfigured bool `json:"upstreamConfigured"`
 }
 
 // CapReplicationInspectResultStandbyReceiver is part of an exponetdb.node/v1
-// message. null: nothing is received from a primary.
+// message. null: no connection to an upstream server.
 type CapReplicationInspectResultStandbyReceiver struct {
-	// RFC 3339, UTC (Z).
+	// null until the first message of this connection.
 	LastMessageAt *string `json:"lastMessageAt"`
-	// The primary's position as its last messages told it.
+	// The upstream server's position as its last message told it.
 	ReportedLsn *string `json:"reportedLsn"`
 	// A name read from PostgreSQL or the host.
 	Slot *string `json:"slot"`

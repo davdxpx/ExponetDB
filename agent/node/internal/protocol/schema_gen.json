@@ -3501,7 +3501,8 @@
                   {
                     "type": "null"
                   }
-                ]
+                ],
+                "description": "The follower's clock. The lag is from then: judge this first."
               },
               "replayedLsn": {
                 "anyOf": [
@@ -3750,7 +3751,7 @@
                       "type": "null"
                     }
                   ],
-                  "description": "Up to reportedLsn; null unless the receiver streams."
+                  "description": "Up to reportedLsn; null unless a streaming upstream server has sent a message."
                 },
                 "lagMilliseconds": {
                   "anyOf": [
@@ -3763,7 +3764,7 @@
                       "type": "null"
                     }
                   ],
-                  "description": "At most this much behind: the age of the last message once everything reported is replayed, otherwise the age of the last replayed commit. null when unknown."
+                  "description": "An estimate against the upstream server, which can itself be behind: the time since its last message once everything reported is replayed, otherwise the age of the last replayed commit by the primary's clock. null when unknown."
                 },
                 "lastReplayedCommitAt": {
                   "anyOf": [
@@ -3805,7 +3806,8 @@
                             {
                               "type": "null"
                             }
-                          ]
+                          ],
+                          "description": "null until the first message of this connection."
                         },
                         "reportedLsn": {
                           "anyOf": [
@@ -3817,7 +3819,7 @@
                               "type": "null"
                             }
                           ],
-                          "description": "The primary's position as its last messages told it."
+                          "description": "The upstream server's position as its last message told it."
                         },
                         "slot": {
                           "anyOf": [
@@ -3864,9 +3866,10 @@
                       "type": "null"
                     }
                   ],
-                  "description": "null: nothing is received from a primary."
+                  "description": "null: no connection to an upstream server."
                 },
                 "replayPaused": {
+                  "description": "A pause was asked for.",
                   "type": "boolean"
                 },
                 "upstreamConfigured": {

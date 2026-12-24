@@ -20,19 +20,21 @@ type replicationInspect struct{ clusterBound }
 // highest its control file names or its receiver got WAL on; the control file
 // can be a moment behind (replica.readState has the same rule).
 //
-// The lag of a standby is what it knows by itself. behind is false once it
-// replayed everything the primary had written at its last message, so it is at
-// most as old as that message. While it is behind, it is at most as old as the
-// last commit it replayed. Without a streaming receiver both numbers are
-// unknown, and null.
+// The lag of a standby is an estimate against the server it streams from: the
+// time since the last message once everything reported was replayed, otherwise
+// the age of the last commit it replayed. A receiver calls itself streaming
+// before the first message arrived, and still has the position of the
+// connection before then: both of its times are equal until that message
+// (replica.Follow has the same rule). Until then, and without a receiver, the
+// lag is unknown, and null.
 const memberSQL = `WITH here AS (
 	SELECT pg_catalog.pg_is_in_recovery() AS standby, pg_catalog.pg_last_wal_receive_lsn() AS received,
 		pg_catalog.pg_last_wal_replay_lsn() AS replayed, pg_catalog.pg_last_xact_replay_timestamp() AS committed
 ), receiver AS (
-	SELECT status, received_tli, slot_name, last_msg_receipt_time, latest_end_lsn,
-		GREATEST(flushed_lsn, written_lsn) > receive_start_lsn AS got_wal,
-		status = 'streaming' AND latest_end_lsn IS NOT NULL AS streams
-		FROM pg_catalog.pg_stat_wal_receiver
+	SELECT status, received_tli, slot_name, GREATEST(flushed_lsn, written_lsn) > receive_start_lsn AS got_wal,
+		CASE WHEN heard THEN last_msg_receipt_time END AS heard_at, CASE WHEN heard THEN latest_end_lsn END AS reported,
+		heard AND status = 'streaming' AS streams
+		FROM (SELECT *, last_msg_send_time IS DISTINCT FROM last_msg_receipt_time AS heard FROM pg_catalog.pg_stat_wal_receiver) w
 )
 SELECT h.standby, pg_catalog.clock_timestamp() AS read_at,
 	CASE WHEN h.standby THEN h.replayed ELSE pg_catalog.pg_current_wal_lsn() END::text AS position,
@@ -43,10 +45,10 @@ SELECT h.standby, pg_catalog.clock_timestamp() AS read_at,
 	h.received::text AS received, h.committed,
 	CASE WHEN h.standby THEN pg_catalog.pg_is_wal_replay_paused() END AS paused,
 	COALESCE(pg_catalog.current_setting('primary_conninfo', true), '') <> '' AS upstream,
-	r.status, r.received_tli, r.slot_name, r.last_msg_receipt_time, r.latest_end_lsn::text AS reported,
-	CASE WHEN r.streams THEN pg_catalog.pg_wal_lsn_diff(r.latest_end_lsn, h.replayed)::bigint END AS lag_bytes,
+	r.status, r.received_tli, r.slot_name, r.heard_at, r.reported::text AS reported,
+	CASE WHEN r.streams THEN pg_catalog.pg_wal_lsn_diff(r.reported, h.replayed)::bigint END AS lag_bytes,
 	CASE WHEN r.streams THEN round(extract(epoch FROM pg_catalog.clock_timestamp()
-		- CASE WHEN h.replayed >= r.latest_end_lsn THEN r.last_msg_receipt_time ELSE h.committed END) * 1000)::bigint END AS lag_ms
+		- CASE WHEN h.replayed >= r.reported THEN r.heard_at ELSE h.committed END) * 1000)::bigint END AS lag_ms
 	FROM here h LEFT JOIN receiver r ON true`
 
 // followersSQL reads the servers and programs that stream from this one. The
@@ -91,17 +93,25 @@ func (p replicationInspect) Run(ctx context.Context, job *verify.Job, run *agent
 		}
 		read[i] = rows.Each()
 	}
-	if len(read[0]) != 1 || len(read[3]) != 1 {
+	end, err := c.Query(ctx, `SELECT pg_catalog.pg_is_in_recovery() AS standby`)
+	if err != nil {
+		return nil, err
+	}
+	if len(read[0]) != 1 || len(read[3]) != 1 || len(end.Each()) != 1 {
 		return nil, errors.New("the server's replication state cannot be read")
 	}
 	m, set := read[0][0], read[3][0]
+	// The lists were read after the role: they belong to it only if it stayed.
+	if m.Bool("standby") != end.Each()[0].Bool("standby") {
+		return nil, errors.New("the server was promoted while it was read")
+	}
 	role, standby := "primary", any(nil)
 	if m.Bool("standby") {
 		role = "standby"
 		var receiver any
 		if !m.Null("status") {
 			receiver = obj("status", bound(m.Text("status"), 16), "timeline", intOrNil(m, "received_tli"), "slot", nameOrNil(m, "slot_name"),
-				"lastMessageAt", timeOrNil(m, "last_msg_receipt_time"), "reportedLsn", m.TextOrNil("reported"))
+				"lastMessageAt", timeOrNil(m, "heard_at"), "reportedLsn", m.TextOrNil("reported"))
 		}
 		standby = obj("upstreamConfigured", m.Bool("upstream"), "receiver", receiver, "receivedLsn", m.TextOrNil("received"),
 			"replayPaused", m.Bool("paused"), "lastReplayedCommitAt", timeOrNil(m, "committed"),

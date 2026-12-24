@@ -1172,22 +1172,25 @@ const ReplicationInspectResult = z
             status: untrustedText(16, 'pg_stat_wal_receiver.status'),
             timeline: TimelineSchema.nullable(),
             slot: NameText.nullable(),
-            lastMessageAt: TimestampSchema.nullable(),
+            lastMessageAt: TimestampSchema.nullable().meta({
+              description: 'null until the first message of this connection.',
+            }),
             reportedLsn: LsnSchema.nullable().meta({
-              description: "The primary's position as its last messages told it.",
+              description: "The upstream server's position as its last message told it.",
             }),
           })
           .nullable()
-          .meta({ description: 'null: nothing is received from a primary.' }),
+          .meta({ description: 'null: no connection to an upstream server.' }),
         receivedLsn: LsnSchema.nullable(),
-        replayPaused: z.boolean(),
+        replayPaused: z.boolean().meta({ description: 'A pause was asked for.' }),
         lastReplayedCommitAt: TimestampSchema.nullable(),
         lagBytes: BytesSchema.nullable().meta({
-          description: 'Up to reportedLsn; null unless the receiver streams.',
+          description:
+            'Up to reportedLsn; null unless a streaming upstream server has sent a message.',
         }),
         lagMilliseconds: CountSchema.nullable().meta({
           description:
-            'At most this much behind: the age of the last message once everything reported is replayed, otherwise the age of the last replayed commit. null when unknown.',
+            "An estimate against the upstream server, which can itself be behind: the time since its last message once everything reported is replayed, otherwise the age of the last replayed commit by the primary's clock. null when unknown.",
         }),
       })
       .nullable()
@@ -1200,7 +1203,9 @@ const ReplicationInspectResult = z
           state: untrustedText(16, 'pg_stat_replication.state').nullable(),
           syncState: untrustedText(16, 'pg_stat_replication.sync_state').nullable(),
           replayedLsn: LsnSchema.nullable(),
-          lastReplyAt: TimestampSchema.nullable(),
+          lastReplyAt: TimestampSchema.nullable().meta({
+            description: "The follower's clock. The lag is from then: judge this first.",
+          }),
           lagBytes: BytesSchema.nullable(),
           lagMilliseconds: CountSchema.nullable().meta({
             description: "PostgreSQL's replay_lag; null when nothing was measured of late.",

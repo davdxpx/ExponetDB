@@ -4,6 +4,8 @@ package capabilities
 
 import (
 	"fmt"
+	"io"
+	"net"
 	"os"
 	"os/exec"
 	"os/user"
@@ -96,6 +98,7 @@ func TestReplicationInspect(t *testing.T) {
 				h.sql(`SELECT pg_catalog.pg_drop_replication_slot($1)`, s)
 			}
 			h.sql(`DROP TABLE IF EXISTS public.exdb_it_replication`)
+			h.sql(`DROP ROLE IF EXISTS exdb_it_replicator`)
 		})
 		info, err := os.Stat(h.in.DataDirectory)
 		if err != nil {
@@ -123,12 +126,11 @@ func TestReplicationInspect(t *testing.T) {
 		s.eventually("the standby follows", func() bool {
 			member = s.must("replication.inspect@1", args)
 			st := sub(member, "standby")
-			return text(sub(st, "receiver"), "status") == "streaming" && number(st, "lagBytes") == 0 &&
-				s.sql(`SELECT pg_catalog.to_regclass('public.exdb_it_replication') IS NOT NULL`)[0] == "t"
+			return text(sub(st, "receiver"), "status") == "streaming" && number(st, "lagBytes") == 0 && !isNull(st, "lastReplayedCommitAt")
 		})
 		st := sub(member, "standby")
 		if text(member, "role") != "standby" || number(member, "timeline") != 1 || !boolOf(st, "upstreamConfigured") ||
-			text(sub(st, "receiver"), "slot") != slot || number(st, "lagMilliseconds") < 0 || isNull(st, "lastReplayedCommitAt") {
+			text(sub(st, "receiver"), "slot") != slot || number(st, "lagMilliseconds") < 0 {
 			t.Fatalf("%s", mustJSON(member))
 		}
 		if got := mustJSON(member); strings.Contains(got, h.in.SocketDirectory) || strings.Contains(got, "application") {
@@ -177,6 +179,37 @@ func TestReplicationInspect(t *testing.T) {
 			return !boolOf(mine, "active") && boolOf(mine, "physical") && number(mine, "retainedBytes") >= 0
 		})
 
+		// Back over a slow line: PostgreSQL calls the receiver streaming before the
+		// first message, with the position of the connection before. Nothing may
+		// read as "not behind" while the row is missing.
+		h.sql(`CREATE ROLE exdb_it_replicator LOGIN REPLICATION PASSWORD 'exdb-it-only'`)
+		s.eventually("the last write before the cut is replayed", func() bool {
+			return s.sql(`SELECT count(*) FROM public.exdb_it_replication`)[0] == "1000"
+		})
+		h.sql(`INSERT INTO public.exdb_it_replication VALUES (0)`)
+		s.sql(fmt.Sprintf(`ALTER SYSTEM SET primary_conninfo = 'host=127.0.0.1 port=%d user=exdb_it_replicator password=exdb-it-only sslmode=disable gssencmode=disable'`,
+			slowLine(t, h.in.Port)))
+		s.sql(`SELECT pg_catalog.pg_reload_conf()`)
+		unknown := 0
+		s.eventually("the standby follows over the slow line", func() bool {
+			member = s.must("replication.inspect@1", args)
+			st = sub(member, "standby")
+			// Read after the member: missing now is missing then.
+			if s.sql(`SELECT count(*) FROM public.exdb_it_replication WHERE n = 0`)[0] == "1" {
+				return number(st, "lagBytes") == 0
+			}
+			if number(st, "lagBytes") == 0 {
+				t.Fatalf("a standby that misses a row says it is not behind: %s", mustJSON(st))
+			}
+			if !isNull(st, "receiver") && isNull(st, "lagBytes") && isNull(st, "lagMilliseconds") && isNull(sub(st, "receiver"), "lastMessageAt") {
+				unknown++
+			}
+			return false
+		})
+		if unknown == 0 {
+			t.Fatal("no reading fell between the connection and its first message")
+		}
+
 		// Promoted: a primary on the next timeline.
 		if s.sql(`SELECT pg_catalog.pg_promote()`)[0] != "t" {
 			t.Fatal("not promoted")
@@ -186,6 +219,45 @@ func TestReplicationInspect(t *testing.T) {
 			t.Fatalf("%s", mustJSON(promoted))
 		}
 	})
+}
+
+// slowLine passes connections on to a local port and holds every answer back.
+func slowLine(t *testing.T, port int) int {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+	go func() {
+		for {
+			from, err := l.Accept()
+			if err != nil {
+				return
+			}
+			to, err := net.Dial("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+			if err != nil {
+				_ = from.Close()
+				continue
+			}
+			go func() {
+				defer to.Close()
+				_, _ = io.Copy(to, from)
+			}()
+			go func() {
+				defer from.Close()
+				buf := make([]byte, 1<<16)
+				for {
+					n, err := to.Read(buf)
+					time.Sleep(200 * time.Millisecond)
+					if _, werr := from.Write(buf[:n]); err != nil || werr != nil {
+						return
+					}
+				}
+			}()
+		}
+	}()
+	return l.Addr().(*net.TCPAddr).Port
 }
 
 func (h *harness) eventually(what string, ok func() bool) {
