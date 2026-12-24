@@ -6,6 +6,8 @@ import type { ReactNode } from 'react'
 import { useApi } from '../../lib/api/context.tsx'
 import { type MessageKey, t } from '../../lib/i18n/i18n.ts'
 import { withNodes } from '../../lib/i18n/with-nodes.tsx'
+import { isIdentityId } from '../access/keys.ts'
+import { identityQuery } from '../access/people-keys.ts'
 import { stateTextKey } from '../changes/model.ts'
 import {
   clusterQuery,
@@ -21,12 +23,12 @@ import { type SubjectNames, type TitleRefs, titleOf, titleSubjectKind } from './
  * The head of the plan page and the operation page: the title that says what
  * happens (the kind in words and its subject, the subject's name as untrusted
  * text), the plan state as a badge, the expiry countdown and who created it
- * through which interface. The names of a server, a cluster or a node's
+ * through which interface. The names of a server, a cluster, a person or a node's
  * server are read from the registry once (no polling); until then, and when
  * the read fails, the title names the subject by its ID.
  */
 
-/** The names a title needs, read once from the registry (servers, clusters, nodes). */
+/** The names a title needs, read once from the registry (servers, clusters, nodes, people). */
 export function useSubjectNames(kind: string, refs: TitleRefs): SubjectNames {
   const { client } = useApi()
   const subject = titleSubjectKind(kind)
@@ -51,7 +53,16 @@ export function useSubjectNames(kind: string, refs: TitleRefs): SubjectNames {
     enabled: subject === 'cluster' && isClusterId(refs.clusterId),
     refetchInterval: false,
   })
+  const identityId = refs.identityId ?? ''
+  const identityRead = useQuery({
+    ...identityQuery(client, identityId),
+    enabled: subject === 'identity' && isIdentityId(identityId),
+    refetchInterval: false,
+  })
+  const person = identityRead.data
   return {
+    // As the plan's own sentence names them.
+    identityName: person?.displayName ?? person?.email ?? person?.label,
     serverName: serverRead.data?.displayName,
     clusterName: clusterRead.data?.displayName,
   }
@@ -88,6 +99,17 @@ export function KindTitle({
     <span data-title-key={spec.key}>
       {withNodes(t(spec.key, spec.count === undefined ? {} : { count: spec.count }), {
         ...(subject === undefined ? {} : { subject }),
+        ...(spec.role === undefined
+          ? {}
+          : {
+              role: (
+                <UntrustedName
+                  name={spec.role}
+                  label={t('plans.title.role')}
+                  expandable={expandable}
+                />
+              ),
+            }),
         ...(spec.kind === undefined
           ? {}
           : {

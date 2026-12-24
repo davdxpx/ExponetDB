@@ -56,7 +56,7 @@ import {
   OperationStateBadge,
 } from '../plans/plan-heading.tsx'
 import { confirmFactsOf, isOperationId, isPlanId, planPath } from '../plans/plan-model.ts'
-import { migrationCountOf, serverIdOf } from '../plans/plan-title.ts'
+import { accessRefsOf, migrationCountOf, serverIdOf } from '../plans/plan-title.ts'
 import { sqlstateMeaning } from '../plans/sqlstate.ts'
 import { planBundlesOf } from '../plans/stored-files.tsx'
 import { targetHrefOf, targetPathParts } from '../targets/model.ts'
@@ -377,6 +377,7 @@ function OperationHeader({
                   clusterId: operation.subject.clusterId,
                   nodeId: operation.subject.nodeId,
                   serverId: serverIdOf(plan?.change?.content),
+                  ...accessRefsOf(plan?.change),
                 }}
                 migrationCount={
                   operation.kind !== 'migration.apply'

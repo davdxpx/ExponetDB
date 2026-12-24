@@ -8,19 +8,26 @@ import type { MessageKey } from '../../lib/i18n/i18n.ts'
  * here decides anything: an unknown kind gets the generic "Run <kind>".
  */
 
-/** What a kind's title names: a target by path, a cluster, a server, a node, or nothing. */
-export type TitleSubjectKind = 'target' | 'cluster' | 'server' | 'node' | 'none'
+/** What a kind's title names: a target by path, a cluster, a server, a node, a person or service account, or nothing. */
+export type TitleSubjectKind = 'target' | 'cluster' | 'server' | 'node' | 'identity' | 'none'
 
 interface KindTitle {
   readonly key: MessageKey
   readonly subject: TitleSubjectKind
   /** Node kinds: the sentence with the node's ID when the server's name is not known. */
   readonly byId?: MessageKey
+  /** Identity kinds: the sentence that names whom, for a read that says it. */
+  readonly named?: MessageKey
 }
 
 const target = (key: MessageKey): KindTitle => ({ key, subject: 'target' })
 const cluster = (key: MessageKey): KindTitle => ({ key, subject: 'cluster' })
 const none = (key: MessageKey): KindTitle => ({ key, subject: 'none' })
+const identity = (key: MessageKey, named: MessageKey): KindTitle => ({
+  key,
+  subject: 'identity',
+  named,
+})
 const node = (key: MessageKey, byId: MessageKey): KindTitle => ({ key, subject: 'node', byId })
 
 /** The kinds of plans and operations of the contract, by their title sentence. */
@@ -76,11 +83,23 @@ export const KIND_TITLES: Readonly<Record<string, KindTitle>> = {
   'backup.verify': none('plans.title.backup.verify'),
   'operation.force_release': none('plans.title.operation.force_release'),
   'migration.revisions.purge': none('plans.title.migration.revisions.purge'),
-  'access.role_binding.create': none('plans.title.access.role_binding.create'),
-  'access.role_binding.delete': none('plans.title.access.role_binding.delete'),
+  'access.role_binding.create': identity(
+    'plans.title.access.role_binding.create',
+    'plans.title.access.role_binding.create.named',
+  ),
+  'access.role_binding.delete': identity(
+    'plans.title.access.role_binding.delete',
+    'plans.title.access.role_binding.delete.named',
+  ),
   'access.policy_settings.update': none('plans.title.access.policy_settings.update'),
-  'access.identity.enable': none('plans.title.access.identity.enable'),
-  'access.identity.erase': none('plans.title.access.identity.erase'),
+  'access.identity.enable': identity(
+    'plans.title.access.identity.enable',
+    'plans.title.access.identity.enable.named',
+  ),
+  'access.identity.erase': identity(
+    'plans.title.access.identity.erase',
+    'plans.title.access.identity.erase.named',
+  ),
   'notify.channel.create': none('plans.title.notify.channel.create'),
   'notify.channel.change': none('plans.title.notify.channel.change'),
   'registry.product.create': none('plans.title.registry.product.create'),
@@ -124,10 +143,43 @@ export interface TitleRefs {
   readonly nodeId: string | null
   /** A node plan names its server in its change (`change.content.serverId`). */
   readonly serverId: string | null
+  /** An access plan names whom it is about, and which role, in its change. */
+  readonly identityId?: string | null
+  readonly roleId?: string | null
 }
 
 const ULID = '[0-7][0-9A-HJKMNP-TV-Z]{25}'
 const SERVER_ID = new RegExp(`^srv_${ULID}$`)
+const IDENTITY_ID = new RegExp(`^idn_${ULID}$`)
+
+function fieldsOf(value: unknown): Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {}
+}
+
+/**
+ * Whom an access plan is about and which role it gives or takes: the change names the person;
+ * the plan that takes a role away names the binding, whose role is in what the plan found before.
+ */
+export function accessRefsOf(change: unknown): Pick<TitleRefs, 'identityId' | 'roleId'> {
+  const content = fieldsOf(fieldsOf(change)['content'])
+  const { identityId, bindingId } = content
+  const before = fieldsOf(fieldsOf(change)['analysis'])['before']
+  const binding = (Array.isArray(before) ? before : [])
+    .map(fieldsOf)
+    .find((b) => bindingId !== undefined && b['bindingId'] === bindingId)
+  const roleId = content['roleId'] ?? binding?.['roleId']
+  return {
+    identityId: typeof identityId === 'string' && IDENTITY_ID.test(identityId) ? identityId : null,
+    roleId: typeof roleId === 'string' && roleId !== '' ? roleId : null,
+  }
+}
+
+/** Whether the change says that it reaches production (`analysis.coversProduction`): a role given everywhere does. */
+export function coversProduction(change: unknown): boolean {
+  return fieldsOf(fieldsOf(change)['analysis'])['coversProduction'] === true
+}
 
 /** The server a plan's change names (`change.content.serverId`), when it is a server id. */
 export function serverIdOf(content: unknown): string | null {
@@ -158,6 +210,8 @@ export interface TitleSpec {
   readonly count?: number
   /** `undefined`: the sentence has no subject. */
   readonly subject?: TitleSubject
+  /** What fills `{role}`: untrusted text. */
+  readonly role?: string
   /** The kind as the server sent it, for the generic sentence. */
   readonly kind?: string
 }
@@ -166,6 +220,7 @@ export interface TitleSpec {
 export interface SubjectNames {
   readonly serverName?: string | undefined
   readonly clusterName?: string | undefined
+  readonly identityName?: string | undefined
 }
 
 function nonEmpty(value: string | null | undefined): value is string {
@@ -204,6 +259,22 @@ export function titleOf(
   switch (entry.subject) {
     case 'none':
       return { key: entry.key }
+    case 'identity': {
+      // The operations read names neither: the title then says the kind only, as does a plan
+      // that gives or takes a role it does not name.
+      const { identityId, roleId } = refs
+      const role = kind.startsWith('access.role_binding.')
+      if (entry.named === undefined || !nonEmpty(identityId) || (role && !nonEmpty(roleId))) {
+        return { key: entry.key }
+      }
+      return {
+        key: entry.named,
+        subject: nonEmpty(names.identityName)
+          ? { kind: 'name', text: names.identityName }
+          : { kind: 'id', text: identityId },
+        ...(role && nonEmpty(roleId) ? { role: roleId } : {}),
+      }
+    }
     case 'target': {
       const subject: TitleSubject = nonEmpty(refs.targetPath)
         ? { kind: 'name', text: refs.targetPath }

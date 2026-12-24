@@ -1002,9 +1002,10 @@ in `apps/web/src/features/plans/` (`plan-page.tsx`, `plan-heading.tsx`,
 1. **Header.** The title says what happens, from the plan's kind and its
    subject, in catalog sentences: "Apply 2 migrations to
    shop/platform/production", "Enroll a node on server tour host", "Suspend
-   writes to shop/platform/staging". The subject is the target path, or the
-   registry name of the server or cluster (a node plan names its node's
-   server), as untrusted text (C-26); while a name is not read, or its read
+   writes to shop/platform/staging", "Give Ada the role viewer". The subject is
+   the target path, or the registry name of the server or cluster (a node plan
+   names its node's server), or the person or service account of an access
+   plan, as untrusted text (C-26); while a name is not read, or its read
    failed, the title names the subject by its ID. Under the title: the plan
    state as a badge (for a used plan, the state of its operation, such as
    "Awaiting approval"), the expiry countdown, and who created it through

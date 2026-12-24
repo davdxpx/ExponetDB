@@ -81,7 +81,7 @@ import {
   requirementsOf,
   rulesOf,
 } from './plan-model.ts'
-import { migrationCountOf, serverIdOf, type TitleRefs } from './plan-title.ts'
+import { accessRefsOf, migrationCountOf, serverIdOf, type TitleRefs } from './plan-title.ts'
 import {
   limitText,
   type PlanExecution,
@@ -363,6 +363,7 @@ function titleRefsOf(plan: PlanSource): TitleRefs {
     clusterId: plan.subject.clusterId,
     nodeId: plan.subject.nodeId,
     serverId: serverIdOf(plan.change?.content),
+    ...accessRefsOf(plan.change),
   }
 }
 

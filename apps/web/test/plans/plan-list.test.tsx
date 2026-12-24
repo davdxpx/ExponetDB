@@ -191,6 +191,53 @@ describe('the plan list: filters and paging', () => {
     expect(screen.getByLabelText('State')).toBeDisabled()
   })
 
+  it('says who gets which role, by name once read', async () => {
+    const world = new World()
+    const person = 'idn_01M4S9000000000000000000AH'
+    world.identities.set(person, { id: person, displayName: `Ada${BIDI}`, label: 'human #2' })
+    const change = {
+      content: { identityId: person, roleId: 'viewer' },
+      analysis: { coversProduction: true },
+    }
+    const subject = {
+      targetId: null,
+      targetPath: null,
+      clusterId: null,
+      nodeId: null,
+      tier: null,
+    }
+    world.plans.set(PLAN, hostilePlan({ kind: 'access.role_binding.create', change, subject }))
+    mountApp('/changes/plans', world)
+    const link = await screen.findByRole('link', { name: /^Give Ada.* the role viewer$/ })
+    expect(link.textContent).not.toContain(BIDI)
+    // The role reaches production, though the plan has no target whose tier could say so.
+    expect(link.closest('li')?.querySelector('[data-tier="production"]')).not.toBeNull()
+    // Without the right to read people the plan still says whom, by id.
+    cleanup()
+    world.identities.clear()
+    mountApp('/changes/plans', world)
+    expect(
+      await screen.findByRole('link', { name: `Give ${person} the role viewer` }),
+    ).toBeInTheDocument()
+  })
+
+  it('says who loses which role; somebody without a name by the label, a role as inert text', async () => {
+    const world = new World()
+    const person = 'idn_01M4S9000000000000000000AH'
+    world.identities.set(person, { id: person, displayName: null, email: null, label: 'human #7' })
+    const change = {
+      content: { identityId: person, bindingId: 'rlb_1' },
+      analysis: { before: [{ bindingId: 'rlb_1', roleId: `owner${BIDI}` }] },
+    }
+    world.plans.set(PLAN, hostilePlan({ kind: 'access.role_binding.delete', change }))
+    mountApp('/changes/plans', world)
+    const link = await screen.findByRole('link', {
+      name: /^Remove the role owner.* from human #7$/,
+    })
+    expect(link.textContent).not.toContain(BIDI)
+    expect(within(link).queryByRole('button')).toBeNull()
+  })
+
   it('names only the kind when the read does not carry the server of a plan', async () => {
     const world = new World()
     world.listedOperations = [

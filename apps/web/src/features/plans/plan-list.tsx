@@ -36,7 +36,14 @@ import {
 } from './list-model.ts'
 import { KindTitle, PlanStateBadge } from './plan-heading.tsx'
 import { planPath } from './plan-model.ts'
-import { migrationCountOf, serverIdOf, type TitleRefs, titleSubjectKind } from './plan-title.ts'
+import {
+  accessRefsOf,
+  coversProduction,
+  migrationCountOf,
+  serverIdOf,
+  type TitleRefs,
+  titleSubjectKind,
+} from './plan-title.ts'
 
 const STATE_TEXT: Readonly<Record<string, MessageKey>> = {
   active: 'plans.state.active',
@@ -295,9 +302,14 @@ function planRow(plan: PlanRead): Row {
     planId: plan.id,
     kind: plan.kind,
     planClass: plan.class,
-    refs: { ...refsOf(plan.subject), serverId: serverIdOf(plan.change?.content) },
+    refs: {
+      ...refsOf(plan.subject),
+      serverId: serverIdOf(plan.change?.content),
+      ...accessRefsOf(plan.change),
+    },
     migrationCount: migrationCountOf(plan.change?.content),
-    tier: plan.subject.tier,
+    // A role is given on a scope, not on one target: the plan says whether production is in it.
+    tier: plan.subject.tier ?? (coversProduction(plan.change) ? 'prod' : null),
     state: () => <PlanStateBadge state={plan.state} />,
     createdAt: plan.createdAt,
   }

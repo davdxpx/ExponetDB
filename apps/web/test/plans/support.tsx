@@ -79,9 +79,10 @@ export class World {
   readonly planPages = new Map<string, { items: PlanRead[]; nextCursor: string | null }>()
   /** What `GET /operations` answers (the plan list's "Awaiting approval" view). */
   listedOperations: OperationRead[] = []
-  /** Registry records the page reads for a title (`GET /servers/{id}`, `/clusters/{id}`, `/nodes/{id}`). */
+  /** Registry records the page reads for a title (`GET /servers/{id}`, `/clusters/{id}`, `/nodes/{id}`, `/identities/{id}`). */
   readonly servers = new Map<string, unknown>()
   readonly clusters = new Map<string, unknown>()
+  readonly identities = new Map<string, unknown>()
   readonly nodes = new Map<string, unknown>()
   /** Stored bundles by `<projectId>/<migrationId>`. */
   readonly bundles = new Map<string, unknown>()
@@ -303,10 +304,16 @@ export function answer(world: World, sent: Sent): Response {
     const operation = world.operations.get(decodeURIComponent(m[1] ?? ''))
     return operation === undefined ? NOT_FOUND('OPERATION_NOT_FOUND') : json(200, operation)
   }
-  m = /^\/api\/v1\/(servers|clusters|nodes)\/([^/]+)$/.exec(p)
+  m = /^\/api\/v1\/(servers|clusters|nodes|identities)\/([^/]+)$/.exec(p)
   if (m !== null && method === 'GET') {
     const table =
-      m[1] === 'servers' ? world.servers : m[1] === 'clusters' ? world.clusters : world.nodes
+      m[1] === 'servers'
+        ? world.servers
+        : m[1] === 'clusters'
+          ? world.clusters
+          : m[1] === 'nodes'
+            ? world.nodes
+            : world.identities
     const record = table.get(decodeURIComponent(m[2] ?? ''))
     return record === undefined ? NOT_FOUND() : json(200, record)
   }

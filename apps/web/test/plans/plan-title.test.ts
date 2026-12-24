@@ -1,6 +1,7 @@
 import { ACTIONS } from '@exponetdb/contracts'
 import { describe, expect, it } from 'vitest'
 import {
+  accessRefsOf,
   KIND_TITLES,
   migrationCountOf,
   serverIdOf,
@@ -16,6 +17,7 @@ const NONE: TitleRefs = {
   nodeId: null,
   serverId: null,
 }
+const PERSON = 'idn_01M4S9000000000000000000AH'
 const SERVER = 'srv_01M4S9000000000000000000AK'
 const NODE = 'nod_01M4S9000000000000000000AN'
 const CLUSTER = 'cls_01M4S9000000000000000000AF'
@@ -31,7 +33,11 @@ describe('the title of a plan', () => {
       expect(Object.hasOwn(en, entry.key), entry.key).toBe(true)
       if (entry.byId !== undefined) expect(Object.hasOwn(en, entry.byId), entry.byId).toBe(true)
       // A sentence that names a subject has a place for it.
-      expect(en[entry.key].includes('{subject}'), entry.key).toBe(entry.subject !== 'none')
+      // An identity has two sentences: one names whom, one is for a read that does not say.
+      const names = entry.subject !== 'none' && entry.subject !== 'identity'
+      expect(en[entry.key].includes('{subject}'), entry.key).toBe(names)
+      expect(entry.named !== undefined, entry.key).toBe(entry.subject === 'identity')
+      if (entry.named !== undefined) expect(en[entry.named]).toContain('{subject}')
     }
   })
 
@@ -107,6 +113,51 @@ describe('the title of a plan', () => {
       kind: 'id',
       text: CLUSTER,
     })
+  })
+
+  it('says whom an access plan is about and which role, or the kind only', () => {
+    const refs = { ...NONE, identityId: PERSON, roleId: 'viewer' }
+    expect(titleOf('access.role_binding.create', refs, { identityName: 'Ada' })).toEqual({
+      key: 'plans.title.access.role_binding.create.named',
+      subject: { kind: 'name', text: 'Ada' },
+      role: 'viewer',
+    })
+    expect(titleOf('access.role_binding.delete', refs, {})).toEqual({
+      key: 'plans.title.access.role_binding.delete.named',
+      subject: { kind: 'id', text: PERSON },
+      role: 'viewer',
+    })
+    expect(titleOf('access.identity.erase', refs, {})).toEqual({
+      key: 'plans.title.access.identity.erase.named',
+      subject: { kind: 'id', text: PERSON },
+    })
+    const noRole = { ...refs, roleId: null }
+    for (const known of [NONE, noRole, { ...refs, identityId: null }]) {
+      expect(titleOf('access.role_binding.create', known, {})).toEqual({
+        key: 'plans.title.access.role_binding.create',
+      })
+    }
+  })
+
+  it('reads the person and the role from an access change; the role that goes from what was before', () => {
+    expect(accessRefsOf({ content: { identityId: PERSON, roleId: 'viewer' } })).toEqual({
+      identityId: PERSON,
+      roleId: 'viewer',
+    })
+    const before = [
+      { bindingId: 'rlb_other', roleId: 'owner' },
+      null,
+      { bindingId: 'rlb_this', roleId: 'operator' },
+    ]
+    const content = { identityId: PERSON, bindingId: 'rlb_this' }
+    expect(accessRefsOf({ content, analysis: { before } }).roleId).toBe('operator')
+    expect(accessRefsOf({ content, analysis: { before: [before[0]] } }).roleId).toBeNull()
+    expect(accessRefsOf({ content: {}, analysis: { before: [{ roleId: 'owner' }] } }).roleId).toBe(
+      null,
+    )
+    for (const hostile of [null, undefined, 'x', { content: { identityId: 'idn_../x' } }]) {
+      expect(accessRefsOf(hostile)).toEqual({ identityId: null, roleId: null })
+    }
   })
 
   it('reads the server and the migration count from a change, and nothing else', () => {
