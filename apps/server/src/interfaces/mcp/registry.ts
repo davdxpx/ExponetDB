@@ -33,6 +33,7 @@ import { preparedRestore } from './prepared-restore.ts'
 import type { RequestStateBinding, RequestStateCodec } from './request-state.ts'
 import { escapeValue, renderError, renderText, toolError } from './results.ts'
 import {
+  agentLockGraph,
   blockingFindingRules,
   deniedPlanLines,
   type LastRuns,
@@ -367,7 +368,7 @@ export const BINDINGS: { readonly [N in ToolName]?: Binding<N> } = {
       application: a.application,
       limit: a.limit,
     }),
-  locks_list: (app, caller, a) => app.registry.locks(caller, a.target),
+  locks_list: async (app, caller, a) => agentLockGraph(await app.registry.locks(caller, a.target)),
   // Wave 9 Part B: the performance reads (the REST routes' use cases).
   query_stats: (app, caller, a) =>
     app.performance.queryStats(caller, a.target, {

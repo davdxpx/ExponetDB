@@ -6,7 +6,7 @@ import { t } from '../../lib/i18n/i18n.ts'
 import { classifyFailure } from '../../lib/query/errors.ts'
 import { toReadable } from '../../lib/query/readable.ts'
 import { isTargetPath } from '../target/params.ts'
-import { hasServerFilter, type ServerFilter } from './model.ts'
+import { hasServerFilter, type ServerFilter, withPreparedWaits } from './model.ts'
 
 /**
  * Reads of the Connections and Locks pages. Sessions and the lock graph are
@@ -88,7 +88,10 @@ export function sessionsQuery(client: ApiClient, path: string, options: Sessions
 export function locksQuery(client: ApiClient, path: string, options: { live?: boolean } = {}) {
   return queryOptions({
     queryKey: connectionKeys.locks(path),
-    queryFn: ({ signal }) => client.operation('getLockGraph', { params: { target: path }, signal }),
+    queryFn: async ({ signal }) =>
+      withPreparedWaits(
+        await client.operation('getLockGraph', { params: { target: path }, signal }),
+      ),
     enabled: isTargetPath(path),
     refetchInterval: pollWhen(options.live ?? true),
     ...pausable(options.live ?? true),

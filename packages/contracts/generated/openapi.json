@@ -13594,6 +13594,69 @@
             "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
             "type": "string"
           },
+          "preparedTransactionWaits": {
+            "description": "Waits behind a prepared transaction, which belongs to no session; left out when there are none. A wait that sessions block too is also in waits.",
+            "items": {
+              "properties": {
+                "exponetdbOperationId": {
+                  "anyOf": [
+                    {
+                      "description": "op_ id (ULID).",
+                      "pattern": "^op_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "lockMode": {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                "relation": {
+                  "anyOf": [
+                    {
+                      "description": "Relation name.",
+                      "maxLength": 127,
+                      "type": "string",
+                      "x-untrusted": true
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "waitingPid": {
+                  "maximum": 9007199254740991,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "waitingSince": {
+                  "anyOf": [
+                    {
+                      "description": "RFC 3339, UTC (Z).",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "waitingPid",
+                "lockMode",
+                "relation",
+                "waitingSince",
+                "exponetdbOperationId"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "source": {
             "description": "live, sampled, cached, agent_reported or inferred.",
             "maxLength": 64,

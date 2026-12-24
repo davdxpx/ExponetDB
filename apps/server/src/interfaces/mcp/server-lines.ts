@@ -1,5 +1,7 @@
 import {
+  type LockGraph,
   MCP_TOOLS,
+  type McpLockGraph,
   RECOVERY_NOT_ACTIVATED,
   recoveryNotActivated,
   type Scope,
@@ -512,20 +514,38 @@ function migrationStatusLines(value: Json, lastRuns: LastRuns): string[] {
 const LOCKS_NEXT =
   'This is the moment of the call only: past waits are not kept. If something is slow now, look at sessions_list and call again while it is slow.'
 
+/** The lock graph as `locks_list` answers it: the waits behind a prepared transaction by pid only. */
+export function agentLockGraph(graph: LockGraph): McpLockGraph {
+  const { preparedTransactionWaits, ...rest } = graph
+  return preparedTransactionWaits === undefined
+    ? rest
+    : { ...rest, preparedTransactionWaiters: preparedTransactionWaits.map((w) => w.waitingPid) }
+}
+
 function locksLines(value: Json): string[] {
   const waits = records(value['waits'])
-  if (waits.length === 0) {
-    return [`No session is seen waiting for the lock of another session right now. ${LOCKS_NEXT}`]
-  }
   const pids = (v: unknown) =>
     Array.isArray(v) ? v.map(count).filter((n): n is number => n !== undefined) : []
-  const waiting = new Set(waits.map((w) => count(w['waitingPid'])))
+  const behind = pids(value['preparedTransactionWaiters'])
+  const waiting = new Set([...waits.map((w) => count(w['waitingPid'])), ...behind])
+  if (waiting.size === 0) {
+    return [`No session is seen waiting for the lock of another session right now. ${LOCKS_NEXT}`]
+  }
+  const cut = value['truncated'] === true
+  const seen = `${cut ? 'At least ' : ''}${waiting.size} session(s) wait for a lock.`
+  const lines =
+    behind.length === 0
+      ? []
+      : [
+          `preparedTransactionWaiters[] names ${behind.length} session(s) that wait for a prepared transaction: it belongs to no session, so sessions_list does not show it and ending a session does not help. Tell your human: pg_prepared_xacts lists it with its database and owner; connected to that database as that owner or a superuser, COMMIT PREPARED or ROLLBACK PREPARED finishes it.`,
+        ]
   // The start of a chain: it blocks others and waits for nobody.
   const roots = [...new Set(waits.flatMap((w) => pids(w['blockingPids'])))].filter(
     (p) => !waiting.has(p),
   )
+  // Every chain starts at a prepared transaction: there is no session to end.
+  if (behind.length > 0 && roots.length === 0) return [seen, ...lines]
   // Of a cut list the start is not known: the session that seems to block may wait itself.
-  const cut = value['truncated'] === true
   const start =
     cut || roots.length === 0
       ? 'waits[] names who waits for whom.'
@@ -534,7 +554,8 @@ function locksLines(value: Json): string[] {
     ? ' A wait without a relation is mostly one for the end of another transaction, as when an index is built CONCURRENTLY.'
     : ''
   return [
-    `${cut ? 'At least ' : ''}${waits.length} session(s) wait for a lock. ${start} No tool here ends a session of the database: tell your human the pid. The owner of that session commits or closes it; otherwise a database administrator ends it (pg_terminate_backend). If sessions_list shows an exponetdbOperationId for it, it is a running operation: leave it and read operation_get.${noTable}`,
+    `${seen} ${start} No tool here ends a session of the database: tell your human the pid. The owner of that session commits or closes it; otherwise a database administrator ends it (pg_terminate_backend). If sessions_list shows an exponetdbOperationId for it, it is a running operation: leave it and read operation_get.${noTable}`,
+    ...lines,
   ]
 }
 

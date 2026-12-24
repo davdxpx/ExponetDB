@@ -215,6 +215,7 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
         withHealthCondition(server, async () => {
           const holder = await superuserClient(server, db)
           const waiter = await superuserClient(server, db)
+          const late = await superuserClient(server, db)
           let observer: TargetSession | undefined
           try {
             await holder.query("SET application_name = 'holder'")
@@ -223,6 +224,11 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
             await waiter.query("SET application_name = 'waiter'")
             await waiter.query('BEGIN')
             const waiting = waiter.query('UPDATE public.locked SET id = id').catch(() => undefined)
+            // Its statement runs as long as the other's wait, but it has waited for a few seconds only.
+            await late.query("SET application_name = 'late'")
+            const lateWait = late
+              .query('DO $$ BEGIN PERFORM pg_sleep(8); UPDATE public.locked SET id = id; END $$')
+              .catch(() => undefined)
             await new Promise((r) => setTimeout(r, 11_000))
             observer = await open(server, db, 'observer')
             const a = await readActivity(observer)
@@ -230,14 +236,17 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
             expect(a.idleInTransactionLong.some((n) => n.applicationName === 'holder')).toBe(true)
             const wait = a.lockWaits.find((n) => n.applicationName === 'waiter')
             expect(wait?.blockedBy).toContain(holderPid)
+            expect(a.lockWaits.some((n) => n.applicationName === 'late')).toBe(false)
             expect(a.clientBackends).toBeGreaterThanOrEqual(2)
             expect(a.xidAge).toBeGreaterThan(0)
             await holder.query('ROLLBACK')
             await waiting
             await waiter.query('ROLLBACK')
+            await lateWait
           } finally {
             await observer?.close()
             await holder.end()
+            await late.end()
             await waiter.end()
           }
         }),
@@ -260,7 +269,7 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
                    CASE WHEN n % 2 = 0 THEN $2::text END AS wait_event_type,
                    CASE WHEN n % 2 = 0 THEN $3::text END AS wait_event,
                    pg_catalog.clock_timestamp() - interval '2 minutes' AS query_start,
-                   120::bigint AS query_age, 120::bigint AS state_age
+                   120::bigint AS query_age, 120::bigint AS state_age, NULL::bigint AS wait_age
               FROM pg_catalog.generate_series(1, 60) n
           ), ${ACTIVITY_NOTES}
           SELECT (SELECT count(*) FROM notes WHERE rank <= 50) AS listed,

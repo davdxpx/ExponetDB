@@ -175,3 +175,6 @@ protects them against the base commit from the merge of
   (`MIGRATION_STATEMENT_FORBIDDEN` or `VERIFY_CONSTRUCT_UNSUPPORTED`,
   [`../04-migrations/verification.md` §4.2](../04-migrations/verification.md#42-admission-plan-time));
   the pin `"2"` is added by hand, `"1"` is untouched.
+  Version `4` of `locks_list` gains the optional output field
+  `preparedTransactionWaiters`: the processes that wait for a prepared
+  transaction, which has no process itself. `blockingPids` holds processes only, as before.

@@ -23,6 +23,7 @@ import {
   type LockGraph,
   orderSessions,
   ownership,
+  PREPARED_TRANSACTION,
   type Session,
   type SessionList,
   type SessionOrder,
@@ -294,6 +295,7 @@ function SessionRow(
   const kind = stateOf(session)
   const [icon, tint] = MARKS[kind]
   const facts = blockingFacts(props.locks, session.pid)
+  const processes = facts.blockedBy.filter((pid) => pid !== PREPARED_TRANSACTION)
   const age = sessionAgeMs(session)
   const state = stateLabel(kind)
   const highlighted = props.highlight === session.pid
@@ -348,10 +350,13 @@ function SessionRow(
                 label={t('connections.column.state')}
               />
             ) : null}
-            {facts.blockedBy.length === 0 ? null : (
+            {processes.length === 0 ? null : (
               <span className="font-medium text-foreground">
-                {t('connections.blocking.blockedBy', { pids: facts.blockedBy.join(', ') })}
+                {t('connections.blocking.blockedBy', { pids: processes.join(', ') })}
               </span>
+            )}
+            {processes.length === facts.blockedBy.length ? null : (
+              <span className="font-medium text-foreground">{t('locks.prepared.blockedBy')}</span>
             )}
             {facts.blocks === 0 ? null : (
               <span className="font-medium text-foreground">

@@ -105,26 +105,28 @@ const SHAPES: Record<string, { scopes: Scope[]; tiers: Tier[] }> = {
 // pending[].givenUp.
 // Re-pinned 2026-12-23 (texts only): plan_apply at 10 names migration_resume_plan, sql_query at 5 the
 // schema a table needs; shorter texts of audit_search 7, bundle_ingest 4, query_stats 4 and sql_cancel 4.
+// Re-pinned 2026-12-24: locks_list at toolVersion 4, waits behind a prepared transaction in a
+// field of their own; every list holds it.
 const PINNED: Record<string, { tools: number; digest: string }> = {
   'baseline, nonprod': {
     tools: 20,
-    digest: 'sha256:311c00de3f19c1b1de104905f23dbe419769229e6e502010507403ad0c3873fd',
+    digest: 'sha256:c7de9069fc29e7f94b7115008ddff8329de839957ca147637633061916dfbae1',
   },
   'every read, nonprod': {
     tools: 25,
-    digest: 'sha256:75080d31fe060118d9ee577aa61956f17554fbb011839d31e67494dd70570a0b',
+    digest: 'sha256:416867420361515b7ba06443ecab4eb404a5bf07fd85d9a13157f66d93b22b84',
   },
   'agent, nonprod': {
     tools: 32,
-    digest: 'sha256:93d5906e13a3557d29b212c09dbd458bd7a1e089365ea04eccccc9a0e47b141d',
+    digest: 'sha256:7b3f2476122c6dc94ce5e39d6b3827eebd022bcf1cddc617989ac7b53e7f67e9',
   },
   'agent, both tiers': {
     tools: 35,
-    digest: 'sha256:ad83ed7e14016dd2cc44271e4062781c6ef0589961533bf2cb47eb4e1ff0f466',
+    digest: 'sha256:d869d544997911265329839e03f5f0d8f6d4fd3e63d5cdea2e4d7dea4b233a1d',
   },
   'data reader, nonprod': {
     tools: 28,
-    digest: 'sha256:7d7da5ff42644f17abdb0a6c70f7e494b5f6e7d740140bed8e6ab294a88f59d3',
+    digest: 'sha256:030599c77b28f70985f8c3f505f66053ab7d2687ea049edbfb3d723eaa8f2eb0',
   },
 }
 

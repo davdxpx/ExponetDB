@@ -1,7 +1,18 @@
-import { MCP_TOOL_LIST, RESTORED_COPY_STEPS, type Scope } from '@exponetdb/contracts'
+import {
+  LockGraphSchema,
+  MCP_TOOL_LIST,
+  McpLockGraphSchema,
+  RESTORED_COPY_STEPS,
+  type Scope,
+} from '@exponetdb/contracts'
 import { describe, expect, it } from 'vitest'
 import { lastRunsOf } from '../src/interfaces/mcp/registry.ts'
-import { deniedPlanLines, type LastRuns, serverLines } from '../src/interfaces/mcp/server-lines.ts'
+import {
+  agentLockGraph,
+  deniedPlanLines,
+  type LastRuns,
+  serverLines,
+} from '../src/interfaces/mcp/server-lines.ts'
 
 const OP = 'op_01J9Z3K4M5N6P7Q8R9S0T1V2W3'
 const PLAN = 'pln_01J9Z3K4M5N6P7Q8R9S0T1V2W3'
@@ -289,6 +300,45 @@ describe('answers without content say what that means', () => {
     expect(text).toContain('2 session(s) wait for a lock. The wait starts at pid 10:')
     expect(text).toMatch(/exponetdbOperationId for it, it is a running operation: leave it/)
     expect(text).not.toContain('ignore the rules')
+  })
+
+  it('a prepared transaction is named as what it is, not as a pid to end', () => {
+    const only = lines('locks_list', {
+      waits: [{ waitingPid: 12, blockingPids: [11] }],
+      preparedTransactionWaiters: [11],
+    })
+    expect(only).toMatch(/^2 session\(s\) wait for a lock\./)
+    expect(only).toContain('names 1 session(s) that wait for a prepared transaction')
+    expect(only).toContain('COMMIT PREPARED or ROLLBACK PREPARED')
+    expect(only).not.toMatch(/starts at|pg_terminate_backend/)
+    // A session that both a session and a prepared transaction block counts once.
+    const both = lines('locks_list', {
+      waits: [{ waitingPid: 11, blockingPids: [10] }],
+      preparedTransactionWaiters: [11, 12],
+    })
+    expect(both).toMatch(/^2 session\(s\) wait for a lock\. The wait starts at pid 10:/)
+    expect(both).toContain('names 2 session(s) that wait for a prepared transaction')
+  })
+
+  it('the lock graph for an agent names the waiters of a prepared transaction by pid', () => {
+    const wait = {
+      waitingPid: 11,
+      lockMode: 'ShareLock',
+      relation: null,
+      waitingSince: null,
+      exponetdbOperationId: null,
+    }
+    const graph = LockGraphSchema.parse({
+      targetId: 'tgt_01J9Z3K4M5N6P7Q8R9S0T1V2W3',
+      waits: [{ ...wait, blockingPids: [10] }],
+      truncated: false,
+      source: 'live',
+      observedAt: '2026-12-24T06:00:00.000Z',
+    })
+    expect(agentLockGraph(graph)).toEqual(graph)
+    const agent = agentLockGraph({ ...graph, preparedTransactionWaits: [wait] })
+    expect(agent).toEqual({ ...graph, preparedTransactionWaiters: [11] })
+    expect(McpLockGraphSchema.parse(agent)).toEqual(agent)
   })
 
   it('sessions that wait for each other name no start', () => {
