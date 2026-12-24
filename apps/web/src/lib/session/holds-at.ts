@@ -93,5 +93,7 @@ export function offeredPermissions(me: Me): ReadonlySet<string> {
   for (const permission of INSTALLATION_PAGES) {
     if (!holdsForAll(me, permission)) held.delete(permission)
   }
+  // Roles are listed per product and project; managing access of one database has no list.
+  if (!holdsForSomeProject(me, 'access.manage')) held.delete('access.manage')
   return held
 }
