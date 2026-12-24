@@ -46,7 +46,7 @@ const HISTORY_SAMPLING_KEYS: Readonly<
 export function PerformanceLinks({
   current,
 }: {
-  readonly current: 'statements' | 'activity' | 'growth'
+  readonly current: 'statements' | 'activity' | 'growth' | 'roles'
 }): ReactNode {
   const href = useTargetHref()
   const Link = useLinkComponent()
@@ -54,6 +54,7 @@ export function PerformanceLinks({
     { id: 'statements', to: '/performance', label: t('wave9.history.links.statements') },
     { id: 'activity', to: '/performance/activity', label: t('wave9.history.links.activity') },
     { id: 'growth', to: '/performance/growth', label: t('wave9.history.links.growth') },
+    { id: 'roles', to: '/performance/roles', label: t('wave9.history.links.roles') },
   ] as const
   return (
     <nav aria-label={t('wave9.history.links')} className="flex flex-wrap gap-x-5 gap-y-2 text-sm">

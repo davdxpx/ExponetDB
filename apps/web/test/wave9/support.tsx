@@ -38,6 +38,7 @@ export type QueryStats = ResponseOf<'getQueryStats'>
 export type TableStats = ResponseOf<'getTableStats'>
 export type StatementHistory = ResponseOf<'getStatementHistory'>
 type StatementAdvice = ResponseOf<'getStatementAdvice'>
+export type RoleLimits = ResponseOf<'getRoleLimits'>
 export type ActivityHistory = ResponseOf<'getActivityHistory'>
 export type StorageHistory = ResponseOf<'getStorageHistory'>
 export type TableHistory = ResponseOf<'getTableHistory'>
@@ -108,6 +109,63 @@ const HISTORY_SAMPLING = {
   lastSampleAt: null,
   lastErrorCode: null,
 } as const
+
+/** One role with proposals, one with a limit that fits, one no plan can name. */
+export function roleLimits(over: Partial<RoleLimits> = {}): RoleLimits {
+  const role: RoleLimits['roles'][number] = {
+    name: 'app_rw',
+    connectionLimit: -1,
+    connectionsNow: 6,
+    connectionsHereNow: 6,
+    peak: { connections: 12, at: '2026-12-20T08:00:00.000Z' },
+    timeouts: [{ name: 'statement_timeout', value: '30s', setFor: 'role' }],
+    verdict: 'set_limit',
+    connectionLimitProposal: {
+      value: '25',
+      sql: 'ALTER ROLE "app_rw" CONNECTION LIMIT 25;',
+      rollbackSql: 'ALTER ROLE "app_rw" CONNECTION LIMIT -1;',
+    },
+    idleTransactions: 4,
+    idleTransactionProposal: {
+      value: '5min',
+      sql: `ALTER ROLE "app_rw" SET idle_in_transaction_session_timeout = '5min';`,
+      rollbackSql: 'ALTER ROLE "app_rw" RESET idle_in_transaction_session_timeout;',
+    },
+  }
+  const quiet = {
+    ...role,
+    timeouts: [],
+    connectionLimitProposal: null,
+    idleTransactions: 0,
+    idleTransactionProposal: null,
+  }
+  return {
+    targetId: activityHistory().targetId,
+    clusterId: CLUSTER,
+    managementMode: 'agent',
+    server: { maxConnections: 100, usableConnections: 97, connectionsNow: 14 },
+    history: {
+      from: '2026-11-26T08:00:00.000Z',
+      samples: 7900,
+      incompleteSamples: 0,
+      sampling: {
+        state: 'active',
+        intervalSeconds: 300,
+        lastSampleAt: new Date().toISOString(),
+        lastErrorCode: null,
+      },
+    },
+    roles: [
+      role,
+      { ...quiet, name: 'reports', connectionLimit: 20, verdict: 'limit_fits' },
+      { ...quiet, name: 'postgres', peak: null, verdict: 'superuser' },
+    ],
+    truncated: false,
+    source: 'live',
+    observedAt: new Date().toISOString(),
+    ...over,
+  }
+}
 
 /** Two hours: one measured with a lock wait, one the sampler could not read. */
 export function activityHistory(over: Partial<ActivityHistory> = {}): ActivityHistory {
@@ -770,6 +828,7 @@ export class Wave9World extends World {
   statementHistory: StatementHistory | undefined
   statementAdvice: StatementAdvice | undefined
   activityHistory: ActivityHistory | undefined
+  roleLimits: RoleLimits | undefined
   storageHistory: StorageHistory | undefined
   tableHistory: TableHistory | undefined
   tableStats: TableStats | undefined
@@ -789,6 +848,8 @@ export class Wave9World extends World {
   nodes: unknown
   /** The cluster read (`GET /clusters/{id}`); unset answers 404. */
   cluster: unknown
+  /** Where an inspection stands when it is asked for (`GET /operations/{id}`); unset: not this test. */
+  inspection: string | undefined
   sessions: Session[] | undefined
   /** Failures of a request, by `METHOD <path substring>` (first match wins). */
   readonly refusals = new Map<string, FailureSpec>()
@@ -807,6 +868,8 @@ const give = (value: unknown, url: URL) =>
   value === undefined ? notFound() : json(200, typeof value === 'function' ? value(url) : value)
 
 const POSTS: readonly (readonly [RegExp, number, string, 'plan' | 'operation'])[] = [
+  [/\/nodes\/[^/]+\/inspections$/, 202, 'node.inspect', 'operation'],
+  [/\/nodes\/[^/]+\/plans$/, 201, 'postgres.roles.apply', 'plan'],
   [/\/backup-runs$/, 201, 'backup.run', 'plan'],
   [/\/drills$/, 201, 'restore.drill', 'plan'],
   [/\/restore-plans$/, 201, 'restore.execute', 'plan'],
@@ -856,8 +919,12 @@ function respond(world: Wave9World, method: string, input: string, body: unknown
     }
     return notFound()
   }
+  if (world.inspection !== undefined && p === `/api/v1/operations/${OPERATION}`) {
+    world.requests.push(request)
+    return json(200, { ...(operation('node.inspect') as object), state: world.inspection })
+  }
   const mine =
-    /\/(query-stats|activity-history|storage-history|storage-history\/table|table-stats|backup-repositories|backup-policy|backup-runs|drills|restores|restore-runbook|restore-preview|sessions|locks)$/.test(
+    /\/(query-stats|activity-history|role-limits|storage-history|storage-history\/table|table-stats|backup-repositories|backup-policy|backup-runs|drills|restores|restore-runbook|restore-preview|sessions|locks)$/.test(
       p,
     ) ||
     /\/query-stats\/-?\d+\/(history|advice)$/.test(p) ||
@@ -880,6 +947,7 @@ function respond(world: Wave9World, method: string, input: string, body: unknown
   if (p.endsWith('/query-stats')) return give(world.queryStats, url)
   if (p.endsWith('/history')) return give(world.statementHistory, url)
   if (p.endsWith('/activity-history')) return give(world.activityHistory, url)
+  if (p.endsWith('/role-limits')) return give(world.roleLimits, url)
   if (p.endsWith('/storage-history')) return give(world.storageHistory, url)
   if (p.endsWith('/storage-history/table')) return give(world.tableHistory, url)
   if (p.endsWith('/advice')) return give(world.statementAdvice, url)

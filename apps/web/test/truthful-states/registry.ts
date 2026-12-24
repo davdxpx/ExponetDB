@@ -164,6 +164,7 @@ export const COVERAGE: Record<string, Coverage> = {
   'src/features/wave9/performance-page.tsx': { tests: ['wave9/performance.test.tsx'] },
   'src/features/wave9/activity-page.tsx': { tests: ['wave9/activity.test.tsx'] },
   'src/features/wave9/growth-page.tsx': { tests: ['wave9/growth.test.tsx'] },
+  'src/features/wave9/role-limits-page.tsx': { tests: ['wave9/role-limits.test.tsx'] },
   'src/features/wave9/statement-page.tsx': { tests: ['wave9/statement.test.tsx'] },
   'src/features/wave9/statement-advice.tsx': {
     tests: ['wave9/statement-advice.test.tsx'],

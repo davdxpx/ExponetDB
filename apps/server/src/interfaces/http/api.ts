@@ -2279,6 +2279,8 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
       ),
     )
   },
+  getRoleLimits: async (app, call) =>
+    value(await app.performance.roleLimits(caller(call), target(call))),
   getStorageHistory: async (app, call) =>
     value(await app.performance.storageHistory(caller(call), target(call), storageRange(call))),
   getTableHistory: async (app, call) =>
