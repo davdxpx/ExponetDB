@@ -289,7 +289,8 @@ export function imageContents(text: string): ImageContents {
   const agentLines = lines.slice(3).filter((l) => l.startsWith('agent-file\t'))
   const files = new Map(
     agentLines.map((l) => {
-      const [, name = '', sha256 = ''] = l.split('\t')
+      const [, name = '', sha256 = '', ...rest] = l.split('\t')
+      if (rest.length > 0) throw new Error(`the image's contents: not a file: ${l}`)
       return [name, sha256] as const
     }),
   )

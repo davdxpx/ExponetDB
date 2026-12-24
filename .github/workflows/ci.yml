@@ -572,6 +572,13 @@ jobs:
       - name: Install (lockfile must be current)
         run: bash tooling/ci/download.sh "60 120" bun install --frozen-lockfile
 
+      # The tool that describes a published image (versioning.md §8), on a real one.
+      - name: Bill of materials of the image
+        run: |
+          bash tooling/release/image-contents.sh exponetdb:ci > "$RUNNER_TEMP/contents.tsv"
+          bun tooling/release/sbom.ts image . "$(jq -r .version apps/server/version.json)" "$(git rev-parse HEAD)" \
+            "$(git show -s --format=%ct HEAD)" "$RUNNER_TEMP/contents.tsv" "$RUNNER_TEMP/image.cdx.json"
+
       - name: Local test lab from the image
         run: EXDB_LAB_IMAGE=exponetdb:ci bun run --cwd apps/cli test:lab
 

@@ -277,6 +277,9 @@ describe('the document', () => {
     expect(() => image(all.slice(1))).toThrow('is missing or has other content')
     expect(() => image([...all.slice(1), [digest(1), digest(9)]])).toThrow('has other content')
     expect(() => image([...all, [digest(9), digest(9)]])).toThrow('does not name')
+    expect(() => image([[`${digest(1)}\t${digest(1)}`, digest(9)], ...all.slice(1)])).toThrow(
+      'not a file',
+    )
     expect(() => image(all, 'none')).toThrow('without its manifest')
     expect(() => image([], '{}')).toThrow('no version and commit')
     expect(() => image([], `{"version":"1.2.3","commit":"${COMMIT}"}`)).toThrow('names no file')

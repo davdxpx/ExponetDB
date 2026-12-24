@@ -84,6 +84,8 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ steps.release.outputs.ref }}
+          # With main's history: the next step looks for the release in it.
+          fetch-depth: 0
 
       # The commit actually checked out (a release tag's commit, or the branch head).
       - name: Commit and version
@@ -93,6 +95,11 @@ jobs:
           commit="$(git rev-parse HEAD)"
           echo "COMMIT=${commit}" >> "${GITHUB_ENV}"
           if [ -n "${VERSION}" ]; then
+            # The signature below speaks for main, and the code of the tag runs in this job.
+            if ! git merge-base --is-ancestor "${commit}" "${GITHUB_SHA}"; then
+              echo "::error::the commit of the release tag (${commit}) is not on main"
+              exit 1
+            fi
             declared="$(jq -r .version apps/server/version.json)"
             if [ "${declared}" != "${VERSION}" ]; then
               echo "::error::apps/server/version.json says ${declared}, the release tag says ${VERSION}"
@@ -125,13 +132,14 @@ jobs:
         with:
           bun-version: 1.4.4
 
-      # Before the push: without a bill of materials nothing is published.
+      # Before the push: without a bill of materials nothing is published. It runs in the
+      # tool's own folder, because Bun reads its settings from where it is started.
       - name: Bill of materials
+        working-directory: .release-tool
         run: |
-          tool=.release-tool/tooling/release
-          bash "${tool}/image-contents.sh" "${IMAGE}:${COMMIT}" > "${RUNNER_TEMP}/contents.tsv"
-          bun "${tool}/sbom.ts" image . "$(jq -r .version apps/server/version.json)" "${COMMIT}" \
-            "$(git show -s --format=%ct HEAD)" "${RUNNER_TEMP}/contents.tsv" "${RUNNER_TEMP}/image.cdx.json"
+          bash tooling/release/image-contents.sh "${IMAGE}:${COMMIT}" > "${RUNNER_TEMP}/contents.tsv"
+          bun tooling/release/sbom.ts image .. "$(jq -r .version ../apps/server/version.json)" "${COMMIT}" \
+            "$(git -C .. show -s --format=%ct HEAD)" "${RUNNER_TEMP}/contents.tsv" "${RUNNER_TEMP}/image.cdx.json"
 
       - name: Push to ghcr.io
         id: push

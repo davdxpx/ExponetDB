@@ -415,7 +415,8 @@ without an agent release says so (`exponetdb:node-agent` is `none`).
   it builds and signs a new image. The version tag is set last and only on the
   signed digest; when the registry does not confirm it, the run says what to
   look at.
-- A release is published only from `main`'s workflow. An image of another branch
+- A release is published only from `main`'s workflow and only when the tag's
+  commit is on `main`. An image of another branch
   is signed in that branch's name, so the check below refuses it.
 - To check an image and print its bill: the package is private, so this needs a
   `docker login ghcr.io` that may read it. The digest is in the run's summary.

@@ -1,5 +1,13 @@
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -526,6 +534,53 @@ describe('publish-image.yml', () => {
     expect(lost.output).toContain('cannot tell whether r.example/i:1.0.0.0 is published')
     // Keeps the message for a missing release tag from being written.
     expect(lost.outputs).toContain('started=true')
+  })
+
+  it('publishes a release only when its commit is on main', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'exdb-on-main-'))
+    try {
+      const git = (...args: string[]) => {
+        const run = spawnSync(
+          'git',
+          ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args],
+          { cwd: dir, encoding: 'utf8' },
+        )
+        expect(run.status, run.stderr).toBe(0)
+        return run.stdout.trim()
+      }
+      git('init', '-q', '-b', 'main')
+      mkdirSync(join(dir, 'apps/server'), { recursive: true })
+      writeFileSync(join(dir, 'apps/server/version.json'), '{"version":"1.0.0.0"}')
+      git('add', '-A')
+      git('commit', '-q', '-m', 'release')
+      const released = git('rev-parse', 'HEAD')
+      git('commit', '-q', '--allow-empty', '-m', 'later')
+      const main = git('rev-parse', 'HEAD')
+      const step = /- name: Commit and version\n[\s\S]*? {8}run: \|\n((?: {10}.*\n|\n)+)/.exec(
+        read('publish-image.yml'),
+      )
+      const at = (commit: string) => {
+        git('checkout', '-q', '--detach', commit)
+        return spawnSync('bash', ['-e', '-c', (step?.[1] ?? 'exit 99').replace(/^ {10}/gm, '')], {
+          cwd: dir,
+          encoding: 'utf8',
+          env: {
+            PATH: process.env['PATH'],
+            VERSION: '1.0.0.0',
+            GITHUB_SHA: main,
+            GITHUB_ENV: join(dir, 'env'),
+          },
+        })
+      }
+      expect(at(released).status).toBe(0)
+      git('checkout', '-q', '--detach', released)
+      git('commit', '-q', '--allow-empty', '-m', 'beside main')
+      const beside = at(git('rev-parse', 'HEAD'))
+      expect(beside.status).toBe(1)
+      expect(beside.stdout).toContain('is not on main')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   it('takes the version tag of a release only from main', () => {

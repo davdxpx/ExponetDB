@@ -15,9 +15,11 @@ docker run --rm --network none --entrypoint sh "$image" -euc '
   if [ -e "$agent" ]; then
     manifest="$(base64 -w 0 "$agent/manifest.json")"
     printf "agent-package\t%s\n" "$manifest"
-    for file in "$agent"/files/*; do
+    # Everything else in the folder: what is not in files/ keeps its path and is refused.
+    found="$(find "$agent" ! -type d ! -path "$agent/manifest.json" ! -path "$agent/manifest.json.sig")"
+    printf "%s\n" "$found" | while IFS= read -r file; do
       sum="$(sha256sum "$file")"
-      printf "agent-file\t%s\t%s\n" "${file##*/}" "${sum%% *}"
+      printf "agent-file\t%s\t%s\n" "${file#"$agent/files/"}" "${sum%% *}"
     done
   else
     printf "agent-package\tnone\n"

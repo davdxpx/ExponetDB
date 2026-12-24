@@ -989,6 +989,10 @@ export async function main(
         if (version === undefined) throw new ReleaseError(`${tag} is not an exponetdb release tag`)
         if (!hasTag(ctx, tag)) throw new ReleaseError(`the release ${tag} has no tag here`)
         const commit = ctx.git.run(['rev-parse', `refs/tags/${tag}^{commit}`]).trim()
+        // The signature of the file speaks for main.
+        if (!ctx.git.isAncestor(commit, ctx.git.resolve(remoteMain(ctx)))) {
+          throw new ReleaseError(`the release ${tag} (${commit.slice(0, 12)}) is not on main`)
+        }
         const time = Number(ctx.git.run(['show', '-s', '--format=%ct', commit]).trim())
         const name = sbomName(version)
         try {
