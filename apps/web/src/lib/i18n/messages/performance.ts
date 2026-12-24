@@ -8,8 +8,6 @@
 export const performanceMessages = {
   'wave9.performance.description':
     'Statement statistics over a sampled window and the health of tables and indexes.',
-  'wave9.performance.tab.statements': 'Statements',
-  'wave9.performance.tab.tables': 'Tables and indexes',
   'wave9.statements.title': 'Statements',
   'wave9.statements.description':
     'Normalized statements from pg_stat_statements, as the sampler recorded them in the window.',
@@ -30,6 +28,7 @@ export const performanceMessages = {
   'wave9.statements.empty': 'No statement ran in this window.',
   'wave9.statements.windowRange': 'Window',
   'wave9.statements.caption': 'Statements of the window',
+  'wave9.statements.share': '{percent} of the time of the statements shown',
   'wave9.statements.column.statement': 'Statement',
   'wave9.statements.column.calls': 'Calls',
   'wave9.statements.column.total': 'Total',
@@ -49,7 +48,7 @@ export const performanceMessages = {
   'wave9.statements.sampling.lastError': 'Last error: {code}.',
   'wave9.statements.sampling.missing.title': 'The pg_stat_statements extension is not available',
   'wave9.statements.sampling.missing.body':
-    'The extension is not installed or not preloaded on this target, so no statement statistics are recorded. This does not mean no statements ran.',
+    'No statement statistics are recorded here. This does not mean no statements ran. To record them, PostgreSQL must load pg_stat_statements at its start (shared_preload_libraries), and the extension must be created in the database.',
   'wave9.statements.sampling.notPermitted.title': 'Statements of other roles cannot be read',
   'wave9.statements.sampling.notPermitted.body':
     'The observer role lacks pg_read_all_stats, so the statistics of other roles are missing. The list is incomplete.',
@@ -154,17 +153,15 @@ export const performanceMessages = {
   'wave9.tables.statsSince.unknown':
     'Since when the statistics count is not known, so an unused index cannot be dated.',
   'wave9.tables.tables': 'Tables',
+  'wave9.tables.on': 'On',
   'wave9.tables.indexes': 'Indexes',
   'wave9.tables.column.table': 'Table',
-  'wave9.tables.column.index': 'Index',
   'wave9.tables.column.size': 'Size',
   'wave9.tables.column.scans': 'Scans',
   'wave9.tables.column.indexScans': 'Scans',
   'wave9.tables.column.tuples': 'Rows',
-  'wave9.tables.column.maintenance': 'Maintenance',
   'wave9.tables.column.bloat': 'Bloat',
   'wave9.tables.column.xid': 'XID age',
-  'wave9.tables.column.markers': 'Markers',
   'wave9.tables.indexSize': 'Indexes {size}',
   'wave9.tables.seq': '{count} sequential',
   'wave9.tables.idx': '{count} index',
@@ -183,15 +180,16 @@ export const performanceMessages = {
   'wave9.tables.marker.unused': 'Unused',
   'wave9.tables.marker.unusedSince': 'Since',
   'wave9.tables.marker.unusedUndated': 'Since an unknown time',
+  'wave9.tables.marker.none': 'No markers',
   'wave9.tables.marker.primary': 'Primary key',
   'wave9.tables.marker.unique': 'Unique',
-  'wave9.tables.marker.none': 'None',
   'wave9.tables.advisorsHint': 'Advisors check these for remediations.',
   'wave9.tables.advisorsLink': 'Run advisors',
 
   // ----- the history of connections, locks and growth -----
   'wave9.history.links': 'Performance pages',
-  'wave9.history.links.statements': 'Statements and tables',
+  'wave9.history.links.statements': 'Statements',
+  'wave9.history.links.tables': 'Tables and indexes',
   'wave9.history.links.activity': 'Connections and locks',
   'wave9.history.links.growth': 'Growth',
   'wave9.history.links.roles': 'Limits per role',
