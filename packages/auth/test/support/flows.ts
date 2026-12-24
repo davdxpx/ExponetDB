@@ -160,13 +160,16 @@ export function totpNow(secret: Uint8Array): string {
   return totpCodeAt(secret, Date.now())
 }
 
-/** Runs the whole enrollment through a one-time link with a software authenticator. */
-export async function enrollThroughLink(
+/** Redeems a one-time link and sets everything up with a software authenticator, but does not complete. */
+export async function enrollUpToCompletion(
   h: Harness,
   link: string,
-  email: string,
   options: { readonly synced?: boolean; readonly ip?: string } = {},
-): Promise<Enrolled> {
+): Promise<{
+  readonly handle: string
+  readonly authenticator: SoftAuthenticator
+  readonly totpSecret: Uint8Array
+}> {
   const m = meta(options.ip)
   const redeemed = await enrollment.redeem(h.deps, m, tokenOf(link))
   const handle = ceremonyHandle(redeemed)
@@ -187,7 +190,18 @@ export async function enrollThroughLink(
   const setup = value(await enrollment.totpOptions(h.deps, handle))
   const totpSecret = decodeBase32(setup.secret)
   value(await enrollment.totp(h.deps, m, handle, totpNow(totpSecret)))
-  const done = await enrollment.complete(h.deps, m, handle)
+  return { handle, authenticator, totpSecret }
+}
+
+/** Runs the whole enrollment through a one-time link with a software authenticator. */
+export async function enrollThroughLink(
+  h: Harness,
+  link: string,
+  email: string,
+  options: { readonly synced?: boolean; readonly ip?: string } = {},
+): Promise<Enrolled> {
+  const { handle, authenticator, totpSecret } = await enrollUpToCompletion(h, link, options)
+  const done = await enrollment.complete(h.deps, meta(options.ip), handle)
   const completed = value(done)
   return {
     identityId: completed.signedIn.identityId,
