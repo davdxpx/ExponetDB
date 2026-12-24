@@ -225,7 +225,7 @@ export const infrastructureMessages = {
   // The servers of a cluster side by side.
   'infra.replication.title': 'Servers',
   'infra.replication.description':
-    'The primary takes writes, a standby receives them. Each row is what that server said when it was last checked.',
+    'The primary takes writes, a standby receives them. Each row is what that server said when last checked. Following does not prove equal data.',
   'infra.replication.more': 'Further servers',
   'infra.replication.column.server': 'Server',
   'infra.replication.column.role': 'Role',
@@ -240,7 +240,7 @@ export const infrastructureMessages = {
   'infra.replication.state.streaming': 'Streaming',
   'infra.replication.follows.yes': 'Follows the primary',
   'infra.replication.follows.unknown': 'Streaming, source not proven',
-  'infra.replication.follows.no': 'Streaming, not from this primary',
+  'infra.replication.follows.no': 'Streaming, does not match this primary',
   'infra.replication.state.other_timeline': 'Streaming on another timeline',
   'infra.replication.state.not_streaming': 'Not streaming',
   'infra.replication.says.primary': 'Says it is a primary',
@@ -254,10 +254,10 @@ export const infrastructureMessages = {
     'Check again first. If two servers say they are the primary, applications may write to both, and their data drifts apart: find out which one the applications use before you change anything.',
   'infra.replication.timelines.title': 'A standby is on another timeline than the primary',
   'infra.replication.timelines.body':
-    'Check again first. If it stays, the standby may receive from another server than this primary: do not switch to it.',
+    'Check again first. If it stays, the standby may receive from another server, or the primary was put back: do not switch.',
   'infra.replication.foreign.title': 'A standby does not follow this primary',
   'infra.replication.foreign.body':
-    'Check again first: its slot may have been made again. If it stays, the standby receives from another server, or the primary was put back to an earlier state: do not switch.',
+    'The standby receives from another server, or the primary was put back to an earlier state: do not switch, even if this message goes away. Only a slot that was made again is harmless.',
   'infra.replication.settings.title': 'The standby has lower settings than the primary',
   'infra.replication.settings.body':
     'Raise {settings} on the standby. Otherwise it can stop replaying or not start.',

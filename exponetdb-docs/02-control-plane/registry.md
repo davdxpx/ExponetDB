@@ -657,18 +657,19 @@ changes anything on a host.
   that is in use on this primary, and its **replay** had reached what the primary had written
   before, or, behind that, moved since the answer before. The last answer is the one asked for last,
   and the order of two answers comes from the Control Store's clock (asked and arrived), never from
-  the clocks of the hosts. A check fails only when the data came from another server or the primary was put back: no such slot on
+  the clocks of the hosts. A check fails only when the data came from another server (no such slot on
   the primary between two moments at which the standby streamed through it, or more WAL than the
-  primary had written later. Everything else is `unknown`: a standby without a slot, one that waits,
+  primary had written later) or the primary was put back to an earlier state (more WAL). A primary that
+  was put back and has written past the standby since shows nothing any more. Everything else is `unknown`: a standby without a slot, one that waits,
   is paused, or still streams an earlier timeline, and one that was ahead some minutes ago. The system
   identifier is checked by the node agent with each question.
   One false `no` is left: a slot dropped and made again under the same name between two answers; ask
   the primary and then the standby again.
-  Not proven by it: that both have the same data. A standby can read on from a primary that was put back to an
-  earlier state, without a lag, and keep rows the primary never had
+  Not proven by it: that both have the same data. A standby can read on from a primary that was put
+  back to an earlier state, without a lag, and keep rows the primary never had
   ([ADR-0043 §7](../01-architecture/adr/0043-second-server-and-switchover.md#7-creating-checking-and-rebuilding-a-standby)).
-  Nor that it is this server: a copied server that writes on and has a slot of the same name looks the same
-  until a standby's position is beyond the primary's. Slots that ExponetDB creates never share a name.
+  Nor that it is this server: a copied server that writes on and has a slot of the same name looks
+  the same until a standby's position is beyond the primary's. Slots that ExponetDB creates never share a name.
   `lowerSettings` names the settings of ADR-0043 §7 that are lower than on the primary. "Check now"
   asks the primary first. The comparison is shown to a caller who may read both servers.
   A standby on another

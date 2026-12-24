@@ -621,13 +621,13 @@ const ClusterReplicationServerSchema = z
       ])
       .meta({
         description:
-          'What the observation means. streaming: the standby receives from an upstream server; whether this is the primary says `comparison`. other_timeline: it streams, on another timeline than the primary last named, so one answer is old, it has not reached the new timeline yet, or it follows another server. unexpected_role: the server said it is a standby where the registry has the primary, or a primary where it has a member; two servers that both accept writes hold different data.',
+          'What the observation means. streaming: the standby receives from an upstream server; whether this is the primary says `comparison`. other_timeline: it streams, on another timeline than the primary last named, so one answer is old, it has not reached the new timeline yet, it follows another server, or the primary was put back. unexpected_role: the server said it is a standby where the registry has the primary, or a primary where it has a member; two servers that both accept writes hold different data.',
       }),
     comparison: z
       .object({
         follows: z.enum(['yes', 'no', 'unknown']).meta({
           description:
-            'Whether the standby followed this primary around the time of the two answers. yes: it was streaming and all three checks passed. no: it said that it does not stream, or a check failed: its data came from another server, the primary was put back to an earlier state, or its slot was dropped and made again between the answers. unknown: not proven, for one because the two were read more than ten minutes apart or the standby uses no replication slot. It says from where the standby reads, never that both have the same data.',
+            'Whether the standby followed this primary around the time of the two answers. yes: it was streaming and all three checks passed. no: it said that it does not stream, or a check failed: its data came from another server, the primary was put back to an earlier state, or its slot was dropped and made again between the answers. unknown: not proven, for one because the two were read more than ten minutes apart or the standby uses no replication slot. It is about where the standby reads from and never proves that both have the same data.',
         }),
         primaryObservedAt: TimestampSchema.nullable().meta({
           description: 'When the primary was read; null when its last answer cannot be compared.',

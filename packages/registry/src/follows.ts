@@ -8,9 +8,10 @@
  * order is taken from the Control Store's own clock: an answer that had arrived before
  * the other server was asked is the older one, and nothing else is.
  *
- * `failed` means that the WAL comes from somewhere else, or that the primary was put back to an earlier
- * state. `yes` says from where the standby reads, never that both have the same data. A standby that is behind, waits,
- * is paused or still streams an earlier timeline can follow all the same: `unknown`.
+ * `failed` means that the WAL comes from somewhere else, or that the primary was put back
+ * to an earlier state. A standby that is behind, waits, is paused or still streams an
+ * earlier timeline can follow all the same: `unknown`. `yes` is about where the standby
+ * reads from and never proves that both have the same data.
  */
 
 /** An answer further away than this says nothing about the other. */
@@ -162,7 +163,8 @@ function slotCheck(primary: ReplicationAnswer, { now, standby }: History): Check
 function replayCheck({ now, primary, standby }: History): Check {
   const here = position(now)
   if (here === null) return 'unknown'
-  // It had more than the primary had written later: that came from another server.
+  // It had more than the primary had written later: from another server, or from this primary
+  // before it was put back.
   const ahead = (s: ReplicationAnswer) =>
     primary.some((p) => before(s, p) && isBeyond(position(s), position(p)))
   if (ahead(now)) return 'failed'

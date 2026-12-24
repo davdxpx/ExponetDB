@@ -450,7 +450,7 @@ heard of the takeover, is [OD-103](../../00-product/open-decisions.md#od-103-an-
   the primary). **[DECIDED]** (2026-12-24) The comparison uses the last answers of both
   servers and nothing else ([`registry.md` §4.6](../../02-control-plane/registry.md#46-the-members-of-a-cluster),
   "Side by side"). It is a statement about the time of those answers.
-  It says from which server the standby reads, not that both have the same data: following without a
+  It is about where the standby reads from, not proof that both have the same data: following without a
   lag does not prove that when the primary was put back to an earlier state. The standby can read on
   there unnoticed and keep rows the primary never had.
 
