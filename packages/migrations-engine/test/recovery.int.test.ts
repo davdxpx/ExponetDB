@@ -426,7 +426,8 @@ const withMigrator =
         }
         return async (...args: Parameters<Connector['forTarget']>) => {
           const opened = await real.forTarget(...args)
-          if (args[1] === 'migrator') await work()
+          // Not when the worker looks again at an older operation whose outcome is unknown.
+          if (args[1] === 'migrator' && !args[2].startsWith('reconcile/')) await work()
           return opened
         }
       },
