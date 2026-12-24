@@ -22,6 +22,7 @@ import {
   walk,
 } from './parse.ts'
 import { sizeArgumentRefusal } from './size-arguments.ts'
+import { isWithheldRelation, WITHHELD_FUNCTIONS, withheldCheck } from './withheld.ts'
 
 /**
  * Parser-based admission of untrusted read SQL
@@ -81,6 +82,8 @@ export type AdmissionReason =
   | 'user_code'
   | 'relation_unqualified'
   | 'relation_secret'
+  /** A column of a readable system relation that a data read may not see ({@link withheldCheck}). */
+  | 'column_secret'
   | 'relation_kind'
   | 'output_columns'
   | 'explain_option'
@@ -407,6 +410,7 @@ function checkTree(
   const settingsRules = profile === 'read'
   const ctes = cteReferences(root)
   const ranges = rangesOf(root, ctes)
+  const withheld = settingsRules ? withheldCheck(major, root, selectArms) : () => undefined
   // Every name a qualified column reference may start with, and the columns a
   // reference into a function in FROM may name.
   const rangeRefs = new Set<string>()
@@ -500,6 +504,13 @@ function checkTree(
           return false
         }
       }
+      if (settingsRules && builtin && WITHHELD_FUNCTIONS.has(name)) {
+        refusal = refuse('QUERY_CONSTRUCT_UNSUPPORTED', 'column_secret', {
+          construct: qualified,
+          ...at(body),
+        })
+        return false
+      }
       collected.functions.add(parts?.length === 1 ? `pg_catalog.${qualified}` : qualified)
     }
     if (type === 'A_Expr') {
@@ -568,6 +579,14 @@ function checkTree(
         return false
       }
     }
+    const kept = withheld(type, body)
+    if (kept !== undefined) {
+      refusal = refuse('QUERY_CONSTRUCT_UNSUPPORTED', 'column_secret', {
+        construct: kept,
+        ...at(body),
+      })
+      return false
+    }
     // `t.name` is the call `name(t)` on the whole row when `t` has no column `name`.
     if (type === 'ColumnRef' && Array.isArray(body['fields']) && body['fields'].length >= 2) {
       const last = nodeType(body['fields'][body['fields'].length - 1])
@@ -634,7 +653,8 @@ function checkTree(
       const schema = typeof body['schemaname'] === 'string' ? body['schemaname'] : null
       const name = typeof body['relname'] === 'string' ? body['relname'] : ''
       const secret =
-        isSecretRelation(schema, name) || (settingsRules && isSettingsView(schema, name))
+        isSecretRelation(schema, name) ||
+        (settingsRules && (isSettingsView(schema, name) || isWithheldRelation(schema, name)))
       // A data read may not use such a name for a CTE either: the refusal then never rests on
       // the scope rules alone. A verify.sql keeps it (see Profile).
       if (ctes.has(body) && !(settingsRules && secret)) {

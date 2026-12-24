@@ -210,6 +210,7 @@ interface StreamLike {
     readonly target: { readonly path: string } | null
   }[]
   readonly bundles: readonly {
+    readonly discardedAt?: string | undefined
     readonly states: readonly { readonly environment: string; readonly state: string }[]
   }[]
 }
@@ -228,7 +229,8 @@ export function streamRows(stream: StreamLike): readonly StreamRow[] {
           counts.applied += 1
           break
         case 'not_applied':
-          counts.notApplied += 1
+          // Discarded: not left to apply, and counted once for the project.
+          if (bundle.discardedAt === undefined) counts.notApplied += 1
           break
         case 'failed':
         case 'divergent':

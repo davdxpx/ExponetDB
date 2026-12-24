@@ -1,16 +1,10 @@
-import { existsSync, readFileSync } from 'node:fs'
-import { copyFile, mkdir, readlink, realpath, rm, writeFile } from 'node:fs/promises'
+import { readFileSync } from 'node:fs'
+import { copyFile, mkdir, readlink, realpath } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { type AgentPackage, loadAgentPackage } from '@exponetdb/nodes'
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import {
-  AGENT_DIR,
-  eventually,
-  hostScenario,
-  LabUnavailable,
-  run,
-  SYSTEMD,
-} from '../support/host-world.ts'
+import { describe, expect, it, vi } from 'vitest'
+import { eventually, hostScenario, run } from '../support/host-world.ts'
+import { AGENT_UNIT, installedAgent, LIB, UPDATE } from '../support/installed-agent.ts'
 
 /**
  * Host scenario: a node agent updated through ExponetDB (ADR-0042), from the
@@ -29,73 +23,11 @@ vi.mock('../../src/composition/agent-release.ts', () => ({
   imageAgentPackage: (): Promise<AgentPackage | undefined> => loadAgentPackage(image.directory),
 }))
 
-const w = hostScenario({ scenario: 'update', enroll: false })
+const w = hostScenario({ scenario: 'update', enroll: false, setup: () => setup() })
+const host = installedAgent(w)
 
-const LIB = '/usr/lib/exponetdb-node'
-const STATE = '/var/lib/exponetdb-node'
-const ETC = '/etc/exponetdb-node'
-const UPDATE = '/var/lib/exponetdb-node-update'
-const HELPER_STATE = '/var/lib/exponetdb-node-helper'
-const LAB = '/etc/exponetdb-update-lab.json'
-const AGENT_UNIT = 'exponetdb-node.service'
-const UNITS = [
-  AGENT_UNIT,
-  'exponetdb-node-helper.socket',
-  'exponetdb-node-helper.service',
-  'exponetdb-node-update-guard.service',
-  'exponetdb-node-update-settle.service',
-]
-/** What an installed and enrolled agent has on a host; all of it is this test's to remove. */
-const DOC = '/usr/share/doc/exponetdb-node'
-const PATHS = [LIB, STATE, ETC, UPDATE, HELPER_STATE, LAB, DOC]
-const PROGRAMS = ['/usr/bin/exponetdb-node', '/usr/sbin/exponetdb-node-helper']
-const DROP_IN = '10-exponetdb-lab.conf'
 /** How long the host waits for a confirmation before it goes back; a release build waits 15 minutes. */
 const DEADLINE_SECONDS = 60
-
-let pack = ''
-/** What this test put on the machine; removed afterwards. */
-let installed = false
-
-const release = (name: string) => join(w.dir, 'releases', name)
-
-/** Builds the agent and the root helper of one version; end-to-end builds append `-e2e` to it. */
-async function build(version: string): Promise<{ agent: string; helper: string }> {
-  const out = (binary: string) => join(w.dir, `${binary}-${version}`)
-  await Promise.all(
-    ['exponetdb-node', 'exponetdb-node-helper'].map((binary) =>
-      run(
-        'go',
-        [
-          'build',
-          '-tags',
-          'e2e',
-          '-ldflags',
-          `-X main.version=${version}`,
-          '-o',
-          out(binary),
-          `./cmd/${binary}`,
-        ],
-        { cwd: AGENT_DIR },
-      ),
-    ),
-  )
-  return { agent: out('exponetdb-node'), helper: out('exponetdb-node-helper') }
-}
-
-async function packRelease(name: string, version: string, agent?: string): Promise<void> {
-  const programs = await build(version)
-  await run(
-    pack,
-    ['-version', `${version}-e2e`, '-out', release(name)].concat([
-      '-helper',
-      programs.helper,
-      '-agent',
-      agent ?? programs.agent,
-    ]),
-    { cwd: AGENT_DIR },
-  )
-}
 
 interface Manifest {
   readonly architectures: Record<
@@ -106,7 +38,7 @@ interface Manifest {
 
 /** ExponetDB comes up again with an image that carries this release. */
 async function offer(name: string): Promise<void> {
-  const from = release(name)
+  const from = host.release(name)
   const directory = join(w.dir, 'image', name)
   await mkdir(join(directory, 'files'), { recursive: true })
   const manifest = JSON.parse(readFileSync(join(from, 'manifest.json'), 'utf8')) as Manifest
@@ -122,12 +54,6 @@ async function offer(name: string): Promise<void> {
   image.directory = directory
   w.startGateway()
   await w.nodeOnline()
-}
-
-async function dropIn(unit: string, lines: readonly string[]): Promise<void> {
-  const path = `/etc/systemd/system/${unit}.d/${DROP_IN}`
-  await mkdir(dirname(path), { recursive: true })
-  await writeFile(path, `${lines.join('\n')}\n`, { mode: 0o644 })
 }
 
 const record = (): { state: string; reason: string } =>
@@ -149,12 +75,6 @@ const runs = (version: string) =>
     (now) => now === version,
     30_000,
   )
-
-async function shownVersion(): Promise<string> {
-  const r = await w.call('GET', `/api/v1/nodes/${w.requireNode().nodeId}`)
-  expect(r.status).toBe(200)
-  return r.body.agentVersion
-}
 
 const plan = () => w.call('POST', `/api/v1/nodes/${w.requireNode().nodeId}/agent-updates`, {})
 
@@ -180,109 +100,15 @@ const starts = (operationId: string) =>
     [operationId],
   )
 
-beforeAll(async () => {
-  if (!SYSTEMD) throw new LabUnavailable('platform', 'the update scenario needs systemd as PID 1')
-  const units = ['', '.d'].flatMap((end) => UNITS.map((u) => `/etc/systemd/system/${u}${end}`))
-  const present = [...PATHS, ...PROGRAMS, ...units].filter((path) => existsSync(path))
-  if (present.length > 0) {
-    throw new LabUnavailable('environment', `this machine has a node agent: ${present.join(', ')}`)
-  }
-  pack = join(w.dir, 'pack')
-  await run('go', ['build', '-o', pack, './packaging/update-lab/pack'], { cwd: AGENT_DIR })
-  await packRelease('installed', '1.0.0')
-  await packRelease('good', '1.1.0')
-  await packRelease('crashing', '1.2.0', 'crash')
-  await packRelease('silent', '1.3.0')
-
-  installed = true
-  const lab = await run(pack, ['-settings', String(DEADLINE_SECONDS)])
-  await writeFile(LAB, lab.stdout)
-  const group = (await run('id', ['-gn', w.agentUser])).stdout.trim()
-  const clock = 'Environment=EXPONETDB_NODE_E2E_CLOCK=synchronized'
-  await dropIn(AGENT_UNIT, [
-    '[Service]',
-    `User=${w.agentUser}`,
-    `Group=${group}`,
-    clock,
-    `Environment=EXPONETDB_NODE_E2E_UPDATE=${LAB}`,
-  ])
-  await dropIn('exponetdb-node-helper.socket', ['[Socket]', `SocketGroup=${group}`])
-  const helperKey = `Environment=EXPONETDB_NODE_HELPER_E2E_UPDATE=${LAB}`
-  await dropIn('exponetdb-node-helper.service', ['[Service]', clock, helperKey])
-  await dropIn('exponetdb-node-update-guard.service', ['[Service]', helperKey])
-  await dropIn('exponetdb-node-update-settle.service', ['[Service]', helperKey])
-
-  const from = release('installed')
-  await run(
-    join(w.dir, 'exponetdb-node-helper-1.0.0'),
-    ['install', '--enable', '--from', from, '--manifest', join(from, 'manifest.json')].concat([
-      '--signature',
-      join(from, 'manifest.json.sig'),
-    ]),
-    { env: { ...process.env, EXPONETDB_NODE_HELPER_E2E_UPDATE: LAB } },
-  )
-
-  const uid = Number((await run('id', ['-u', w.agentUser])).stdout.trim())
-  const gid = Number((await run('id', ['-g', w.agentUser])).stdout.trim())
-  await run('install', ['-d', '-m', '0700', '-o', String(uid), '-g', String(gid), STATE])
-  await mkdir(ETC, { mode: 0o755 })
-  const configPath = join(ETC, 'config.json')
-  await writeFile(
-    configPath,
-    JSON.stringify({
-      schema: 'exponetdb.node-config/v1',
-      stateDirectory: STATE,
-      helperSocket: '/run/exponetdb-node/helper.sock',
-      agentUser: w.agentUser,
-      disabledCapabilities: [],
-      instances: [w.instance],
-    }),
-    { mode: 0o644 },
-  )
-  const prepared = {
-    uid,
-    gid,
-    state: STATE,
-    helperDir: HELPER_STATE,
-    configPath,
-    trustPath: join(ETC, 'helper-trust.json'),
-    faults: join(STATE, 'faults'),
-    helperFaults: join(HELPER_STATE, 'faults'),
-  }
-  const token = await w.enrollmentToken()
-  // The program the installation linked, as the operator runs it (node-runbook.md §3).
-  await copyFile('/usr/bin/exponetdb-node', join(w.dir, 'exponetdb-node'))
-  const enrolled = await w.runEnroll(prepared, token)
-  expect(enrolled.ok, enrolled.stderr).toBe(true)
-  const nodeId = /enrolled as (nod_[0-9A-Z]{26})/.exec(enrolled.stdout)?.[1] ?? ''
-  await run('/usr/sbin/exponetdb-node-helper', ['trust', '--agent-state', STATE])
-  w.node = { ...prepared, nodeId, token }
-  await run('systemctl', ['start', 'exponetdb-node-helper.socket', AGENT_UNIT])
-  await w.nodeOnline()
-}, 600_000)
-
-afterEach(async (context) => {
-  if (context.task.result?.state !== 'fail') return
-  const units = UNITS.flatMap((unit) => ['-u', unit])
-  const { stdout } = await run('journalctl', ['--no-pager', '-n', '200', ...units])
-  console.error(stdout)
-})
-
-afterAll(async () => {
-  if (!installed) return
-  await run('systemctl', ['stop', ...UNITS]).catch(() => undefined)
-  for (const unit of UNITS) {
-    await rm(`/etc/systemd/system/${unit}.d`, { recursive: true, force: true })
-  }
-  const wants = ['multi-user.target.wants', 'sockets.target.wants']
-  const links = ['', ...wants].flatMap((dir) =>
-    UNITS.map((unit) => join('/etc/systemd/system', dir, unit)),
-  )
-  for (const path of [...PROGRAMS, ...links, ...PATHS]) {
-    await rm(path, { recursive: true, force: true })
-  }
-  await run('systemctl', ['daemon-reload'])
-}, 120_000)
+async function setup(): Promise<void> {
+  await host.prepare({ updateDeadlineSeconds: DEADLINE_SECONDS })
+  await host.packRelease('installed', '1.0.0')
+  await host.packRelease('good', '1.1.0')
+  await host.packRelease('crashing', '1.2.0', 'crash')
+  await host.packRelease('silent', '1.3.0')
+  await host.install('installed', { enable: true })
+  await host.enroll()
+}
 
 describe('updating a real node agent through ExponetDB (host scenario)', () => {
   it('without a release in the image nothing can be planned', async () => {
@@ -304,7 +130,7 @@ describe('updating a real node agent through ExponetDB (host scenario)', () => {
     })
     expect(record().state).toBe('confirmed')
     expect(await runningVersion()).toBe('1.1.0-e2e')
-    expect(await shownVersion()).toBe('1.1.0-e2e')
+    expect(await host.shownVersion()).toBe('1.1.0-e2e')
     expect(await starts(operationId)).toEqual([{ n: 1 }])
     // The agent and the root helper of the new version both work.
     await w.inspect('postgres.status@1')
@@ -325,7 +151,7 @@ describe('updating a real node agent through ExponetDB (host scenario)', () => {
     expect(record()).toMatchObject({ state: 'returned', reason: 'agent_restarts' })
     expect(await runningVersion()).toBe('1.1.0-e2e')
     await w.nodeOnline()
-    expect(await shownVersion()).toBe('1.1.0-e2e')
+    expect(await host.shownVersion()).toBe('1.1.0-e2e')
     await w.inspect('postgres.config.inspect@2')
   })
 

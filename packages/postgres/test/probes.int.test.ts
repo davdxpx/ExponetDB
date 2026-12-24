@@ -14,6 +14,7 @@ import {
   probeSimple,
   readActivity,
   readCapacity,
+  readDatabaseLimit,
   sql,
   type TargetSession,
 } from '../src/index.ts'
@@ -85,6 +86,27 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
         expect((await readActivity(observer)).clientBackends).toBeGreaterThanOrEqual(0)
       } finally {
         await observer.close()
+      }
+    })
+
+    it("reads the database's own connection limit and who else holds it", async () => {
+      const s = await open(server, db, 'observer')
+      const second = await open(server, db, 'observer')
+      const admin = await superuserClient(server)
+      const other = await superuserClient(server, db)
+      try {
+        expect(await readDatabaseLimit(s)).toBeNull()
+        for (const limit of [0, 7]) {
+          await admin.query(`ALTER DATABASE "${db}" CONNECTION LIMIT ${limit}`)
+          // The observer's two sessions are ExponetDB's own.
+          expect(await readDatabaseLimit(s)).toEqual({ limit, others: 1, held: 3 })
+        }
+      } finally {
+        await admin.query(`ALTER DATABASE "${db}" CONNECTION LIMIT -1`)
+        await other.end()
+        await admin.end()
+        await second.close()
+        await s.close()
       }
     })
 

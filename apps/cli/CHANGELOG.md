@@ -3,6 +3,45 @@
 Written by the release train (exponetdb-docs/12-operations/versioning.md); newest first.
 Every entry is the title of a merged pull request.
 
+## 0.11.0 (2026-12-24)
+
+### Features
+
+- **access:** let the administrator of one project give roles there ([#265](https://github.com/davdxpx/ExponetDB/pull/265))
+- **web:** the health of a database shows its agent and its backups ([#252](https://github.com/davdxpx/ExponetDB/pull/252))
+- **diagnostics:** show what observing costs a database ([#250](https://github.com/davdxpx/ExponetDB/pull/250))
+- **diagnostics:** show the limits of each role and propose better ones ([#248](https://github.com/davdxpx/ExponetDB/pull/248))
+- **diagnostics:** record connections, locks and growth over time ([#241](https://github.com/davdxpx/ExponetDB/pull/241))
+- **backups:** tell missing proofs from real faults and record the checks made by hand ([#240](https://github.com/davdxpx/ExponetDB/pull/240))
+- **backups:** show a running check beside its backup and never queue it twice ([#235](https://github.com/davdxpx/ExponetDB/pull/235))
+- **node:** heartbeats say how full the agent's job journal is ([#234](https://github.com/davdxpx/ExponetDB/pull/234))
+- **node:** update a node agent by a plan that a person approves ([#232](https://github.com/davdxpx/ExponetDB/pull/232))
+- **node:** download, check and confirm an agent update by signed jobs ([#227](https://github.com/davdxpx/ExponetDB/pull/227))
+- **diagnostics:** propose a fix with evidence for a slow statement ([#231](https://github.com/davdxpx/ExponetDB/pull/231))
+- **migrations:** a plan tells the work on existing rows ([#215](https://github.com/davdxpx/ExponetDB/pull/215))
+- **audit:** keep a break of the audit log visible until its place is found whole ([#221](https://github.com/davdxpx/ExponetDB/pull/221))
+- **migrations:** a production plan names what was changed by hand ([#212](https://github.com/davdxpx/ExponetDB/pull/212))
+- **migrations:** a plan names every table its statements lock ([#211](https://github.com/davdxpx/ExponetDB/pull/211))
+- **backups:** say how lost rows come back from a restored copy and what can be restored ([#208](https://github.com/davdxpx/ExponetDB/pull/208))
+- **migrations:** say what was given up, and what a resume will do ([#207](https://github.com/davdxpx/ExponetDB/pull/207))
+- **migrations:** a change by another session ends a running migration before its commit ([#206](https://github.com/davdxpx/ExponetDB/pull/206))
+- **migrations:** judge a plan together with the code the target keeps ([#205](https://github.com/davdxpx/ExponetDB/pull/205))
+- **migrations:** give up a migration that stopped part-way ([#204](https://github.com/davdxpx/ExponetDB/pull/204))
+- **mcp:** let an assistant prepare a restore and say what it would leave out ([#191](https://github.com/davdxpx/ExponetDB/pull/191))
+- **diagnostics:** show one statement over time ([#190](https://github.com/davdxpx/ExponetDB/pull/190))
+
+### Fixes
+
+- **diagnostics:** withhold passed-in values of system relations from data reads ([#266](https://github.com/davdxpx/ExponetDB/pull/266))
+- **diagnostics:** check a data read by the relations and columns PostgreSQL resolves ([#264](https://github.com/davdxpx/ExponetDB/pull/264))
+- **access:** decide about service accounts before their responsible person goes ([#219](https://github.com/davdxpx/ExponetDB/pull/219))
+- **audit:** list the events of the databases somebody may read ([#218](https://github.com/davdxpx/ExponetDB/pull/218))
+- **control-plane:** finish a stop within the time a container gives by default ([#202](https://github.com/davdxpx/ExponetDB/pull/202))
+- **node-agent:** accept jobs again after a full disk without a restart ([#200](https://github.com/davdxpx/ExponetDB/pull/200))
+- **nodes:** run no event trigger of a database for an extension change ([#194](https://github.com/davdxpx/ExponetDB/pull/194))
+- **postgres:** list at most 50 sessions of one condition ([#198](https://github.com/davdxpx/ExponetDB/pull/198))
+- **access:** refuse a target setting for a rule that is not decided per target ([#186](https://github.com/davdxpx/ExponetDB/pull/186))
+
 ## 0.10.0 (2026-12-23)
 
 ### Features

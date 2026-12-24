@@ -693,6 +693,23 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
         caller(call),
         RoleBindingPlanRequestSchema.parse(call.body),
         idempotency(call),
+        call.meta,
+      ),
+    ),
+  listProductRoles: async (app, call) =>
+    value(
+      await app.scopeRoles(
+        caller(call),
+        { kind: 'product', productId: ProductIdSchema.parse(field(call.params, 'productId')) },
+        { limit: limitOf(call.query), cursor: optionalText(call.query, 'cursor') },
+      ),
+    ),
+  listProjectRoles: async (app, call) =>
+    value(
+      await app.scopeRoles(
+        caller(call),
+        { kind: 'project', projectId: ProjectIdSchema.parse(field(call.params, 'projectId')) },
+        { limit: limitOf(call.query), cursor: optionalText(call.query, 'cursor') },
       ),
     ),
   planRoleBindingRemoval: async (app, call) =>

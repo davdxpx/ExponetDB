@@ -1,7 +1,14 @@
-import { appendFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { attachPackage, packageState, signPackage } from './agent-package.ts'
+import {
+  agentVersion,
+  attachPackage,
+  newerAgentRelease,
+  newestAgentRelease,
+  packageState,
+  signPackage,
+} from './agent-package.ts'
 import { SECRET_NAME } from './agent-release-keys.ts'
 import { releaseKeys } from './agent-signature.ts'
 import {
@@ -17,8 +24,10 @@ import { isReleaseSubject } from './conventional.ts'
 import { prependChangelog, readVersion, writeVersion } from './files.ts'
 import { findBaseTag, Git } from './git.ts'
 import { GitHub, GitHubError, type Release } from './github.ts'
+import { billOfMaterials } from './sbom.ts'
 import { compareFor, isVersionOf } from './scheme.ts'
 import { parseVersion } from './semver.ts'
+import { attachSbom, releaseWithoutSbom, sbomName, serverVersion } from './server-sbom.ts'
 import {
   type Change,
   type CutDecision,
@@ -56,8 +65,13 @@ import {
  *   bun run release sign-agent <tag> <commit> <dir> <signature dir>
  *                                                  sign the package built for a tag with the
  *                                                  release key (environment AGENT_RELEASE_KEY)
- *   bun run release attach-agent <tag> <dir> [--dry-run]
+ *   bun run release attach-agent <tag> <commit> <dir> [--dry-run]
  *                                                  attach the package built for a tag
+ *   bun run release server-sbom <dir> [<tag>]      write the bill of materials of an exponetdb
+ *                                                  release from its tag; without a tag, of the
+ *                                                  newest published one that lacks it
+ *                                                  (GITHUB_OUTPUT `tag`, `name`)
+ *   bun run release attach-server-sbom <tag> <dir> attach it to the release
  *
  * Options for the workflow: --fetch (fetch main and the tags with the token
  * first; needed for the retry after main moved). Environment: GITHUB_TOKEN,
@@ -909,7 +923,24 @@ export async function main(
         const has = (tag: string, path: string) =>
           ctx.git.run(['ls-tree', '--name-only', `refs/tags/${tag}`, path]).trim() !== ''
         const hasKeys = releaseKeys(ctx.root).length > 0
-        const { due, sign, without } = packageState(await gh.listReleases(), (tag) => {
+        const main = ctx.git.resolve(remoteMain(ctx))
+        // A tag beside main is no release of this train: it is not built, and hides no other.
+        const beside: string[] = []
+        const releases = (await gh.listReleases()).filter(({ tag_name: tag, draft }) => {
+          if (draft || agentVersion(tag) === undefined || !hasTag(ctx, tag)) return true
+          const at = ctx.git.run(['rev-parse', `refs/tags/${tag}^{commit}`]).trim()
+          if (ctx.git.isAncestor(at, main)) return true
+          beside.push(tag)
+          return false
+        })
+        const newest = newestAgentRelease(releases)
+        for (const tag of beside) {
+          const text = `the release ${tag} is not on main: ignored`
+          // An old one stays what it is; one above every release of main needs a person.
+          if (newerAgentRelease(tag, newest)) notice(ctx, 'warning', text)
+          else log(ctx, `- ${text}`)
+        }
+        const { due, sign, without } = packageState(releases, (tag) => {
           if (!hasTag(ctx, tag)) throw new ReleaseError(`the published release ${tag} has no tag`)
           if (!has(tag, 'agent/node/packaging/verify-release.sh')) return undefined
           const manifest = has(tag, 'agent/node/packaging/manifest')
@@ -950,16 +981,74 @@ export async function main(
         return 0
       }
       case 'attach-agent': {
-        const [tag, dir] = args
-        if (tag === undefined || dir === undefined) {
-          throw new ReleaseError('attach-agent needs a tag and a directory')
+        const [tag, commit, dir] = args
+        if (tag === undefined || commit === undefined || dir === undefined) {
+          throw new ReleaseError('attach-agent needs a tag, its commit and a directory')
         }
         if (gh === undefined) throw new ReleaseError('attach-agent needs a token')
         log(ctx, `## Package of ${tag}`)
         log(ctx)
         try {
           const keys = releaseKeys(ctx.root)
-          for (const line of await attachPackage(gh, tag, dir, keys, dryRun)) log(ctx, `- ${line}`)
+          const release = { tag, commit }
+          for (const line of await attachPackage(gh, release, dir, keys, dryRun))
+            log(ctx, `- ${line}`)
+        } catch (e) {
+          if (e instanceof GitHubError) throw e
+          throw new ReleaseError(e instanceof Error ? e.message : String(e))
+        }
+        return 0
+      }
+      case 'server-sbom': {
+        const [dir, chosen] = args
+        if (dir === undefined) throw new ReleaseError('server-sbom needs a directory')
+        if (gh === undefined && chosen === undefined) {
+          throw new ReleaseError('server-sbom needs a token or a tag')
+        }
+        if (fetch) fetchMain(ctx)
+        const tag = chosen ?? (gh && releaseWithoutSbom(await gh.listReleases()))
+        const version = tag === undefined ? undefined : serverVersion(tag)
+        if (tag === undefined) {
+          log(ctx, 'The newest exponetdb release has its bill of materials.')
+          return 0
+        }
+        if (version === undefined) throw new ReleaseError(`${tag} is not an exponetdb release tag`)
+        if (!hasTag(ctx, tag)) throw new ReleaseError(`the release ${tag} has no tag here`)
+        const commit = ctx.git.run(['rev-parse', `refs/tags/${tag}^{commit}`]).trim()
+        // The signature of the file speaks for main.
+        if (!ctx.git.isAncestor(commit, ctx.git.resolve(remoteMain(ctx)))) {
+          throw new ReleaseError(`the release ${tag} (${commit.slice(0, 12)}) is not on main`)
+        }
+        const time = Number(ctx.git.run(['show', '-s', '--format=%ct', commit]).trim())
+        const name = sbomName(version)
+        try {
+          const text = billOfMaterials({ version, commit, time }, (path) =>
+            ctx.git.show(commit, path),
+          )
+          writeFileSync(join(dir, name), text)
+        } catch (e) {
+          throw new ReleaseError(
+            `the bill of materials of ${tag} failed: ${e instanceof Error ? e.message : String(e)}`,
+          )
+        }
+        const file = env['GITHUB_OUTPUT']
+        if (file !== undefined && file.length > 0)
+          appendFileSync(file, `tag=${tag}\nname=${name}\n`)
+        log(ctx, `Wrote the bill of materials of ${tag} (${commit.slice(0, 12)}): ${name}.`)
+        return 0
+      }
+      case 'attach-server-sbom': {
+        const [tag, dir] = args
+        const version = tag === undefined ? undefined : serverVersion(tag)
+        if (tag === undefined || version === undefined || dir === undefined) {
+          throw new ReleaseError(
+            'attach-server-sbom needs an exponetdb release tag and a directory',
+          )
+        }
+        if (gh === undefined) throw new ReleaseError('attach-server-sbom needs a token')
+        try {
+          const content = new Uint8Array(readFileSync(join(dir, sbomName(version))))
+          log(ctx, `- ${await attachSbom(gh, tag, content)}`)
         } catch (e) {
           if (e instanceof GitHubError) throw e
           throw new ReleaseError(e instanceof Error ? e.message : String(e))
@@ -968,7 +1057,7 @@ export async function main(
       }
       default:
         console.error(
-          'usage: release plan|drafts|cut|bootstrap|agent-packages|sign-agent|attach-agent (see tooling/release/main.ts)',
+          'usage: release plan|drafts|cut|bootstrap|agent-packages|sign-agent|attach-agent|server-sbom|attach-server-sbom (see tooling/release/main.ts)',
         )
         return 2
     }

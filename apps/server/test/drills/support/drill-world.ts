@@ -16,8 +16,8 @@ import {
   OWNER_ROLE,
 } from '../../support/mcp-int-world.ts'
 import type { Person } from '../../support/node-world.ts'
+import { RoleProcess } from './role-process.ts'
 import { TcpProxy } from './tcp-proxy.ts'
-import { WorkerProcess } from './worker-process.ts'
 
 /**
  * The world of the fault drills (exponetdb-docs/14-roadmap/fault-drills.md): the real program over
@@ -61,7 +61,7 @@ export interface DrillWorld {
   startWorker(options?: {
     readonly clockShiftMs?: number
     readonly drainMs?: number
-  }): Promise<WorkerProcess>
+  }): Promise<RoleProcess>
   /** Ends every worker still running, frozen ones included. */
   stopWorkers(): Promise<void>
   /**
@@ -147,7 +147,7 @@ export async function drillWorld(name: string): Promise<DrillWorld> {
   const store = await TcpProxy.start(storeUrl.hostname, Number(storeUrl.port))
   storeUrl.hostname = '127.0.0.1'
   storeUrl.port = String(store.port)
-  const workers: WorkerProcess[] = []
+  const workers: RoleProcess[] = []
   const database = ids.stagingDatabase
   await withSuperuser(pg17, database, async (c) => {
     for (const table of ['drill_effects', 'drill_gate']) {
@@ -163,7 +163,7 @@ export async function drillWorld(name: string): Promise<DrillWorld> {
     target,
     store,
     async startWorker(options) {
-      const worker = await WorkerProcess.start(
+      const worker = await RoleProcess.start(
         {
           EXPONETDB_CONTROL_STORE_URL: storeUrl.toString(),
           EXPONETDB_INSTALLATION_ID: w.db.installationId,
