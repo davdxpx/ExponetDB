@@ -28,6 +28,7 @@ import { executionRolesMessages } from './messages/execution-roles.ts'
 import { fleetMessages } from './messages/fleet.ts'
 import { fleetAnswerMessages } from './messages/fleet-answer.ts'
 import { infrastructureMessages } from './messages/infrastructure.ts'
+import { infrastructureSharedMessages } from './messages/infrastructure-shared.ts'
 import { migrationFailureMessages } from './messages/migration-failure.ts'
 import { migrationRecoveryMessages } from './messages/migration-recovery.ts'
 import { migrationReviseMessages } from './messages/migration-revise.ts'
@@ -86,6 +87,7 @@ export const CATALOG_PARTS = {
   targetBackups: targetBackupsMessages,
   performance: performanceMessages,
   infrastructure: infrastructureMessages,
+  infrastructureShared: infrastructureSharedMessages,
   accessAdmin: accessAdminMessages,
   audit: auditMessages,
   breakGlass: breakGlassMessages,
@@ -139,6 +141,7 @@ export const en = {
   ...targetBackupsMessages,
   ...performanceMessages,
   ...infrastructureMessages,
+  ...infrastructureSharedMessages,
   ...accessAdminMessages,
   ...auditMessages,
   ...breakGlassMessages,
