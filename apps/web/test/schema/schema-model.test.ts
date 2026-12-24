@@ -1,5 +1,6 @@
 import type { SchemaObject, SchemaObjectRef } from '@exponetdb/sdk/operations'
 import { describe, expect, it } from 'vitest'
+import { isBrowsableKind } from '../../src/features/schema/object-key.ts'
 import {
   buildErdData,
   columnKeys,
@@ -7,7 +8,6 @@ import {
   formatBytes,
   groupByParent,
   invalidIndexes,
-  isBrowsableKind,
   kindPlan,
   neighborhood,
   parseForeignKey,

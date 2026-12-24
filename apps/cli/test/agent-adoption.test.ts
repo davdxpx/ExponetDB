@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { enrollmentInstructions } from '../src/commands/node.ts'
+import { enrollmentInstructions, setupInstructions } from '../src/commands/node.ts'
 import { FakeApi, ok, ulid } from './fake-api.ts'
 
 /**
@@ -79,5 +79,23 @@ describe('the enrollment instructions', () => {
     expect(enrollmentInstructions('/tmp/node.token', null, []).join('\n')).toContain(
       '--expect-key JOB_KEY_FINGERPRINT',
     )
+  })
+
+  it('are one line to paste when ExponetDB has it, and say why when it has not', () => {
+    const command = "sudo sh -c 'x' setup"
+    const lines = setupInstructions('/tmp/node.token', null, [], { state: 'available', command })
+    expect(lines).toContain(command)
+    expect(lines.join('\n')).not.toContain('--expect-key')
+    for (const [setup, why] of [
+      [{ state: 'no_release', command: null }, 'carries no signed release'],
+      [{ state: 'too_old', command: null }, 'is too old'],
+      [{ state: 'incomplete', command: null }, 'for both amd64 and arm64'],
+      [{ state: 'unreadable', command: null }, 'could not be read'],
+      [undefined, 'did not say'],
+    ] as const) {
+      const text = setupInstructions('/tmp/node.token', null, [], setup).join('\n')
+      expect(text).toContain(why)
+      expect(text).toContain('--expect-key')
+    }
   })
 })

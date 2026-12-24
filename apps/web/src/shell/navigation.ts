@@ -573,6 +573,7 @@ export const TARGET_NAV: readonly TargetNavItem[] = [
  */
 export const TARGET_SHORTCUTS: Readonly<Partial<Record<TargetSection, CommandShortcutId>>> = {
   overview: 'db.overview',
+  data: 'db.data',
   schema: 'db.schema',
   sql: 'db.sql',
   migrations: 'db.migrations',

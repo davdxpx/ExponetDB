@@ -320,6 +320,12 @@ export class World {
   jobsNextCursor: string | null = null
   certs: NodeCertificates = certificates()
   enrollPlans: PlanRead[] = []
+  /** What `GET /enrollment-tokens` says about setting a server up. */
+  agentSetup: { state: string; version: string | null; command: string | null } = {
+    state: 'no_release',
+    version: null,
+    command: null,
+  }
   /** The scopes of a permission in `me`; a permission not here is held globally. */
   readonly permissionScopes = new Map<Permission, unknown[]>()
   /** `GET /clusters/{id}/credentials`: versions and states only. */
@@ -507,6 +513,7 @@ function read(world: World, p: string, url: URL): Response {
               },
             ],
       truncated: false,
+      agentSetup: world.agentSetup,
       source: 'live',
       observedAt: new Date().toISOString(),
     })
