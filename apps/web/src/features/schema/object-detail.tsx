@@ -26,6 +26,7 @@ import type { TargetRoute } from '../target/params.ts'
 import { nounPhrase } from '../target/phrases.ts'
 import { BrowsePanel, type BrowseSession, useBrowseSession } from './browse-panel.tsx'
 import { ObjectActions } from './object-actions.tsx'
+import { isBrowsableKind } from './object-key.ts'
 import { PlainName } from './plain-name.tsx'
 import { type SchemaRead, useSchemaObject } from './queries.ts'
 import {
@@ -33,7 +34,6 @@ import {
   columnKeys,
   formatBytes,
   invalidIndexes,
-  isBrowsableKind,
   type ObjectKey,
   objectKeyOfRef,
   refKey,

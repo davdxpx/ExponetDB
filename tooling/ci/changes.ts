@@ -65,6 +65,7 @@ export const DRILL_PATHS: readonly string[] = [
   'agent/node/internal/testdisk/',
   'agent/node/internal/replica/',
   'agent/node/packaging/systemd/',
+  'tooling/dev/agent-abilities.txt',
   'tooling/dev/mixed-versions.sh',
   'tooling/dev/node-clusters.sh',
   'tooling/dev/slow-postgres.sh',
