@@ -6,10 +6,9 @@ import {
   isActionId,
 } from '@exponetdb/contracts'
 import { ControlStoreError, type Queryable, type Row, type Tx } from '@exponetdb/control-store'
-import { type ApprovalId, isId, isJsonObject, newId, type OperationId } from '@exponetdb/kernel'
+import { type ApprovalId, isId, newId, type OperationId } from '@exponetdb/kernel'
 import {
   APPROVAL_WINDOW_SECONDS,
-  type ChangedBinding,
   type OperationRecord,
   PAST_APPROVAL_WINDOW,
   type PlanRecord,
@@ -22,13 +21,8 @@ import { PolicyEngine, principalFacts } from '@exponetdb/policy'
 import type { AccessPolicyContext } from './access/operations.ts'
 import { operationActor } from './access/operations.ts'
 import { humanActor, webClient } from './audit.ts'
-import {
-  holds,
-  INSTALLATION_SUBJECT,
-  loadGrants,
-  type SubjectChain,
-} from './authorization/scope.ts'
 import { AuthError } from './errors.ts'
+import { isPartialRolePlan, mayApprove } from './plan-approval.ts'
 import { requiredApprovals } from './plan-requirements.ts'
 import { alikeReasons, planSetDigest } from './plan-sets.ts'
 import { selfApprovalParams } from './self-approval.ts'
@@ -111,6 +105,7 @@ export async function approvalsOf(q: Queryable, operationId: string): Promise<Ap
   return rows.map(approvalFromRow)
 }
 
+export { approvalsHold, isPartialRolePlan, mayApprove, planSubjectChain } from './plan-approval.ts'
 export { requiredApprovals } from './plan-requirements.ts'
 
 /** Whether a person made the plan with their own hands, not an agent for them. */
@@ -128,6 +123,8 @@ export function isSelfApproval(plan: PlanRecord, session: SessionContext): boole
  */
 export async function ownApprovalAllowed(q: Queryable, plan: PlanRecord): Promise<boolean | null> {
   if (plan.actor.kind !== 'human') return null
+  // Somebody above the giver approves a role given in one product or project, never the giver.
+  if (isPartialRolePlan(plan)) return false
   const { allowed, readable } = await selfApprovalParams(q)
   return readable && (allowed || !madeByHand(plan))
 }
@@ -201,101 +198,13 @@ async function pendingOperation(
   return { operation, plan }
 }
 
-/**
- * The scope chain an approval must cover: the plan's subject as recorded at
- * planning time from the registry (authorization.md §5: the recorded
- * subject governs, so an approval cannot be widened or narrowed by a later
- * registry change). An installation-wide plan has the empty chain.
- */
-export function planSubjectChain(plan: PlanRecord): SubjectChain | undefined {
-  const subject = plan.body['subject']
-  if (!isJsonObject(subject)) {
-    return undefined
-  }
-  const chain: { -readonly [K in keyof SubjectChain]: SubjectChain[K] } = {}
-  for (const member of ['productId', 'projectId', 'environmentId', 'targetId'] as const) {
-    const value = subject[member]
-    if (value !== undefined) {
-      if (typeof value !== 'string') return undefined
-      chain[member] = value
-    }
-  }
-  const tier = subject['tier']
-  if (tier === 'prod' || tier === 'nonprod') {
-    chain.tier = tier
-  } else if (tier !== undefined) {
-    return undefined
-  }
-  return Object.keys(chain).length === 0 ? INSTALLATION_SUBJECT : chain
-}
-
-/**
- * Whether the approvals a plan requires still hold when its operation is
- * about to start (the worker's dispatch admission, Wave 5 correction F2).
- * An approval counts only when it names the plan's hash, its cooling period
- * is over, its approver still is an active human holding `plans.approve` at
- * a scope covering the plan's subject, and, for a self-approval, the policy
- * still allows self-approvals; a rejection holds the operation back. A plan
- * that requires none holds trivially. The `approval` binding names what is
- * missing; undefined when they hold.
- */
-export async function approvalsHold(
-  q: Queryable,
-  operationId: string,
-  plan: PlanRecord,
-): Promise<ChangedBinding | undefined> {
-  const required = requiredApprovals(plan)
-  if (required === 0) {
-    return undefined
-  }
-  const chain = planSubjectChain(plan)
-  if (chain === undefined) {
-    return { binding: 'approval', actual: 'subject_invalid' }
-  }
-  const { rows } = await q.query(
-    'auth.approvals.at_dispatch',
-    `SELECT approver_identity_id, decision, plan_hash, self_approval,
-            not_before <= clock_timestamp() AS due
-       FROM approvals.plan_approvals WHERE operation_id = $1 AND plan_id = $2
-      ORDER BY decided_at, approval_id`,
-    [operationId, plan.planId],
-  )
-  if (rows.some((r) => r.text('decision') === 'rejected')) {
-    return { binding: 'approval', actual: 'rejected' }
-  }
-  const self = await selfApprovalParams(q)
-  let held = 0
-  for (const row of rows) {
-    const approver = row.text('approver_identity_id')
-    if (
-      row.text('plan_hash') !== plan.planHash ||
-      !row.bool('due') ||
-      (row.bool('self_approval') && !self.allowed) ||
-      !isId('idn', approver)
-    ) {
-      continue
-    }
-    if (holds(await loadGrants(q, approver), 'plans.approve', chain)) {
-      held += 1
-    }
-  }
-  return held >= Math.max(1, required)
-    ? undefined
-    : { binding: 'approval', expected: required, actual: held }
-}
-
 async function liveApprovals(tx: Tx, operationId: string, plan: PlanRecord): Promise<number> {
-  const chain = planSubjectChain(plan)
-  if (chain === undefined) {
-    return 0
-  }
   let count = 0
   for (const approval of await approvalsOf(tx, operationId)) {
     if (approval.decision !== 'approved') {
       continue
     }
-    const grants = await loadGrants(tx, approval.approverIdentityId)
-    if (holds(grants, 'plans.approve', chain)) {
+    if (await mayApprove(tx, plan, approval.approverIdentityId)) {
       count += 1
     }
   }
@@ -459,6 +368,24 @@ export async function approve(
   if (input.planHash !== plan.planHash) {
     throw new AuthError('PLAN_STALE', {
       details: { planId: plan.planId, changedBindings: [{ binding: 'planHash' }] },
+    })
+  }
+  // The engine decided on the plan's subject; a role given in one product or project needs
+  // somebody above the giver on top of it, whatever the policy settings say.
+  if (isPartialRolePlan(plan) && !(await mayApprove(tx, plan, session.identityId))) {
+    throw new AuthError('POLICY_DENIED', {
+      details: {
+        rules: [
+          {
+            id: 'access.approval-above',
+            result: 'fail',
+            severity: 'deny',
+            message:
+              'Somebody whose own role reaches further than the one of the person who gives this role approves it; neither that person nor the one who gets the role.',
+            overridableByBreakGlass: false,
+          },
+        ],
+      },
     })
   }
   const self = isSelfApproval(plan, session)
