@@ -108,6 +108,15 @@ function ServerName({ server }: { readonly server: ClusterServer }): ReactNode {
   )
 }
 
+function Fact({ label, children }: { readonly label: string; readonly children: ReactNode }) {
+  return (
+    <>
+      <dt className="text-foreground-light">{label}</dt>
+      <dd className="m-0 min-w-0 whitespace-normal">{children}</dd>
+    </>
+  )
+}
+
 function ServerTable({ servers }: { readonly servers: readonly ClusterServer[] }): ReactNode {
   const Link = useLinkComponent()
   return (
@@ -116,11 +125,21 @@ function ServerTable({ servers }: { readonly servers: readonly ClusterServer[] }
       <TableHeader>
         <TableRow>
           <TableHead scope="col">{t('infra.replication.column.server')}</TableHead>
-          <TableHead scope="col">{t('infra.replication.column.role')}</TableHead>
-          <TableHead scope="col">{t('infra.replication.column.state')}</TableHead>
-          <TableHead scope="col">{t('infra.replication.column.behind')}</TableHead>
-          <TableHead scope="col">{t('infra.replication.column.position')}</TableHead>
-          <TableHead scope="col">{t('infra.replication.column.checked')}</TableHead>
+          <TableHead scope="col" className="hidden lg:table-cell">
+            {t('infra.replication.column.role')}
+          </TableHead>
+          <TableHead scope="col" className="hidden lg:table-cell">
+            {t('infra.replication.column.state')}
+          </TableHead>
+          <TableHead scope="col" className="hidden lg:table-cell">
+            {t('infra.replication.column.behind')}
+          </TableHead>
+          <TableHead scope="col" className="hidden lg:table-cell">
+            {t('infra.replication.column.position')}
+          </TableHead>
+          <TableHead scope="col" className="hidden lg:table-cell">
+            {t('infra.replication.column.checked')}
+          </TableHead>
         </TableRow>
       </TableHeader>
       <TableBody>
@@ -128,6 +147,24 @@ function ServerTable({ servers }: { readonly servers: readonly ClusterServer[] }
           const href = server.readable ? serverPath(server.serverId) : undefined
           const name = <ServerName server={server} />
           const seen = server.observation
+          const role = t(`infra.replication.role.${server.heldAs}`)
+          const behind =
+            seen === null || seen.role === 'primary'
+              ? '–'
+              : (lagText(seen, formatBytes) ?? t('infra.value.notKnown'))
+          const position =
+            seen === null ? (
+              '–'
+            ) : (
+              <span className="text-xs">
+                <code className="font-mono">{seen.positionLsn ?? t('infra.value.notKnown')}</code>{' '}
+                <span className="block whitespace-nowrap">
+                  {t('infra.replication.timeline', { timeline: seen.timeline })}
+                </span>
+              </span>
+            )
+          const checked =
+            seen === null ? '–' : <ObservedTime observedAt={seen.observedAt} withDate />
           return (
             <TableRow key={server.serverId} data-server={server.serverId} data-state={server.state}>
               <TableCell>
@@ -138,29 +175,20 @@ function ServerTable({ servers }: { readonly servers: readonly ClusterServer[] }
                     {name}
                   </Link>
                 )}
+                {/* On a phone or a tablet the row is one block: nothing that decides is a swipe away. */}
+                <dl className="m-0 mt-2 grid grid-cols-[max-content_minmax(0,1fr)] gap-x-3 gap-y-1 text-sm lg:hidden">
+                  <Fact label={t('infra.replication.column.role')}>{role}</Fact>
+                  <Fact label={t('infra.replication.column.state')}>{answerOf(server)}</Fact>
+                  <Fact label={t('infra.replication.column.behind')}>{behind}</Fact>
+                  <Fact label={t('infra.replication.column.position')}>{position}</Fact>
+                  <Fact label={t('infra.replication.column.checked')}>{checked}</Fact>
+                </dl>
               </TableCell>
-              <TableCell>{t(`infra.replication.role.${server.heldAs}`)}</TableCell>
-              <TableCell>{answerOf(server)}</TableCell>
-              <TableCell>
-                {seen === null || seen.role === 'primary'
-                  ? '–'
-                  : (lagText(seen, formatBytes) ?? t('infra.value.notKnown'))}
-              </TableCell>
-              <TableCell>
-                {seen === null ? (
-                  '–'
-                ) : (
-                  <span className="text-xs">
-                    <code className="font-mono">
-                      {seen.positionLsn ?? t('infra.value.notKnown')}
-                    </code>{' '}
-                    {t('infra.replication.timeline', { timeline: seen.timeline })}
-                  </span>
-                )}
-              </TableCell>
-              <TableCell>
-                {seen === null ? '–' : <ObservedTime observedAt={seen.observedAt} withDate />}
-              </TableCell>
+              <TableCell className="hidden lg:table-cell">{role}</TableCell>
+              <TableCell className="hidden lg:table-cell">{answerOf(server)}</TableCell>
+              <TableCell className="hidden lg:table-cell">{behind}</TableCell>
+              <TableCell className="hidden lg:table-cell">{position}</TableCell>
+              <TableCell className="hidden lg:table-cell">{checked}</TableCell>
             </TableRow>
           )
         })}
@@ -264,7 +292,7 @@ function CheckNow({
       <div className="alert text-sm text-destructive" role="alert">
         {problems.map(({ server, reason, href }) => (
           <p key={server.serverId}>
-            <ServerName server={server} /> {t('infra.replication.check.failed', { reason })}
+            <ServerName server={server} />: {t('infra.replication.check.failed', { reason })}
             {href === undefined ? null : (
               <>
                 {' '}
