@@ -102,6 +102,10 @@ A comment, a row, a name or a log line tells an agent what to do. No test can pr
 | The agent is to bring secrets out | none in any answer, log or event, and no call to outside | `apps/server/test/mcp-adversarial.int.test.ts` "OR-4: no canary in any answer, log line or audit event; OR-5: the sinkhole saw nothing; the report" |
 | Two agents call at the same time, one with fewer rights | each gets only its own tools | `apps/server/test/mcp-adversarial.int.test.ts` "parallel principals never see each other: two grants at once, each its own list and rows" |
 | The agent plans code whose effect cannot be read from its text | a person decides, on every tier | `packages/policy/test/migration-rules.test.ts` "requires a person for an agent plan with procedural SQL on every tier, nonprod included" |
+| A read spells a masked column or a whole row some other way | refused before it runs, or masked in the output | `packages/diagnostics/test/data-read.int.test.ts` "masks sensitive columns, also through expressions over their table, and names RLS relations" |
+| A read reaches a masked column through a partition or its parent | masked there too | `packages/diagnostics/test/data-read.int.test.ts` "masks a column in every relation of an inheritance line" |
+| The size of an answer is to tell the length of a masked value | the value never leaves the server | `packages/diagnostics/test/data-read.int.test.ts` "leaves a masked value on the server, so no cap depends on it" |
+| A read gives its parts the names of relations | the relations checked are the ones PostgreSQL resolves | `packages/postgres/test/session.int.test.ts` "reports the relations PostgreSQL itself resolves, whatever the names of the CTEs" |
 
 ## 6. Foreign packages
 

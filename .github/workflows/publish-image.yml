@@ -108,6 +108,11 @@ jobs:
             echo "VERSION=${VERSION}" >> "${GITHUB_ENV}"
           fi
 
+      # A release from before this script has no such file; its build asks the registry once.
+      - name: Fetch the base images
+        timeout-minutes: 5
+        run: if [ -f tooling/ci/pull-images.sh ]; then bash tooling/ci/pull-images.sh Dockerfile; fi
+
       # Same build as the `image` job of ci.yml: base images are pinned by
       # digest in the Dockerfile, the commit is the only input that varies.
       - name: Build the image
