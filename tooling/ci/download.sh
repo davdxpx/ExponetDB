@@ -18,6 +18,7 @@ if [ "$#" -lt 2 ]; then
   echo "usage: download.sh \"<seconds> [<seconds> ...]\" <command> [argument ...]" >&2
   exit 2
 fi
+mirrors=${APT_MIRRORS:-/etc/apt/apt-mirrors.txt}
 read -ra limits <<<"$1"
 shift
 
@@ -32,6 +33,13 @@ for limit in "${limits[@]}"; do
       if [ "$wait" = 60 ]; then echo "::warning::dpkg is still not ready, trying anyway"; fi
       sleep 1
     done
+  fi
+  # GitHub's runners list the mirrors that apt asks for Ubuntu's packages, the one of Azure first.
+  # When it takes no connection, apt goes to the next one for the first files and then stands still,
+  # for minutes, as on 2026-12-24. So the first mirror becomes the last one.
+  if [ "$try" -gt 1 ] && [ -w "$mirrors" ] && grep -qE 'priority:1$' "$mirrors"; then
+    echo "apt now asks this mirror last: $(grep -E 'priority:1$' "$mirrors")"
+    sed -i -E 's/priority:1$/priority:9/' "$mirrors" || true
   fi
   status=0
   started=$SECONDS

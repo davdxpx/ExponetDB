@@ -14,7 +14,7 @@ import { ACCOUNT_TABS } from '../features/account/account-area.tsx'
 import { isRecoverySession } from '../features/account/account-model.ts'
 import { t } from '../lib/i18n/i18n.ts'
 import { useMe } from '../lib/session/guard.tsx'
-import { heldPermissions } from '../lib/session/holds-at.ts'
+import { offeredPermissions } from '../lib/session/holds-at.ts'
 import { breadcrumbTrail, fleetPath, pageId } from './breadcrumb-trail.ts'
 import { PathSeparator } from './path-separator.tsx'
 
@@ -36,7 +36,7 @@ export function HeaderPath({
   const Link = useLinkComponent()
   const me = useMe()
   const match = useRouterState({ select: (state) => state.matches.at(-1) })
-  const held = useMemo(() => heldPermissions(me), [me])
+  const held = useMemo(() => offeredPermissions(me), [me])
   // The router serves an address with a slash at its end as the same page.
   const path = pathname.replace(/(?<=.)\/+$/, '')
   const steps =

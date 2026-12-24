@@ -49,9 +49,51 @@ export function holdsAt(me: Me, permission: Permission, subject: PermissionSubje
 }
 
 /**
- * The permissions the session holds at any scope, for the navigation (UXT-3 round 2 F-9): a page
- * none of whose permissions the person holds anywhere is not offered. Information, as above.
+ * Whether the session holds `permission` for the whole installation: what servers, clusters,
+ * people, roles, policies and new products ask for. A role in one product does not reach them.
  */
+export function holdsForAll(me: Me, permission: Permission): boolean {
+  return holdsAt(me, permission, {})
+}
+
+/** Whether the session holds `permission` for at least one product as a whole, or for all. */
+export function holdsForSomeProduct(me: Me, permission: Permission): boolean {
+  return me.effectivePermissions.some(
+    (entry) =>
+      entry.permission === permission &&
+      entry.scopes.some((scope) => scope.kind === 'global' || scope.kind === 'product'),
+  )
+}
+
+/** The same, or for at least one project. */
+export function holdsForSomeProject(me: Me, permission: Permission): boolean {
+  return (
+    holdsForSomeProduct(me, permission) ||
+    me.effectivePermissions.some(
+      (entry) =>
+        entry.permission === permission && entry.scopes.some((scope) => scope.kind === 'project'),
+    )
+  )
+}
+
+/** The permissions the session holds at any scope. Information, as above. */
 export function heldPermissions(me: Me): ReadonlySet<string> {
   return new Set(me.effectivePermissions.map((entry) => entry.permission))
+}
+
+/** Permissions whose pages belong to the installation: a narrower role reads none of them. */
+const INSTALLATION_PAGES: readonly Permission[] = ['access.read', 'nodes.read', 'policy.manage']
+
+/**
+ * The permissions the navigation offers pages for: those held at any scope, without the ones
+ * that only a role for the whole installation turns into a page. Information, as above.
+ */
+export function offeredPermissions(me: Me): ReadonlySet<string> {
+  const held = new Set(heldPermissions(me))
+  for (const permission of INSTALLATION_PAGES) {
+    if (!holdsForAll(me, permission)) held.delete(permission)
+  }
+  // Roles are listed per product and project; managing access of one database has no list.
+  if (!holdsForSomeProject(me, 'access.manage')) held.delete('access.manage')
+  return held
 }

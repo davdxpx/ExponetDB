@@ -85,6 +85,8 @@ describe('ci.yml', () => {
     expect(ok).toContain(`agent="$(jq -r '.changes.outputs.agent // "true"'`)
     expect(needsUpdateLab(['apps/web/src/a.ts', 'exponetdb-docs/a.md'])).toBe(false)
     expect(needsUpdateLab(['apps/web/src/a.ts', 'agent/node/go.mod'])).toBe(true)
+    // Its images come through this script.
+    expect(needsUpdateLab(['tooling/ci/pull-images.sh'])).toBe(true)
     expect(needsUpdateLab(['.github/workflows/ci.yml'])).toBe(true)
     expect(needsUpdateLab([])).toBe(true)
     expect(readFileSync(`${ROOT}tooling/ci/changes.ts`, 'utf8')).toContain("'--name-only', '-z',")
@@ -158,7 +160,9 @@ describe('ci.yml', () => {
     const text = code(ci)
     // Named files only: a bare `test:lab` would run all of them again.
     expect(text).not.toMatch(/--cwd apps\/server test:lab\s*$/m)
-    for (const f of files) expect(text.split(`test/${f}`).length - 1, f).toBe(1)
+    // A line that only fetches the images a test names runs none.
+    const runs = text.replace(/^.*tooling\/ci\/pull-images\.sh.*$/gm, '')
+    for (const f of files) expect(runs.split(`test/${f}`).length - 1, f).toBe(1)
   })
 
   it('runs every host scenario, and the capability operations end to end', () => {
@@ -217,6 +221,12 @@ describe('ci.yml', () => {
     )
     expect(installs?.length).toBeGreaterThan(0)
     for (const line of installs ?? []) expect(line).toContain('tooling/ci/download.sh "')
+    // The same for Ubuntu's packages in every other workflow.
+    for (const file of readdirSync(`${ROOT}.github/workflows`)) {
+      for (const [line] of code(read(file)).matchAll(/^.*(apt-get|install-postgresql).*$/gm)) {
+        expect(line, file).toContain('tooling/ci/download.sh "')
+      }
+    }
   })
 
   it('caches only the Bun download cache, keyed on the lockfile', () => {

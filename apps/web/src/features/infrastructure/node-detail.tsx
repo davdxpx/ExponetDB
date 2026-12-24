@@ -231,7 +231,7 @@ function NodeStatusView({
                 : t('infra.node.host.value', {
                     load: node.host.loadAverage1m.toFixed(2),
                     memory: (node.host.memoryUsedBytes / 1024 ** 3).toFixed(1),
-                    disk: node.host.diskUsedPercent.toFixed(0),
+                    disk: Math.floor(node.host.diskUsedPercent),
                   }),
           },
           {

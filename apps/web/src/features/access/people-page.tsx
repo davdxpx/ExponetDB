@@ -30,9 +30,10 @@ import { useApi } from '../../lib/api/context.tsx'
 import { describeError, t } from '../../lib/i18n/i18n.ts'
 import { toReadable } from '../../lib/query/readable.ts'
 import { useMe } from '../../lib/session/guard.tsx'
+import { holdsForAll } from '../../lib/session/holds-at.ts'
 import { CreateButton } from '../../lib/ui/create-button.tsx'
 import { ProfileAvatar } from '../account/avatar.tsx'
-import { Field, holds, NativeSelect } from './fields.tsx'
+import { Field, NativeSelect } from './fields.tsx'
 import { InvitationLink, type RevealedInvitation } from './invitation-link.tsx'
 import { InviteSheet } from './invite-form.tsx'
 import { ACCESS_PAGE_LIMIT } from './keys.ts'
@@ -90,7 +91,7 @@ export function PeoplePage({
   const { client } = useApi()
   const me = useMe()
   const navigate = useNavigate()
-  const canManage = holds(me, 'access.manage')
+  const canManage = holdsForAll(me, 'access.manage')
   const line = useStatusLine()
   const searchId = useId()
   const stateId = useId()

@@ -10,7 +10,7 @@ import { type FormEvent, type ReactNode, useId, useRef, useState } from 'react'
 import { useApi } from '../../lib/api/context.tsx'
 import { type MessageKey, t } from '../../lib/i18n/i18n.ts'
 import { useMe } from '../../lib/session/guard.tsx'
-import { holds } from '../access/fields.tsx'
+import { holdsAt } from '../../lib/session/holds-at.ts'
 import { failureOf } from '../plans/failure.ts'
 import type { Target } from '../target/queries.ts'
 import { Section } from '../target-ops/section.tsx'
@@ -37,7 +37,12 @@ export function LifecycleSection({ target }: { readonly target: Target }): React
       title={t('configuration.lifecycle.title')}
       description={t('configuration.lifecycle.description')}
     >
-      {holds(me, 'registry.manage') ? (
+      {holdsAt(me, 'registry.manage', {
+        productId: target.productId,
+        projectId: target.projectId,
+        environmentId: target.environmentId,
+        targetId: target.id,
+      }) ? (
         <LifecycleActions target={target} />
       ) : (
         <NotPermittedState

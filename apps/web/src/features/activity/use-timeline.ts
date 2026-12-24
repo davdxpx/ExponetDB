@@ -305,10 +305,16 @@ function readableOf(
     ...cut,
   ]
   if (answered.length === 0) {
-    const error = readFailureOf(sources[0]?.query.error)
+    const errors = sources.map(({ query }) => readFailureOf(query.error))
+    const error = errors[0] ?? readFailureOf(undefined)
+    // One cause for every part is said once; different ones stand one to a line.
+    const same = errors.every((e) => e.code === error.code && e.message === error.message)
     return {
       state: 'failed',
-      error: sources.length === 1 ? error : { code: error.code, message: missing.join(' ') },
+      // Its details only when they are the same too: a wait of one part is not that of all.
+      error: errors.every((e) => JSON.stringify(e) === JSON.stringify(error))
+        ? error
+        : { code: error.code, message: same ? error.message : missing.join('\n') },
     }
   }
   const observedAt = new Date(
