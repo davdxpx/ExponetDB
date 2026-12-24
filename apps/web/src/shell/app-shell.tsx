@@ -33,7 +33,7 @@ import {
 } from '@exponetdb/ui-patterns'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRouterState } from '@tanstack/react-router'
-import { type ReactNode, useEffect, useMemo, useRef } from 'react'
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { ProfileAvatar } from '../features/account/avatar.tsx'
 import { displayNameOf, type ProfileMe } from '../features/account/profile-model.ts'
 import { BreakGlassBanner } from '../features/break-glass/banner.tsx'
@@ -258,9 +258,16 @@ function SectionMenuFrame({
   readonly children: ReactNode
 }): ReactNode {
   const panel = usePanelRef()
-  // Read again when the menu comes back: a person may have dragged it before it went.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the return of the menu is the trigger, not an input
-  const width = useMemo(readSectionMenuWidth, [menuShown])
+  // Each return of the menu is a panel of its own, at the width chosen last: for a panel it knows,
+  // the library would bring back a share of the window's earlier width instead.
+  const [menu, setMenu] = useState(() => ({
+    shown: menuShown,
+    returns: 0,
+    width: readSectionMenuWidth(),
+  }))
+  if (menu.shown !== menuShown) {
+    setMenu({ shown: menuShown, returns: menu.returns + 1, width: readSectionMenuWidth() })
+  }
   return (
     <ResizablePanelGroup
       orientation="horizontal"
@@ -274,9 +281,9 @@ function SectionMenuFrame({
     >
       {menuShown ? (
         <ResizablePanel
-          id="section-menu"
+          id={`section-menu-${menu.returns}`}
           panelRef={panel}
-          defaultSize={width}
+          defaultSize={menu.width}
           minSize={SECTION_MENU_MIN_WIDTH}
           maxSize={SECTION_MENU_MAX_WIDTH}
           groupResizeBehavior="preserve-pixel-size"
