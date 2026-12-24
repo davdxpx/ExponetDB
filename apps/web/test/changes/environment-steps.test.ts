@@ -19,6 +19,7 @@ function withStates(
   } as unknown as MigrationStream
 }
 
+const AT = '2026-12-24T08:00:00.000Z'
 const MIRROR = { divergent: false } as never
 const TARGET = {} as never
 
@@ -45,6 +46,50 @@ describe('what to know about an environment', () => {
     const cell = read.bundles[0]?.states[0]
     Object.assign(cell ?? {}, { checksumMatches: false })
     expect(stepCounts(read, 'staging')).toMatchObject({ look: 1, verified: 0 })
+  })
+
+  it('counts a discarded migration apart, but never hides what an environment holds', () => {
+    const read = withStates(['not_applied', 'verified', 'failed', 'reverted'])
+    for (const bundle of read.bundles) Object.assign(bundle, { discardedAt: AT })
+    expect(stepCounts(read, 'staging')).toMatchObject({
+      discarded: 1,
+      waiting: 0,
+      verified: 1,
+      look: 1,
+      reverted: 1,
+    })
+    const only = withStates(['not_applied'])
+    Object.assign(only.bundles[0] ?? {}, { discardedAt: AT })
+    const environment = { target: TARGET, mirror: MIRROR }
+    expect(stepVerdict(only, environment, stepCounts(only, 'staging'))).toEqual({
+      tone: 'default',
+      text: 'Nothing to apply',
+    })
+    // Older ones that are not listed may still wait.
+    expect(
+      stepVerdict({ ...only, truncated: true }, environment, stepCounts(only, 'staging')).text,
+    ).toBe('Nothing shown here to apply')
+  })
+
+  it('says that a baseline checked a migration, and never calls that verified', () => {
+    const read = withStates(['applied', 'verified'])
+    const [cell] = read.bundles[0]?.states ?? []
+    const by = (status: string, checksumMatches: boolean) =>
+      Object.assign(cell ?? {}, {
+        checksumMatches,
+        verification: { status, verifiedAt: AT, via: 'baseline:shop' },
+      })
+    const environment = { target: TARGET, mirror: MIRROR }
+    by('passed', true)
+    expect(stepCounts(read, 'staging')).toMatchObject({ covered: 1, verified: 1, applied: 0 })
+    expect(stepVerdict(read, environment, stepCounts(read, 'staging'))).toEqual({
+      tone: 'success',
+      text: '1 checked by a baseline',
+    })
+    by('error', true)
+    expect(stepCounts(read, 'staging')).toMatchObject({ covered: 0, applied: 1 })
+    by('passed', false)
+    expect(stepCounts(read, 'staging')).toMatchObject({ covered: 0, look: 1 })
   })
 
   it('says "all verified" only when every migration of the project is', () => {

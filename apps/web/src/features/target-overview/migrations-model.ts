@@ -1,5 +1,6 @@
 import type { MigrationStream } from '@exponetdb/sdk/operations'
 import type { MessageKey } from '../../lib/i18n/i18n.ts'
+import { shownState } from '../migrations/cell-state.ts'
 
 /**
  * The pure part of the migration block: the columns (environments in
@@ -52,9 +53,11 @@ export function cellOf(bundle: Bundle, slug: string): Cell | undefined {
 const KNOWN = [
   'not_applied',
   'applied',
+  'covered',
   'verified',
   'failed',
   'reverted',
+  'discarded',
   'divergent',
   'unknown',
 ] as const
@@ -67,9 +70,13 @@ export interface StreamState {
   readonly checksumDiffers: boolean
 }
 
-export function streamState(cell: Cell | undefined): StreamState {
+export function streamState(
+  bundle: Pick<Bundle, 'discardedAt'>,
+  cell: Cell | undefined,
+): StreamState {
   if (cell === undefined) return { state: 'unknown', checksumDiffers: false }
-  const known = KNOWN.find((state) => state === cell.state)
+  const shown = shownState(bundle, cell)
+  const known = KNOWN.find((state) => state === shown)
   return {
     state: known ?? 'other',
     checksumDiffers: cell.checksumMatches === false,

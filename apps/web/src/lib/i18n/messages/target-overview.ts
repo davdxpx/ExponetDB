@@ -252,6 +252,8 @@ export const targetOverviewMessages = {
   'overview.migrations.cell.unknown': 'Unknown',
   'overview.migrations.cell.not_applied': 'Not applied',
   'overview.migrations.cell.applied': 'Applied',
+  'overview.migrations.cell.covered': 'Applied, checked by the baseline',
+  'overview.migrations.cell.discarded': 'Discarded',
   'overview.migrations.cell.verified': 'Applied and verified',
   'overview.migrations.cell.failed': 'Verification failed',
   'overview.migrations.cell.reverted': 'Reverted',

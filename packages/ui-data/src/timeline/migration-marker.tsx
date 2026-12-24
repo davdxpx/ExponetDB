@@ -1,4 +1,14 @@
-import { AlertTriangle, Check, Circle, CircleHelp, Clock, RefreshCw, X } from '@exponetdb/icons'
+import {
+  AlertTriangle,
+  Archive,
+  Check,
+  Circle,
+  CircleHelp,
+  Clock,
+  ListChecks,
+  RefreshCw,
+  X,
+} from '@exponetdb/icons'
 import { cn } from '@exponetdb/ui'
 import type { ReactNode } from 'react'
 
@@ -26,6 +36,11 @@ export const MARKER_META: Readonly<Record<MigrationMarkerState, MarkerMeta>> = {
     description:
       'The ledger has a row for this bundle, and no passed verification is mirrored yet.',
   },
+  covered: {
+    label: 'Checked by baseline',
+    description:
+      'Applied, and the run of the baseline that covers this bundle passed. It has no verification of its own, so it is no evidence for production.',
+  },
   verified: {
     label: 'Verified',
     description: 'Applied, and the latest mirrored verification passed.',
@@ -43,6 +58,10 @@ export const MARKER_META: Readonly<Record<MigrationMarkerState, MarkerMeta>> = {
     label: 'Reverted',
     description: 'The ledger row for this bundle was reverted.',
   },
+  discarded: {
+    label: 'Discarded',
+    description: 'Not applied on this environment, and discarded as never to be applied.',
+  },
   unknown: {
     label: 'Unknown',
     description:
@@ -59,6 +78,8 @@ function Glyph({ state }: { state: MigrationMarkerState }): ReactNode {
       return <Clock aria-hidden="true" className="size-3 text-foreground-light" />
     case 'applied':
       return <Check aria-hidden="true" className="size-3 text-foreground-light" />
+    case 'covered':
+      return <ListChecks aria-hidden="true" className="size-3 text-foreground-light" />
     case 'verified':
       return (
         <span aria-hidden="true" className="inline-flex items-center text-success">
@@ -72,6 +93,8 @@ function Glyph({ state }: { state: MigrationMarkerState }): ReactNode {
       return <AlertTriangle aria-hidden="true" className="size-3 text-warning" />
     case 'reverted':
       return <RefreshCw aria-hidden="true" className="size-3 text-foreground-light" />
+    case 'discarded':
+      return <Archive aria-hidden="true" className="size-3 text-foreground-lighter" />
     case 'unknown':
       return <CircleHelp aria-hidden="true" className="size-3 text-foreground-lighter" />
   }
@@ -84,7 +107,8 @@ export interface MigrationMarkerProps {
 
 /**
  * The state of one bundle on one environment: an icon of its own shape and the word (Verified,
- * Applied, Failed, Drifted, Pending, Not applied, Reverted, Unknown). Never color alone. `unknown`
+ * Checked by baseline, Applied, Failed, Drifted, Pending, Not applied, Reverted, Discarded,
+ * Unknown). Never color alone. `unknown`
  * is never drawn like `not applied`: it means the mirror cannot say.
  */
 export function MigrationMarker({ state, className }: MigrationMarkerProps): ReactNode {

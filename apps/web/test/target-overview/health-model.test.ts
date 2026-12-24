@@ -185,7 +185,7 @@ describe('the migration matrix', () => {
     const bundle = stream.bundles[0]
     expect(bundle).toBeDefined()
     if (bundle === undefined) return
-    expect(streamState(cellOf(bundle, 'no-such-environment'))).toEqual({
+    expect(streamState(bundle, cellOf(bundle, 'no-such-environment'))).toEqual({
       state: 'unknown',
       checksumDiffers: false,
     })
@@ -195,9 +195,9 @@ describe('the migration matrix', () => {
     const stream = streamFixture()
     const bundle = stream.bundles[1]
     if (bundle === undefined) return
-    expect(streamState(cellOf(bundle, 'development')).checksumDiffers).toBe(true)
+    expect(streamState(bundle, cellOf(bundle, 'development')).checksumDiffers).toBe(true)
     expect(
-      streamState({
+      streamState(bundle, {
         environment: 'x',
         state: 'a_state_of_a_later_release',
         checksum: null,
@@ -207,6 +207,17 @@ describe('the migration matrix', () => {
         observedAt: null,
       }).state,
     ).toBe('other')
+  })
+
+  it('calls a migration discarded only where it is not applied', () => {
+    const cell = (state: string) =>
+      ({ environment: 'x', state, checksumMatches: null, verification: null }) as never
+    const discarded = { discardedAt: '2026-12-24T08:00:00.000Z' }
+    expect(streamState(discarded, cell('not_applied')).state).toBe('discarded')
+    for (const state of ['applied', 'failed', 'reverted', 'divergent', 'unknown']) {
+      expect(streamState(discarded, cell(state)).state).toBe(state)
+    }
+    expect(streamState({}, cell('not_applied')).state).toBe('not_applied')
   })
 
   it('shows the newest bundles', () => {

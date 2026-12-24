@@ -173,8 +173,8 @@ function candidateState(bundle: StreamBundle, slug: string): 'not_applied' | 'un
 /**
  * The bundles of the stream a person may plan on `slug`: those the mirror
  * holds as not applied there, and those it holds nothing for (`unknown`;
- * the server decides). Applied, verified, failed, reverted and divergent
- * bundles are not offered. In the stream's dependency order.
+ * the server decides). Applied, verified, failed, reverted, divergent and
+ * discarded bundles are not offered. In the stream's dependency order.
  */
 export function candidatesFor(
   stream: MigrationStream,
@@ -184,7 +184,7 @@ export function candidatesFor(
   if (environment === undefined || environment.target === null) return []
   const candidates: PromotionCandidate[] = []
   for (const bundle of stream.bundles) {
-    if (!isMigrationId(bundle.migrationId)) continue
+    if (!isMigrationId(bundle.migrationId) || bundle.discardedAt !== undefined) continue
     const state = candidateState(bundle, slug)
     if (state === undefined) continue
     candidates.push({

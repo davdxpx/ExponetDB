@@ -3,6 +3,7 @@ import { Badge } from '@exponetdb/ui'
 import { ObservedTime, TierChip, UntrustedName } from '@exponetdb/ui-patterns'
 import type { ReactNode } from 'react'
 import { t } from '../../lib/i18n/i18n.ts'
+import { shownState } from '../migrations/cell-state.ts'
 
 type StreamEnvironment = MigrationStream['environments'][number]
 
@@ -14,13 +15,26 @@ export interface StepCounts {
   /** The mirror holds nothing, or a state this version does not know. */
   readonly unknown: number
   readonly applied: number
+  /** Applied, and checked by the run of the baseline that covers it. */
+  readonly covered: number
   readonly reverted: number
   readonly verified: number
+  /** Not applied and never to be. */
+  readonly discarded: number
 }
 
 /** Counts every listed migration once; a missing cell is unknown, never "not applied". */
 export function stepCounts(stream: MigrationStream, slug: string): StepCounts {
-  const counts = { look: 0, waiting: 0, unknown: 0, applied: 0, reverted: 0, verified: 0 }
+  const counts = {
+    look: 0,
+    waiting: 0,
+    unknown: 0,
+    applied: 0,
+    covered: 0,
+    reverted: 0,
+    verified: 0,
+    discarded: 0,
+  }
   for (const bundle of stream.bundles) {
     const cell = bundle.states.find((state) => state.environment === slug)
     // Recorded with another checksum than the project holds: not this migration, whatever its state.
@@ -28,7 +42,8 @@ export function stepCounts(stream: MigrationStream, slug: string): StepCounts {
       counts.look += 1
       continue
     }
-    switch (cell?.state) {
+    const state = cell === undefined ? undefined : shownState(bundle, cell)
+    switch (state) {
       case 'failed':
       case 'divergent':
         counts.look += 1
@@ -37,9 +52,11 @@ export function stepCounts(stream: MigrationStream, slug: string): StepCounts {
         counts.waiting += 1
         break
       case 'applied':
+      case 'covered':
       case 'reverted':
       case 'verified':
-        counts[cell.state] += 1
+      case 'discarded':
+        counts[state] += 1
         break
       default:
         counts.unknown += 1
@@ -88,10 +105,25 @@ export function stepVerdict(
       text: t('changes.promotion.step.reverted', { count: counts.reverted }),
     }
   }
+  // Good only for a complete, current read.
+  const tone = current && !stream.truncated ? 'success' : 'default'
+  if (counts.covered > 0) {
+    return { tone, text: t('changes.promotion.step.covered', { count: counts.covered }) }
+  }
+  if (counts.verified === 0 && !stream.truncated) {
+    return { tone: 'default', text: t('changes.promotion.step.nothing') }
+  }
   return stream.truncated
-    ? { tone: 'default', text: t('changes.promotion.step.shownVerified') }
+    ? {
+        tone: 'default',
+        text: t(
+          counts.verified === 0
+            ? 'changes.promotion.step.shownNothing'
+            : 'changes.promotion.step.shownVerified',
+        ),
+      }
     : {
-        tone: current ? 'success' : 'default',
+        tone,
         text: t('changes.promotion.step.allVerified'),
       }
 }
@@ -139,7 +171,7 @@ export function EnvironmentSteps({
                   stream.truncated
                     ? 'changes.promotion.step.verifiedShown'
                     : 'changes.promotion.step.verified',
-                  { verified: counts.verified, total: stream.bundles.length },
+                  { verified: counts.verified, total: stream.bundles.length - counts.discarded },
                 )}
                 {environment.mirror === null ? null : (
                   <>
@@ -148,6 +180,11 @@ export function EnvironmentSteps({
                     <ObservedTime observedAt={environment.mirror.observedAt} />
                   </>
                 )}
+              </p>
+            )}
+            {counts.discarded === 0 ? null : (
+              <p className="m-0 text-xs text-foreground-light">
+                {t('changes.promotion.step.discarded', { count: counts.discarded })}
               </p>
             )}
             {(environment.mirror?.entriesOutsideStream ?? 0) === 0 ? null : (

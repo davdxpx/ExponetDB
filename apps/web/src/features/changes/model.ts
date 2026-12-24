@@ -12,6 +12,7 @@ import {
 import type { PlanConfirmFacts } from '@exponetdb/ui-patterns'
 import type { MessageKey } from '../../lib/i18n/i18n.ts'
 import { errorCodeMessages } from '../../lib/i18n/messages/error-codes.ts'
+import { shownState } from '../migrations/cell-state.ts'
 import { isOperationId } from '../plans/plan-model.ts'
 
 /**
@@ -343,7 +344,7 @@ export function timelineOf(stream: MigrationStream): MigrationTimelineData {
     cells: bundle.states.map(
       (cell): TimelineCell => ({
         environmentId: cell.environment,
-        state: markerStateFromStream(cell.state),
+        state: markerStateFromStream(shownState(bundle, cell)),
         at: cell.verification?.verifiedAt ?? cell.appliedAt,
         observedAt: cell.observedAt,
       }),
