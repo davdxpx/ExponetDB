@@ -82,6 +82,14 @@ export function formatMs(ms: number): string {
   return formatSeconds(ms / 1_000)
 }
 
+/** A part of a whole, 0 to 1, as `62%`, `4.1%` or `under 0.1%`; never a rounded 0 or 100. */
+export function formatPercent(part: number): string {
+  const percent = part * 100
+  if (percent > 0 && percent < 0.1) return 'under 0.1%'
+  if (percent < 9.95) return `${percent.toFixed(1)}%`
+  return percent < 100 && Math.round(percent) === 100 ? 'over 99%' : `${Math.round(percent)}%`
+}
+
 /** Seconds as a short duration: `45 s`, `12 min`, `3 h 20 min`, `2 d 4 h`. */
 export function formatSeconds(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return ''

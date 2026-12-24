@@ -20,7 +20,7 @@ const MIN_AGE_KEYS: Readonly<Record<MinAgeSeconds, MessageKey>> = {
 }
 
 const selectClass =
-  'h-8 max-w-56 rounded-md border border-default bg-surface-100 px-2 text-sm focus-ring'
+  'h-8 w-full rounded-md sm:w-auto sm:max-w-56 border border-default bg-surface-100 px-2 text-sm focus-ring'
 
 /**
  * The filters and the arrangement of the sessions list.
@@ -58,7 +58,7 @@ export function SessionFilterBar(props: {
       className="flex flex-col gap-3"
       onSubmit={(event) => event.preventDefault()}
     >
-      <div className="flex flex-wrap items-end gap-3">
+      <div className="grid grid-cols-2 items-end gap-3 sm:flex sm:flex-wrap">
         <Field label={t('connections.filters.state')}>
           {(id) => (
             <select
@@ -119,8 +119,8 @@ export function SessionFilterBar(props: {
           onChange={props.onApplicationChange}
           emptyName={t('connections.group.noApplication')}
         />
-        <div className="flex min-w-56 flex-1 flex-col gap-1">
-          <label htmlFor={textId} className="text-sm font-medium">
+        <div className="col-span-2 flex flex-col gap-1 sm:min-w-56 sm:flex-1">
+          <label htmlFor={textId} className="text-xs text-foreground-light">
             {t('connections.filters.text')}
           </label>
           <Input
@@ -204,8 +204,8 @@ function Field(props: {
 }): ReactNode {
   const id = useId()
   return (
-    <div className="flex flex-col gap-1">
-      <label htmlFor={id} className="text-sm font-medium">
+    <div className="flex min-w-0 flex-col gap-1">
+      <label htmlFor={id} className="text-xs text-foreground-light">
         {props.label}
       </label>
       {props.children(id)}

@@ -92,7 +92,7 @@ function world(): DiagnosticsWorld {
 }
 
 const pids = (): number[] =>
-  Array.from(document.querySelectorAll<HTMLElement>('tr[data-pid]')).map((row) =>
+  Array.from(document.querySelectorAll<HTMLElement>('li[id^="session-row"][data-pid]')).map((row) =>
     Number(row.dataset['pid']),
   )
 
@@ -395,9 +395,11 @@ describe('arranging the sessions', () => {
     await waitFor(() => expect(document.querySelector('[data-flat-list]')).not.toBeNull())
     expect(document.querySelectorAll('[data-role-group]').length).toBe(0)
     expect(router.state.location.searchStr).toBe('?layout=flat')
-    const table = screen.getByRole('table', { name: 'All shown sessions in one list' })
-    expect(within(table).getByRole('columnheader', { name: 'Role' })).toBeInTheDocument()
-    expect(within(table).getByRole('columnheader', { name: 'Application' })).toBeInTheDocument()
+    const list = screen.getByRole('list', { name: 'Sessions in one list' })
+    // Without the groups, each row names its application and its role.
+    const row = within(list).getAllByRole('listitem')[0]
+    expect(row).toHaveTextContent('shop-api')
+    expect(row).toHaveTextContent('app_rw')
     expect(pids()).toEqual([11, 12, 13, 14, 15])
     await user.click(screen.getByRole('button', { name: 'Grouped' }))
     await waitFor(() => expect(document.querySelector('[data-flat-list]')).toBeNull())
