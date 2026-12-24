@@ -1,5 +1,6 @@
 import type { TimeSeriesPoint } from '@exponetdb/ui-patterns'
 import type { ResponseOf } from '../../lib/api/client.ts'
+import type { ObjectKey } from '../schema/object-key.ts'
 
 /** Pure helpers of the statement page: its address, and the server's points as chart points. */
 export type StatementHistory = ResponseOf<'getStatementHistory'>
@@ -62,3 +63,25 @@ export function chartPoints(
     ...(p.state === 'measured' ? {} : { gaps: { [metric]: words(p.state) } }),
   }))
 }
+
+/** A name as PostgreSQL quotes it for display: bare when simple, else in double quotes. */
+const IDENT = '([a-z_][a-z0-9_$]*|"(?:[^"]|"")+")'
+const TABLE_LABEL = new RegExp(`^${IDENT}\\.${IDENT}(?: \\(${IDENT}\\))?$`)
+
+/**
+ * The table a proposal or a note is about, from its label `schema.table` or `schema.table (column)`,
+ * or `undefined` when the label does not name a table that was found.
+ */
+export function tableOfAdvice(entry: {
+  readonly object: string | null
+  readonly code?: string
+}): ObjectKey | undefined {
+  // The name of an unresolved table can belong to a view, or to nothing.
+  if (entry.object === null || entry.code === 'table_unresolved') return undefined
+  const [, schema, table] = TABLE_LABEL.exec(entry.object) ?? []
+  if (schema === undefined || table === undefined) return undefined
+  return { kind: 'table', key: [unquoted(schema), unquoted(table)] }
+}
+
+const unquoted = (ident: string): string =>
+  ident.startsWith('"') ? ident.slice(1, -1).replaceAll('""', '"') : ident
