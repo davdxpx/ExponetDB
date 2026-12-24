@@ -50,7 +50,7 @@ func init() {
 // for the host scenarios (apps/server/test/host/): the file names
 // "<op> <point> crash" or "<op> <point> hold". A crash removes the file (so
 // it happens once) and kills the process with SIGKILL, as a host failure
-// would; a hold waits while the file exists, then goes on.
+// would; a hold waits while the file says so, then goes on.
 func fault(path, op, point string) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -68,7 +68,7 @@ func fault(path, op, point string) {
 		}
 	case "hold":
 		for {
-			if _, err := os.Stat(path); err != nil {
+			if now, err := os.ReadFile(path); err != nil || string(now) != string(data) {
 				return
 			}
 			time.Sleep(100 * time.Millisecond)

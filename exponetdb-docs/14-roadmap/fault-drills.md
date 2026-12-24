@@ -292,6 +292,9 @@ reports it before it is gone, so a short change is not left halfway and nobody h
 | 86 | Stopped with the root helper before that was asked | `together with its root helper, right before it needs it: the change is complete` |
 | 87 | Stopped after the change, before its report | `after the change, before its report: the report still arrives` |
 | 88 | Stopped while ExponetDB cannot be reached | `while ExponetDB cannot be reached: it stops in time, and the report comes after the start` |
+| 89 | Stopped while the root helper does not run | `while its root helper does not run yet: the change is complete` |
+| 90 | Stopped together with a root helper that does not run | `together with a root helper that does not run yet: the change is complete` |
+| 91 | Stopped after the root helper died, its request still open | `after its root helper went away: nothing changes once the agent is gone` |
 
 ## 3. Running them
 
