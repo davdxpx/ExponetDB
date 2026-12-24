@@ -5,7 +5,7 @@ import { dialogMessages } from '../messages/dialogs.ts'
 import { executionRolesMessages } from '../messages/execution-roles.ts'
 import { fleetMessages } from '../messages/fleet.ts'
 import { fleetAnswerMessages } from '../messages/fleet-answer.ts'
-import { infrastructureMessages } from '../messages/infrastructure.ts'
+import { infrastructureSharedMessages } from '../messages/infrastructure-shared.ts'
 import { plansMessages } from '../messages/plans.ts'
 import { projectsMessages } from '../messages/projects.ts'
 import { refusalMessages } from '../messages/refusals.ts'
@@ -22,7 +22,7 @@ export const messages = {
   ...fleetMessages,
   ...fleetAnswerMessages,
   ...searchMessages,
-  ...infrastructureMessages,
+  ...infrastructureSharedMessages,
   ...refusalMessages,
   ...targetMessages,
   ...targetPageMessages,
