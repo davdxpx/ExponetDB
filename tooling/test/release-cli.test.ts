@@ -724,5 +724,20 @@ describe('the release train', () => {
     gh.releases.push({ id: 3, tag_name: 'node-agent@0.8.2', draft: false, assets: [] })
     git(work, 'tag', '-a', '-m', 'x', 'node-agent@0.8.2', keyed)
     expect((await run(gh)).output).toBe(`tag=node-agent@0.8.2\ncommit=${keyed}\nsign=true\n`)
+
+    // A tag beside main is named and ignored; the newest release on main is still built.
+    git(work, 'checkout', '-q', '--detach')
+    git(work, 'commit', '-q', '--allow-empty', '-m', 'beside main')
+    const beside = git(work, 'rev-parse', 'HEAD')
+    git(work, 'checkout', '-q', '-')
+    git(work, 'tag', 'node-agent@0.9.0', beside)
+    gh.releases.push({ id: 4, tag_name: 'node-agent@0.9.0', draft: false, assets: [] })
+    const ignored = await run(gh)
+    expect(ignored.output).toBe(`tag=node-agent@0.8.2\ncommit=${keyed}\nsign=true\n`)
+    expect(ignored.out).toContain('warning: the release node-agent@0.9.0 is not on main: ignored')
+    // An older one is only listed.
+    git(work, 'tag', 'node-agent@0.7.5', beside)
+    gh.releases.push({ id: 5, tag_name: 'node-agent@0.7.5', draft: false, assets: [] })
+    expect((await run(gh)).out).toContain('- the release node-agent@0.7.5 is not on main: ignored')
   })
 })
