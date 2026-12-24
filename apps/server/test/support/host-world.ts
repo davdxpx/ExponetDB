@@ -1232,7 +1232,13 @@ export class HostWorld {
  * a lab diagnosis after each failed test, the run record and the teardown
  * after them. Returns the world (built in `beforeAll`).
  */
-export function hostScenario(options: HostWorldOptions & { readonly enroll?: boolean }): HostWorld {
+export function hostScenario(
+  options: HostWorldOptions & {
+    readonly enroll?: boolean
+    /** What the scenario needs besides; a failure in it is one of the scenario. */
+    readonly setup?: () => Promise<void>
+  },
+): HostWorld {
   const world = new HostWorld(options.scenario)
   const startedAt = new Date().toISOString()
   const failed: string[] = []
@@ -1254,7 +1260,9 @@ export function hostScenario(options: HostWorldOptions & { readonly enroll?: boo
       if (options.enroll ?? true) {
         await world.enrollNode()
       }
+      await options.setup?.()
     } catch (error) {
+      failed.push('setup')
       if (error instanceof LabUnavailable) {
         unavailable = true
         labProblems = [{ category: error.category, detail: error.message }]

@@ -225,6 +225,22 @@ effect only counts; the journal and the statements are real files.
 |---|---|---|
 | 64 | Failed deliveries, lost answers, envelopes that come twice, an agent that dies and starts again | `TestManyJobsUnderFaults` |
 
+### Node agent: replaced by another version in the middle of a job
+
+File: `apps/server/test/host/agent-in-place.host.test.ts`
+
+The newest released agent is installed file by file, as its operator did it. Then the agent of this
+commit takes its place on the same host, and the released one comes back, twice. Each time the earlier
+agent is killed at a point of a change. The next one ends that change without running it again, does new
+work, and has forgotten no job, no nonce and no effect.
+
+| No. | Fault | Drill |
+|---|---|---|
+| 65 | An update after the change, before its report | `the new agent takes over a change the released one made and did not report` |
+| 66 | The way back with a report that was never sent | `the released agent takes over a statement the new one stored and did not send` |
+| 67 | An update with a report that was never sent | `the new agent takes over a statement the released one stored and did not send` |
+| 68 | The way back after the change, before its report | `the released agent takes over a change the new one made and did not report` |
+
 ## 3. Running them
 
 ```bash
@@ -261,14 +277,15 @@ older agent for a while, and after a way back the server is the older one. Every
 newest agent releases (one after the other on one runner), and the newest server release with the agent
 of this commit. `tooling/dev/mixed-versions.sh` makes such a checkout from the release tags. The
 scenarios are those of the server's side, so the last pair runs the ones that release had. Only the
-world around them (`test/support/host-world.ts`, which rewrites the agent's shipped units for the test)
-is always the one of this commit, because an old one does not know the units of a newer agent. A change
-to that file must not work around something a released server really lacks.
+world around them (`test/support/host-world.ts` and `installed-agent.ts`, which fit the agent's
+shipped units to the test) is always the one of this commit, because an old one does not know the units
+of a newer agent. A change to these files must not work around something a released server really lacks.
 
 A scenario may expect less of an older agent only where that agent has no way to say something, up to a
 named version, and then it checks that nothing is claimed, or that the refusal names the reason
 (`EXDB_NODE_AGENT_RELEASE` is set for it). Left out: `update` with agents up to 0.9, which cannot update
-themselves, and `agent-capabilities.host.test.ts`.
+themselves, `agent-in-place` with the older agents, because it makes its own pair (§2), and
+`agent-capabilities.host.test.ts`.
 
 **PostgreSQL servers that start late.** The switchover lab (`agent/node/internal/replica`) runs with every
 server up 3 s later than usual, in PostgreSQL 16, 17 and 18. That shows time limits that are too short, and steps
