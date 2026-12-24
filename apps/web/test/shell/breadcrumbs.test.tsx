@@ -126,7 +126,7 @@ describe('the breadcrumbs of detail pages', () => {
     ['/targets', ['ExponetDB', 'Databases'], ['/']],
     ['/settings/projects', ['ExponetDB', 'Settings', 'Projects'], ['/', '/settings/products']],
     ['/changes/plans/', ['ExponetDB', 'Changes', 'Plans'], ['/', '/changes']],
-    ['/targets/register', ['ExponetDB', 'Databases', 'Register target'], ['/', '/targets']],
+    ['/targets/register', ['ExponetDB', 'Databases', 'Register database'], ['/', '/targets']],
     ['/account', ['ExponetDB', 'Account', 'Profile'], ['/']],
     ['/account/security', ['ExponetDB', 'Account', 'Security'], ['/', '/account']],
   ] as const)('says where %s is, and links the steps above it', async (path, labels, hrefs) => {
