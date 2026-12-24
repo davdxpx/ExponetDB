@@ -1479,17 +1479,36 @@ describe('giving up a migration that stopped part-way', () => {
       await c.query('GRANT USAGE ON SEQUENCE operations.give_up_tries TO PUBLIC')
       await c.query(`CREATE FUNCTION operations.refuse_once() RETURNS trigger LANGUAGE plpgsql AS $f$
         BEGIN
-          IF NEW.gate ? 'givenUp' AND nextval('operations.give_up_tries') = 1 THEN
+          IF nextval('operations.give_up_tries') = 1 THEN
             RAISE EXCEPTION 'not now';
           END IF;
           RETURN NEW;
         END $f$`)
+      // The condition belongs to the trigger: the worker also looks again at older operations whose
+      // outcome is unknown, and their rows have no gate, where `NULL AND nextval(…)` counts too.
       await c.query(
-        'CREATE TRIGGER refuse_once BEFORE INSERT OR UPDATE ON migrations.operation_migrations FOR EACH ROW EXECUTE FUNCTION operations.refuse_once()',
+        "CREATE TRIGGER refuse_once BEFORE INSERT OR UPDATE ON migrations.operation_migrations FOR EACH ROW WHEN (NEW.gate ? 'givenUp') EXECUTE FUNCTION operations.refuse_once()",
       )
     })
     try {
-      expect(await w.apply(await giveUpPlan(t, id))).toMatchObject(GIVEN)
+      // An older operation whose outcome is unknown is due for its next look, as on a slow machine.
+      await controlStore(
+        `UPDATE operations.operations SET updated_at = updated_at - interval '1 day'
+          WHERE state = 'needs_attention' AND apply_outcome = 'unknown'`,
+      )
+      const op = await w.apply(await giveUpPlan(t, id))
+      expect(op).toMatchObject(GIVEN)
+      // Refused once and then recorded once: one row, one audit event.
+      const recorded = await w.h.db.asSuperuser((c) =>
+        c.query(
+          `SELECT (SELECT count(*)::int FROM migrations.operation_migrations
+                    WHERE operation_id = $1 AND gate ? 'givenUp') AS rows,
+                  (SELECT count(*)::int FROM audit.audit_events
+                    WHERE operation_id = $1 AND action = 'migration.given_up') AS events`,
+          [op.operationId],
+        ),
+      )
+      expect(recorded.rows).toEqual([{ rows: 1, events: 1 }])
     } finally {
       await w.h.db.asSuperuser(async (c) => {
         const tries = await c.query('SELECT last_value::int AS n FROM operations.give_up_tries')
