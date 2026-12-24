@@ -46,6 +46,22 @@ export function isSessionlessPath(pathname: string): boolean {
   return SESSIONLESS_PATHS.includes(path)
 }
 
+/**
+ * Leaving when another person is signed in in this browser now (another tab signed them in):
+ * the page of `person` disappears at once, with its cache and the SQL tabs and recent
+ * databases kept for them, and the start page opens for the person who is signed in. The
+ * address is not carried over: it belongs to what the earlier person was looking at.
+ */
+export function leaveForOtherPerson(
+  person: string,
+  deps: { readonly location: Pick<Location, 'replace'>; readonly clearPage: () => void },
+): void {
+  deps.clearPage()
+  forgetSqlTabs(person)
+  forgetRecentTargets(person)
+  deps.location.replace('/')
+}
+
 export function leaveForSignIn(deps: SessionDeps): void {
   const ended = deps.hadSession?.() === true
   deps.clearCache()

@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom/vitest'
-import { cleanup, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { axeViolations } from '../../../../packages/ui/test/support/axe.ts'
@@ -121,6 +121,95 @@ describe('the lifecycle of a backup repository', () => {
     )
     const r = await row()
     expect(within(r).queryByRole('button', { name: /Attest/ })).toBeNull()
+  })
+
+  it('records a check made by hand, and asks for the result, the time and what was seen first', async () => {
+    const user = userEvent.setup()
+    const w = world()
+    const { router } = mountWave9(PATH, w)
+    await user.click(within(await row()).getByRole('button', { name: 'Record a check' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Record a check you made by hand' })
+    const create = within(dialog).getByRole('button', { name: 'Create plan' })
+    await user.click(create)
+    expect(within(dialog).getByText('Choose the result.')).toBeVisible()
+    const result = within(dialog).getByRole('combobox', { name: 'Result' })
+    await user.selectOptions(result, 'passed')
+    await user.selectOptions(
+      within(dialog).getByRole('combobox', { name: 'What you checked' }),
+      'Encryption sub-keys',
+    )
+    // The result of one check is not taken over for the other.
+    expect(result).toHaveValue('')
+    expect(dialog).toHaveTextContent('An update alone does not replace a weak sub-key.')
+    await user.selectOptions(
+      within(dialog).getByRole('combobox', { name: 'Result' }),
+      'No weak sub-key',
+    )
+    const time = within(dialog).getByLabelText(/When you checked/)
+    fireEvent.change(time, { target: { value: '2999-01-01T10:00' } })
+    await user.click(create)
+    expect(within(dialog).getByText('Give the time of the check, not a later one.')).toBeVisible()
+    fireEvent.change(time, { target: { value: '2026-11-30T10:00' } })
+    await user.click(create)
+    expect(within(dialog).getByText('Write what you did and saw.')).toBeVisible()
+    expect(w.sent.filter((s) => s.path.endsWith('/checks'))).toHaveLength(0)
+    expect(await axeViolations()).toEqual([])
+    await user.type(within(dialog).getByLabelText('What you did and saw'), 'Check found nothing.')
+    await user.click(create)
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/changes/plans/${PLAN}`))
+    expect(w.sent.find((s) => s.path.endsWith(`/${REPO}/checks`))?.body).toEqual({
+      subject: 'encryption_subkeys',
+      outcome: 'passed',
+      checkedAt: new Date('2026-11-30T10:00').toISOString(),
+      observed: 'Check found nothing.',
+    })
+  })
+
+  it('offers the check of the sub-keys when the engine reports encryption, also after it was recorded', async () => {
+    const user = userEvent.setup()
+    const encryption = { cipher: 'none' as const, offlineCopyConfirmedAt: null }
+    const engine = (advisory: 'none' | 'subkey_check_missing') => ({
+      pinned: null,
+      observed: '2.60.0',
+      advisory,
+    })
+    const options = async (over: Parameters<typeof repository>[0]) => {
+      mountWave9(PATH, world([repository({ encryption, ...over })]))
+      await user.click(within(await row()).getByRole('button', { name: 'Record a check' }))
+      const select = await screen.findByRole('combobox', { name: 'What you checked' })
+      const found = within(select).getAllByRole('option').length
+      cleanup()
+      return found
+    }
+    expect(await options({ engineVersion: engine('none') })).toBe(1)
+    expect(await options({ engineVersion: engine('subkey_check_missing') })).toBe(2)
+    const recorded = {
+      subject: 'encryption_subkeys',
+      outcome: 'passed' as const,
+      observed: 'None found.',
+      checkedAt: '2026-11-30T10:00:00.000Z',
+      recordedAt: '2026-11-30T11:00:00.000Z',
+      recordedBy: { identityId: 'idn_01M60000000000000000000001', name: 'Ada' },
+      operationId: 'op_01M60000000000000000000001',
+    }
+    expect(await options({ engineVersion: engine('none'), checks: [recorded] })).toBe(2)
+  })
+
+  it('shows who recorded a check, when it was made and what was seen, as text', async () => {
+    const check = {
+      subject: 'deletion_lock',
+      outcome: 'failed' as const,
+      observed: '<b>A WAL file could be deleted.</b>',
+      checkedAt: '2026-11-30T10:00:00.000Z',
+      recordedAt: '2026-11-30T11:00:00.000Z',
+      recordedBy: { identityId: 'idn_01M60000000000000000000001', name: 'Ada' },
+      operationId: 'op_01M60000000000000000000001',
+    }
+    mountWave9(PATH, world([repository({ checks: [check] })]))
+    const seen = (await row()).querySelector('[data-hand-check="deletion_lock"]') as HTMLElement
+    expect(seen).toHaveTextContent('Deletion lockCheck failed')
+    expect(seen).toHaveTextContent('2026-11-30')
+    expect(seen).toHaveTextContent('Recorded by Ada: <b>A WAL file could be deleted.</b>')
   })
 
   it('retires a repository after both acknowledgements, with a reason', async () => {

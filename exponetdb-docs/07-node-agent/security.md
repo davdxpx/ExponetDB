@@ -101,7 +101,10 @@ OS user. This is accepted because:
   restores need superuser or equivalent;
 - the agent already runs on the host; an attacker with the agent's OS user could
   also use the local socket;
-- keeping superuser **off the network** is the meaningful boundary (C-21).
+- keeping superuser **off the network** is the meaningful boundary (C-21);
+- its sessions run only what the node compiled in: the
+  `local_preload_libraries`, role and search path configured for a database and,
+  from PostgreSQL 17 on, its event triggers take no part ([capabilities.md §5](./capabilities.md#5-implementation-wave-5-phase-5)).
 
 Hardening options for later: replace superuser with granular privileges where
 PostgreSQL offers them (`GRANT ALTER SYSTEM ON PARAMETER …` since PostgreSQL 15, if
@@ -117,4 +120,7 @@ only for role and extension management.
 - Writing files outside the allowlisted destinations.
 - Applying a job whose cluster `system_identifier` does not match the local
   cluster.
+- Installing a version of itself that no release key signed, that is not newer,
+  or whose files differ from its signed manifest, and running the new version
+  before the guard of the installed one watches it ([ADR-0042](../01-architecture/adr/0042-agent-updates-through-exponetdb.md)).
 - Executing when the clock skew exceeds 30 s.

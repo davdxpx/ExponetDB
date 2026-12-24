@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom/vitest'
-import { cleanup, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { axeViolations } from '../../../../packages/ui/test/support/axe.ts'
@@ -207,6 +207,31 @@ describe('the account menu of the header', () => {
     )
     expect(window.localStorage.getItem('exdb.sidebar.mode')).toBe('open')
   })
+
+  it('removes only what was kept for this person when the sign-out was not confirmed', async () => {
+    for (const id of [ids.identity, 'idn_other']) {
+      window.localStorage.setItem(`exdb.recent.targets.${id}`, '["shop/platform/staging"]')
+      window.localStorage.setItem(`exdb.sql.tabs.${id}.tgt_1`, '{"tabs":[],"active":0}')
+    }
+    const fake = signedIn().answer('POST', '/auth/logout', 503, {
+      code: 'UNAVAILABLE',
+      message: 'Try again.',
+    })
+    mountApp(PAGE, fake)
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const user = userEvent.setup()
+    await user.click(await trigger())
+    // The shell prunes other people's recent databases when the page opens, so it is set again.
+    window.localStorage.setItem('exdb.recent.targets.idn_other', '["shop/platform/staging"]')
+    await user.click(await screen.findByRole('menuitem', { name: en['shell.signOut'] }))
+    await waitFor(() =>
+      expect(
+        Object.keys(window.localStorage)
+          .filter((k) => /^exdb\.(recent\.targets|sql\.tabs)\./.test(k))
+          .sort(),
+      ).toEqual(['exdb.recent.targets.idn_other', 'exdb.sql.tabs.idn_other.tgt_1']),
+    )
+  })
 })
 
 describe('the tabs of the account area', () => {
@@ -297,6 +322,28 @@ describe('the tabs of the account area', () => {
       ),
     )
     expect(document.querySelector('#no-activity')).toBeNull()
+  })
+
+  it('says that only events on some databases are listed, and never calls an unfinished search empty', async () => {
+    let first = true
+    const fake = signedIn({
+      effectivePermissions: [
+        {
+          permission: 'audit.read',
+          scopes: [{ kind: 'product', productId: 'prd_01JZ0000000000000000000001' }],
+        },
+      ],
+    }).on('GET', '/api/v1/audit-events', () => {
+      const answer = { items: [], nextCursor: first ? 'older' : null }
+      first = false
+      return json(200, answer)
+    })
+    mountApp('/account/activity', fake)
+    expect(await screen.findByText(en['account.activity.partly'])).toBeVisible()
+    expect(await screen.findByText(en['account.activity.noneYet'])).toBeVisible()
+    expect(document.querySelector('#no-activity')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: en['account.activity.more'] }))
+    expect(await screen.findByText(en['account.activity.none.partly'])).toBeVisible()
   })
 
   it('says so when the audit holds no event of the person', async () => {

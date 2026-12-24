@@ -154,6 +154,8 @@ describe('Wave 4 registry contracts', () => {
       'backup.repository.attest_offline_key.plan',
       'backup.repository.ownership',
       'backup.repository.ownership.plan',
+      'backup.repository.record_check',
+      'backup.repository.record_check.plan',
       'backup.repository.retire',
       'backup.repository.retire.plan',
       'cluster.bootstrap_sql.get',
@@ -197,6 +199,8 @@ describe('Wave 4 registry contracts', () => {
     // Everything else is production authority: installation-wide, spanning tiers, or a
     // declared tier (whichever value).
     expect(by('production')).toEqual([
+      'node.agent.update',
+      'node.agent.update.plan',
       'node.config.update',
       'node.config.update.plan',
       'node.decommission',

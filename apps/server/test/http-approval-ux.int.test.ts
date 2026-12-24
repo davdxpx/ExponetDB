@@ -1596,6 +1596,64 @@ describe('maturation round 2: rejection reason, queue cards, who canceled, expir
     await w.owner.browser.call('POST', `/api/v1/operations/${op.operationId}/cancel`, {})
   })
 
+  it('a person who approves for one project sees and decides what waits there, nothing else', async () => {
+    const here = await awaiting()
+    const elsewhere = await awaiting()
+    const scope = { kind: 'project', projectId: here.projectId }
+    const approver = await w.invitePerson('approver.one.project@example.test', 'operator', scope)
+    const developer = await w.invitePerson('developer.one.project@example.test', 'developer', scope)
+
+    const queue = await approver.browser.call('GET', '/api/v1/approvals')
+    expect(queue.status, queue.text).toBe(200)
+    expect(queue.body.items.map((i: { operationId: string }) => i.operationId)).toEqual([
+      here.operationId,
+    ])
+    // Nothing of the other project, whatever the member: not its operation, plan or project.
+    for (const id of [elsewhere.operationId, elsewhere.id, elsewhere.projectId]) {
+      expect(queue.text).not.toContain(id)
+    }
+    // Who may approve nowhere has no queue.
+    const refused = await developer.browser.call('GET', '/api/v1/approvals')
+    expect([refused.status, refused.body?.code]).toEqual([403, 'PERMISSION_DENIED'])
+
+    await approver.reauth()
+    const other = await approver.browser.call(
+      'POST',
+      `/api/v1/approvals/${elsewhere.operationId}/approve`,
+      { planHash: elsewhere.planHash },
+    )
+    expect([other.status, other.body?.code]).toEqual([403, 'PERMISSION_DENIED'])
+    expect(await approvalsOfOperation(elsewhere.operationId)).toBe(0)
+    const own = await approver.browser.call(
+      'POST',
+      `/api/v1/approvals/${here.operationId}/approve`,
+      { planHash: here.planHash },
+    )
+    expect(own.status, own.text).toBe(200)
+    await w.drive()
+    expect(await stateOf(here.operationId)).toBe('succeeded')
+    const after = await approver.browser.call('GET', '/api/v1/approvals')
+    expect(after.body.items).toEqual([])
+
+    // The role is taken away: the queue closes with the next request.
+    const bindings = await w.owner.browser.call(
+      'GET',
+      `/api/v1/role-bindings?identity=${approver.identityId}`,
+    )
+    await w.owner.reauth()
+    const removal = await w.owner.browser.call(
+      'DELETE',
+      `/api/v1/role-bindings/${bindings.body.items[0].id}`,
+    )
+    expect(removal.status, removal.text).toBe(201)
+    await w.owner.reauth()
+    await w.owner.browser.call('POST', `/api/v1/plans/${removal.body.id}/apply`, {})
+    await w.drive()
+    const closed = await approver.browser.call('GET', '/api/v1/approvals')
+    expect([closed.status, closed.body?.code]).toEqual([403, 'PERMISSION_DENIED'])
+    await w.owner.browser.call('POST', `/api/v1/operations/${elsewhere.operationId}/cancel`, {})
+  })
+
   it('UXT-5 N6: a cancel by the requester says so, never that someone rejected it', async () => {
     const op = await awaiting()
     const canceled = await w.owner.browser.call(

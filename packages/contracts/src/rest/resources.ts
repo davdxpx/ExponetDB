@@ -1119,6 +1119,13 @@ export const LedgerEntrySchema = LedgerEntryCoreSchema.extend({
   }),
 }).meta({ id: 'LedgerEntry' })
 
+const GivenUpSchema = z
+  .object({ at: TimestampSchema, operationId: OperationIdSchema.nullable() })
+  .meta({
+    description:
+      'It stopped part-way here and was given up: not applied, what had finished stays. It can be planned again (from its first statement); revised or discarded only if no other target has it applied.',
+  })
+
 const MigrationStatusCoreSchema = z.object({
   targetId: TargetIdSchema,
   ledgerStateHash: LedgerStateHashSchema.nullable(),
@@ -1133,12 +1140,13 @@ const MigrationStatusCoreSchema = z.object({
         description:
           'UXT-5 F9: true when an active plan or an unfinished operation for this target names it; false: only known in the project.',
       }),
+      givenUp: GivenUpSchema.optional(),
     }),
   ),
   mirror: z.object({ inSync: z.boolean(), checkedAt: TimestampSchema }),
   incompleteNontransactional: z.array(MigrationIdSchema).optional().meta({
     description:
-      'Non-transactional migrations that started and were neither completed nor cleaned up (Wave 6): they block schema plans until resume or cleanup.',
+      'Non-transactional migrations that started and were neither completed nor given up (Wave 6): they block schema plans until one of the two.',
   }),
   source: ObservationSourceSchema,
   observedAt: TimestampSchema,
@@ -1167,12 +1175,13 @@ export const MigrationStatusSchema = z
           description:
             'UXT-5 F9: true when an active plan or an unfinished operation for this target names it; false: only known in the project.',
         }),
+        givenUp: GivenUpSchema.optional(),
       }),
     ),
     mirror: z.object({ inSync: z.boolean(), checkedAt: TimestampSchema }),
     incompleteNontransactional: z.array(MigrationIdSchema).optional().meta({
       description:
-        'Non-transactional migrations that started and were neither completed nor cleaned up (Wave 6): they block schema plans until resume or cleanup.',
+        'Non-transactional migrations that started and were neither completed nor given up (Wave 6): they block schema plans until one of the two.',
     }),
     source: ObservationSourceSchema,
     observedAt: TimestampSchema,
@@ -1984,6 +1993,607 @@ export const QueryStatsSchema = z
   })
   .meta({ id: 'QueryStats' })
 
+export const STATEMENT_HISTORY_RANGES = ['24h', '7d', '30d', '1y'] as const
+
+/** The history of one statement (performance.md §2). REST only. */
+export const StatementHistorySchema = z
+  .object({
+    targetId: TargetIdSchema,
+    queryId: z.string().regex(/^-?[0-9]{1,20}$/),
+    digest: Sha256DigestSchema,
+    normalizedText: name(16384, 'Normalized statement with constants removed.'),
+    textRedacted: z.boolean(),
+    database: name(63, 'Database name.').nullable(),
+    roles: z.array(name(63, 'Role name.')).max(64).meta({
+      description:
+        'The roles whose calls are counted. A role is known while deltas of its calls are kept (30 days by default); older calls are counted without a name.',
+    }),
+    rolesTruncated: z.boolean().meta({
+      description:
+        'More roles ran the statement than are listed; above 200 only the calls of the most recent ones are counted.',
+    }),
+    range: z.enum(STATEMENT_HISTORY_RANGES),
+    window: z.object({ from: TimestampSchema, to: TimestampSchema }),
+    bucketSeconds: z.int().min(60),
+    points: z
+      .array(
+        z.object({
+          from: TimestampSchema,
+          to: TimestampSchema,
+          state: z.enum(['measured', 'not_recorded', 'no_sample']).meta({
+            description:
+              'not_recorded: the sampler ran, but holds no value of this statement (it did not run, was not among the 200 statements with the most total time, its counters were just reset, or the target was replaced by another generation that day); no_sample: no successful sample. Neither is a zero.',
+          }),
+          calls: z.int().min(0).nullable(),
+          totalTimeMs: z.number().min(0).nullable(),
+          meanTimeMs: z.number().min(0).nullable(),
+          rows: z.int().min(0).nullable(),
+          sharedBlocksHit: z.int().min(0).nullable(),
+          sharedBlocksRead: z.int().min(0).nullable(),
+        }),
+      )
+      .max(400),
+    total: z
+      .object({
+        calls: z.int().min(0).nullable(),
+        totalTimeMs: z.number().min(0).nullable(),
+        meanTimeMs: z.number().min(0).nullable(),
+      })
+      .meta({ description: 'Over the measured points; null when there is none.' }),
+    regression: StatementRegressionSchema,
+    resets: z
+      .array(z.object({ at: TimestampSchema, kind: z.enum(['stats_reset', 'server_restart']) }))
+      .max(50),
+    resetsTruncated: z.boolean(),
+    migrations: z
+      .array(
+        z.object({
+          migrationId: name(210, 'Migration id.'),
+          name: name(200, 'Migration name.'),
+          appliedAt: TimestampSchema,
+        }),
+      )
+      .max(50)
+      .nullable()
+      .meta({
+        description:
+          'Migrations applied to the target in the window, newest first. A time coincidence, never a proven cause; null unless migrationsState is listed.',
+      }),
+    migrationsState: z.enum(['listed', 'ledger_unknown', 'not_permitted']).meta({
+      description:
+        'ledger_unknown: the ledger was never observed; not_permitted: the caller may read statistics, not migrations (migrations.read), so their names are left out.',
+    }),
+    migrationsTruncated: z.boolean(),
+    sampling: StatementSamplingSchema.pick({
+      state: true,
+      lastSampleAt: true,
+      lastErrorCode: true,
+    }),
+    source: ObservationSourceSchema,
+    observedAt: TimestampSchema,
+  })
+  .meta({ id: 'StatementHistory' })
+
+/** The proposals for one statement (performance.md §2.2). REST only. */
+export const STATEMENT_ADVICE_RULES = [
+  'missing_index',
+  'expression_index',
+  'stale_statistics',
+  'dead_rows',
+  'function_on_column',
+  'pattern_search',
+  'large_offset',
+  'many_rows',
+  'many_calls',
+] as const
+export const STATEMENT_ADVICE_NOTES = [
+  'little_time',
+  'not_run_recently',
+  'text_unavailable',
+  'statement_unsupported',
+  'table_unresolved',
+  'small_table',
+  'reads_little',
+  'reads_most_rows',
+  'index_exists',
+  'partial_index',
+  'value_converted',
+  'no_usable_condition',
+  'or_condition',
+  'row_security',
+  'too_much',
+] as const
+
+export const StatementAdviceSchema = z
+  .object({
+    targetId: TargetIdSchema,
+    queryId: z.string().regex(/^-?[0-9]{1,20}$/),
+    digest: Sha256DigestSchema,
+    measured: z
+      .object({
+        from: TimestampSchema,
+        to: TimestampSchema,
+        calls: z.int().min(1),
+        totalTimeMs: z.number().min(0),
+        meanTimeMs: z.number().min(0),
+        rowsPerCall: z.number().min(0),
+        pagesPerCall: z.number().min(0),
+      })
+      .nullable()
+      .meta({
+        description:
+          'What the statement cost in the last 7 days (sampled); the proposals rest on it. null: no sample of it, so nothing is proposed.',
+      }),
+    proposals: z
+      .array(
+        z.object({
+          rule: z.enum(STATEMENT_ADVICE_RULES),
+          confidence: z.enum(['likely', 'possible']).meta({
+            description:
+              'likely: the numbers and the text agree; possible: something the rules cannot see decides. Neither was tried out.',
+          }),
+          object: name(512, 'The table or column, quoted for display.').nullable(),
+          message: name(1024, 'What was found; may quote catalog names.'),
+          remediation: name(1024, 'What to do; may quote catalog names.'),
+          evidence: z.record(
+            z.string().max(64),
+            z.union([z.string().max(512), z.number(), z.boolean(), z.null()]),
+          ),
+          price: z.array(name(512, 'What it costs.')).max(5),
+          sql: name(2048, 'The change as SQL for a migration draft; never executed as it is.')
+            .nullable()
+            .meta({
+              description:
+                'The change as SQL for a migration draft, or null when it is not one SQL change. It goes through plan, approval, apply and verify like every migration.',
+            }),
+          rollbackSql: name(1024, 'The SQL that takes the change back.').nullable(),
+        }),
+      )
+      .max(8),
+    notes: z
+      .array(
+        z.object({
+          code: z.enum(STATEMENT_ADVICE_NOTES),
+          object: name(512, 'The table or column, quoted for display.').nullable(),
+          message: name(1024, 'Why nothing is proposed, or what limits a proposal.'),
+        }),
+      )
+      .max(40),
+    source: ObservationSourceSchema,
+    observedAt: TimestampSchema,
+  })
+  .meta({ id: 'StatementAdvice' })
+
+const HISTORY_COUNT = z.int().min(0).nullable()
+const HISTORY_DAY = z
+  .string()
+  .regex(/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/)
+  .meta({ description: 'A UTC day.' })
+
+/** The state of a history sampler (performance.md §7). */
+export const HistorySamplingSchema = z
+  .object({
+    state: z.enum(['active', 'not_sampled_yet', 'not_permitted', 'failing', 'stopped']).meta({
+      description:
+        'not_permitted: the observer role cannot read the statistics of other roles (pg_read_all_stats); failing: the latest attempt failed; stopped: no attempt for three periods.',
+    }),
+    intervalSeconds: z.int().min(60),
+    lastSampleAt: TimestampSchema.nullable(),
+    lastErrorCode: z
+      .string()
+      .regex(/^[A-Z][A-Z0-9_]{1,63}$/)
+      .nullable(),
+  })
+  .meta({ id: 'HistorySampling' })
+
+export const ACTIVITY_HISTORY_RANGES = ['24h', '7d', '30d', '90d'] as const
+
+/** Connections and locks over time (performance.md §7.1). REST only. */
+export const ActivityHistorySchema = z
+  .object({
+    targetId: TargetIdSchema,
+    range: z.enum(ACTIVITY_HISTORY_RANGES),
+    window: z.object({ from: TimestampSchema, to: TimestampSchema }),
+    bucketSeconds: z.int().min(60),
+    points: z
+      .array(
+        z.object({
+          from: TimestampSchema,
+          to: TimestampSchema,
+          state: z.enum(['measured', 'no_sample']).meta({
+            description: 'no_sample: no successful sample in the interval; it is not a zero.',
+          }),
+          samples: z.int().min(0),
+          failedSamples: z.int().min(0),
+          connectionsAverage: z.number().min(0).nullable(),
+          connectionsMax: HISTORY_COUNT,
+          activeMax: HISTORY_COUNT,
+          idleInTransactionMax: HISTORY_COUNT,
+          lockWaitsMax: HISTORY_COUNT,
+          samplesWithLockWaits: HISTORY_COUNT,
+          longestLockWaitMs: HISTORY_COUNT,
+          longestTransactionMs: HISTORY_COUNT,
+          serverConnectionsMax: HISTORY_COUNT.meta({
+            description: 'Client connections of the whole server, all databases together.',
+          }),
+          maxConnections: HISTORY_COUNT,
+          deadlocks: HISTORY_COUNT.meta({
+            description:
+              'Counted by PostgreSQL since the sample before; null when the statistics started again in between or there is no sample before.',
+          }),
+        }),
+      )
+      .max(130)
+      .meta({
+        description:
+          'A sample sees one instant every five minutes: what begins and ends between two samples is not in it.',
+      }),
+    applications: z
+      .array(
+        z.object({
+          application: name(128, 'application_name as the client set it; empty when it set none.'),
+          role: name(63, 'Role name.'),
+          connectionsMax: z.int().min(0),
+          idleInTransactionMax: z.int().min(0),
+          lockWaitsMax: z.int().min(0),
+          connections: z.array(HISTORY_COUNT).max(130).meta({
+            description:
+              'The most connections in each interval of `points`; null when it is not known.',
+          }),
+        }),
+      )
+      .max(10)
+      .meta({ description: 'By connections over the range, the most first.' }),
+    applicationsTruncated: z.boolean(),
+    sampling: HistorySamplingSchema,
+    source: ObservationSourceSchema,
+    observedAt: TimestampSchema,
+  })
+  .meta({ id: 'ActivityHistory' })
+
+/** The time limits a role can carry (performance.md §8). */
+export const ROLE_TIMEOUTS = [
+  'statement_timeout',
+  'lock_timeout',
+  'idle_in_transaction_session_timeout',
+  'idle_session_timeout',
+  'transaction_timeout',
+] as const
+
+export const ROLE_LIMIT_VERDICTS = [
+  'set_limit',
+  'raise_limit',
+  'limit_nearly_used',
+  'limit_fits',
+  'superuser',
+  'own_role',
+  'replication',
+  'login_blocked',
+  'not_enough_samples',
+  'applications_truncated',
+  'used_elsewhere',
+  'never_seen',
+  'close_to_server_limit',
+] as const
+
+const ROLE_LIMIT_CHANGE = z.object({
+  value: name(64, 'The proposed value.'),
+  sql: name(512, 'The change as SQL, for a cluster without a node agent; a person runs it.'),
+  rollbackSql: name(512, 'The SQL that takes the change back.'),
+})
+
+/** Who may open how many connections, what was used, and what is proposed (performance.md §8). REST only. */
+export const RoleLimitsSchema = z
+  .object({
+    targetId: TargetIdSchema,
+    clusterId: ClusterIdSchema,
+    managementMode: z.enum(['agent', 'external']).meta({
+      description:
+        'agent: a proposal becomes a postgres.roles.apply plan; external: ExponetDB cannot change roles there, so the SQL is for the administrator.',
+    }),
+    server: z.object({
+      maxConnections: z.int().min(1),
+      usableConnections: z.int().min(0).meta({
+        description: 'max_connections without the connections reserved for administrators.',
+      }),
+      connectionsNow: z.int().min(0),
+    }),
+    history: z
+      .object({
+        from: TimestampSchema.nullable().meta({ description: 'The first sample that counted.' }),
+        samples: z.int().min(0),
+        incompleteSamples: z.int().min(0).meta({
+          description: 'Samples with more applications than one sample keeps.',
+        }),
+        sampling: HistorySamplingSchema,
+      })
+      .meta({ description: 'The activity samples of the last 28 days of this database.' }),
+    roles: z
+      .array(
+        z.object({
+          name: name(63, 'Role name.'),
+          connectionLimit: z.int().min(-1).meta({ description: '-1: no limit.' }),
+          connectionsNow: z.int().min(0).meta({
+            description: 'In every database of the server: the limit counts them all.',
+          }),
+          connectionsHereNow: z.int().min(0),
+          peak: z
+            .object({ connections: z.int().min(1), at: TimestampSchema })
+            .nullable()
+            .meta({
+              description:
+                'The most connections of one sample, in this database only; null: in no sample.',
+            }),
+          timeouts: z
+            .array(
+              z.object({
+                name: z.enum(ROLE_TIMEOUTS),
+                value: name(64, 'The stored value with its unit; 0 means no limit.'),
+                setFor: z.enum(['role_in_database', 'role', 'database', 'all_roles']).meta({
+                  description: 'Where the value in force is stored, the strongest place first.',
+                }),
+              }),
+            )
+            .max(ROLE_TIMEOUTS.length)
+            .meta({
+              description:
+                "Only values stored for the role or the database; a value of the server's configuration is not visible to this read.",
+            }),
+          verdict: z.enum(ROLE_LIMIT_VERDICTS).meta({
+            description:
+              'What the numbers say about the connection limit, or why they say nothing.',
+          }),
+          connectionLimitProposal: ROLE_LIMIT_CHANGE.nullable(),
+          idleTransactions: z.int().min(0).meta({
+            description:
+              'Samples in which a session of the role sat idle in a transaction open for five minutes or more. Counted only where no other role can be meant.',
+          }),
+          idleTransactionProposal: ROLE_LIMIT_CHANGE.nullable().meta({
+            description: 'A value for idle_in_transaction_session_timeout.',
+          }),
+        }),
+      )
+      .max(500)
+      .meta({ description: 'Roles that can log in, the most used first.' }),
+    truncated: z.boolean(),
+    source: ObservationSourceSchema,
+    observedAt: TimestampSchema,
+  })
+  .meta({ id: 'RoleLimits' })
+
+/** What ExponetDB's own reading costs a database (performance.md §9). REST only. */
+export const OBSERVATION_SAMPLERS = [
+  'health',
+  'statements',
+  'activity',
+  'storage',
+  'schema',
+  'advisors',
+] as const
+
+export const ObservationCostSchema = z
+  .object({
+    targetId: TargetIdSchema,
+    window: z
+      .object({ from: TimestampSchema, to: TimestampSchema })
+      .meta({ description: 'The last 24 hours: the window of samplers and recent.' }),
+    verdict: z.enum(['light', 'noticeable', 'not_measured']).meta({
+      description:
+        'light: PostgreSQL itself counted the statements of the observer role, and together with the estimate for connections they take less than one percent of the time of one processor on average since the counters began; the samples of the last 24 hours, which can miss a statement, do not speak against it. With database.atLeast the count is not complete. not_measured: PostgreSQL did not count, or for less than an hour, which is too short to judge.',
+    }),
+    reasons: z
+      .array(z.enum(['database_time', 'slow_sampler']))
+      .max(2)
+      .meta({
+        description: 'database_time: one percent or more. slow_sampler: a sampler is slow.',
+      }),
+    samplers: z
+      .array(
+        z.object({
+          name: z.enum(OBSERVATION_SAMPLERS),
+          runs: z.int().min(1),
+          connections: z.int().min(1).meta({ description: 'Connections it tried to open.' }),
+          typicalMs: z.int().min(0).nullable().meta({
+            description:
+              'The median. Measured by ExponetDB, so the network is in it. health: only its two test queries for each address; its other reads record no time.',
+          }),
+          longestMs: z.int().min(0).nullable(),
+          totalMs: z.int().min(0),
+          slow: z.boolean().meta({
+            description:
+              'At least two runs and one in twenty took 2.5 seconds or longer (schema: 30 seconds; health: one test query), without attempts that never reached the database. Never for advisors, whose run is the sum of many rules.',
+          }),
+        }),
+      )
+      .max(OBSERVATION_SAMPLERS.length)
+      .meta({
+        description: 'The samplers and advisor runs of the last 24 hours, the longest first.',
+      }),
+    connectionMs: z.int().min(0).meta({
+      description:
+        'An estimate, 12 ms of processor time for each connection above: PostgreSQL counts no time for opening one. The verdict spreads it over the time in which health checks ran.',
+    }),
+    database: z
+      .discriminatedUnion('state', [
+        z.object({
+          state: z.literal('measured'),
+          since: TimestampSchema.meta({
+            description:
+              'When the counters were last emptied; they can be older than the observing.',
+          }),
+          elapsedMs: z.int().min(0),
+          calls: z.int().min(0),
+          executionMs: z.int().min(0),
+          blocksRead: z.int().min(0),
+          blocksHit: z.int().min(0),
+          allExecutionMs: z.int().min(0).meta({
+            description: 'The statements of every role in this database, ExponetDB included.',
+          }),
+          atLeast: z.boolean().meta({
+            description: 'PostgreSQL has dropped entries of rare statements, so more was run.',
+          }),
+        }),
+        z.object({ state: z.literal('extension_missing') }),
+        z.object({ state: z.literal('extension_outdated') }),
+        z.object({ state: z.literal('not_permitted') }),
+      ])
+      .meta({
+        description:
+          'What pg_stat_statements counted for the observer role in this database. Opening a connection is not in it.',
+      }),
+    recent: z
+      .object({ executionMs: z.int().min(0), coveredMs: z.int().min(1) })
+      .nullable()
+      .meta({
+        description:
+          'The same for the last 24 hours, from the samples of the statements with the most time, so at least this much. coveredMs is the time between samples that belong together; null: less than an hour of it.',
+      }),
+    source: ObservationSourceSchema,
+    observedAt: TimestampSchema,
+  })
+  .meta({ id: 'ObservationCost' })
+
+export const STORAGE_HISTORY_RANGES = ['30d', '90d', '1y'] as const
+const COUNTED = HISTORY_COUNT.meta({
+  description:
+    'Counted between the measured days of the same relation with the same start of the statistics; null when there is no such pair.',
+})
+
+const STILL_MEASURED = z.boolean().meta({
+  description:
+    'The latest sample measured it; false: it was dropped or is no longer among the largest.',
+})
+
+/** Growth of a database, its tables and its indexes (performance.md §7.2). REST only. */
+export const StorageHistorySchema = z
+  .object({
+    targetId: TargetIdSchema,
+    range: z.enum(STORAGE_HISTORY_RANGES),
+    window: z.object({ from: HISTORY_DAY, to: HISTORY_DAY }),
+    points: z
+      .array(
+        z.object({
+          day: HISTORY_DAY,
+          state: z.enum(['measured', 'no_sample']),
+          databaseBytes: HISTORY_COUNT,
+        }),
+      )
+      .max(366),
+    tables: z
+      .array(
+        z.object({
+          schema: name(63, 'Schema name.'),
+          table: name(63, 'Table name.'),
+          current: STILL_MEASURED,
+          firstDay: HISTORY_DAY,
+          lastDay: HISTORY_DAY,
+          firstBytes: z.int().min(0).meta({ description: 'Table and indexes on the first day.' }),
+          lastBytes: z.int().min(0).meta({ description: 'Table and indexes on the last day.' }),
+          sizeBytes: z.int().min(0),
+          indexBytes: z.int().min(0),
+          liveRows: z.int().min(0).meta({ description: "PostgreSQL's estimate." }),
+          deadRows: z.int().min(0).meta({ description: "PostgreSQL's estimate." }),
+          lastVacuumAt: TimestampSchema.nullable(),
+          vacuums: COUNTED,
+          autovacuums: COUNTED,
+          autoanalyzes: COUNTED,
+          sequentialScans: COUNTED,
+          indexScans: COUNTED,
+        }),
+      )
+      .max(50)
+      .meta({ description: 'By the change of their size over the range, the most first.' }),
+    tablesTruncated: z.boolean(),
+    indexes: z
+      .array(
+        z.object({
+          schema: name(63, 'Schema name.'),
+          table: name(63, 'Table name.'),
+          index: name(63, 'Index name.'),
+          enforces: z.boolean().meta({
+            description:
+              'The index enforces a rule (primary key, unique, exclusion): it is needed even when no query reads it.',
+          }),
+          current: STILL_MEASURED,
+          firstDay: HISTORY_DAY,
+          lastDay: HISTORY_DAY,
+          firstBytes: z.int().min(0),
+          sizeBytes: z.int().min(0),
+          use: z.enum(['read', 'unread', 'not_known']).meta({
+            description:
+              'read: scanned since the measured day before the last; unread: see unusedSince; not_known: nothing to compare with, because the index is new, was created again, or its counter began again. Scans on a standby are not counted here.',
+          }),
+          unusedSince: HISTORY_DAY.nullable().meta({
+            description:
+              'The first measured day since which the scan counter of this server did not move, without a break until the last one, followed back for up to a year whatever the range; null unless `use` is unread.',
+          }),
+        }),
+      )
+      .max(50)
+      .meta({
+        description: 'Those of `unusedIndexes` first, then by size; those no longer measured last.',
+      }),
+    indexesTruncated: z.boolean(),
+    unusedIndexes: z
+      .object({ afterDays: z.int().min(1), count: HISTORY_COUNT, bytes: HISTORY_COUNT })
+      .meta({
+        description:
+          'The indexes of the latest sample that nobody read for `afterDays` days and that enforce nothing, also those the list leaves out, whatever the range; null without a sample in the range, or while no index was counted for that long.',
+      }),
+    measuredTruncated: z.boolean().meta({
+      description: 'The target has more tables or indexes than the 200 and 400 that are measured.',
+    }),
+    sampling: HistorySamplingSchema,
+    source: ObservationSourceSchema,
+    observedAt: TimestampSchema,
+  })
+  .meta({ id: 'StorageHistory' })
+
+/** One table and its indexes, day by day (performance.md §7.2). REST only. */
+export const TableHistorySchema = z
+  .object({
+    targetId: TargetIdSchema,
+    schema: name(63, 'Schema name.'),
+    table: name(63, 'Table name.'),
+    range: z.enum(STORAGE_HISTORY_RANGES),
+    window: z.object({ from: HISTORY_DAY, to: HISTORY_DAY }),
+    points: z
+      .array(
+        z.object({
+          day: HISTORY_DAY,
+          state: z.enum(['measured', 'no_sample']),
+          sizeBytes: HISTORY_COUNT,
+          indexBytes: HISTORY_COUNT,
+          liveRows: HISTORY_COUNT,
+          deadRows: HISTORY_COUNT,
+          vacuums: COUNTED,
+          autovacuums: COUNTED,
+          autoanalyzes: COUNTED,
+          sequentialScans: COUNTED,
+          indexScans: COUNTED,
+          lastVacuumAt: TimestampSchema.nullable(),
+        }),
+      )
+      .max(366),
+    indexes: z
+      .array(
+        z.object({
+          index: name(63, 'Index name.'),
+          enforces: z.boolean(),
+          sizes: z
+            .array(HISTORY_COUNT)
+            .max(366)
+            .meta({ description: 'Bytes on each day of `points`; null when it was not measured.' }),
+        }),
+      )
+      .max(30),
+    indexesTruncated: z.boolean(),
+    sampling: HistorySamplingSchema,
+    source: ObservationSourceSchema,
+    observedAt: TimestampSchema,
+  })
+  .meta({ id: 'TableHistory' })
+
 export const TableStatsSchema = z
   .object({
     targetId: TargetIdSchema,
@@ -2564,6 +3174,10 @@ export const InstallationHealthSchema = z
     observedAt: TimestampSchema.optional().meta({
       description: 'Wave 8, additive: when the server read these signals.',
     }),
+    accountsLeftBehind: z.int().min(0).optional().meta({
+      description:
+        'Active service accounts whose responsible person is no longer active, or with a live key or grant of a person who left that nobody decided to keep (additive). They keep working until a person decides; the state above does not include them.',
+    }),
   })
   .meta({
     id: 'InstallationHealth',
@@ -2755,10 +3369,32 @@ export const AuditChainSchema = z
       runsIn: z.literal('worker'),
       resultPersisted: z.literal(false).meta({
         description:
-          'A full verification (daily) and the hourly incremental one run in the worker; the sequence and time they covered are not stored, only the outcome of the task below.',
+          'A full verification (daily) and the hourly incremental one run in the worker; the sequence and time they covered are not stored, only the outcome of the task below and the breaks that stand.',
       }),
       incremental: AuditChainRunSchema.nullable(),
       full: AuditChainRunSchema.nullable(),
+      standingBreaks: z
+        .array(
+          z.object({
+            scope: openEnum(['chain', 'copies'], 'The stored chain, or its exported copies.'),
+            foundBy: openEnum(['incremental', 'full'], 'The worker check that found it.'),
+            reason: ReasonCodeSchema,
+            seq: z.int().nonnegative().nullable().meta({
+              description:
+                'The sequence of the event or the exported copy; null when it is not known.',
+            }),
+            foundAt: TimestampSchema,
+            confirmedAt: TimestampSchema.meta({
+              description: 'The last check that found it again.',
+            }),
+          }),
+        )
+        .max(16)
+        .optional()
+        .meta({
+          description:
+            'Breaks a worker check found, oldest first, kept until a full check has looked at the place and found it whole. A later run that fails for another reason, or passes without covering the place, does not remove it.',
+        }),
     }),
     source: ObservationSourceSchema,
     observedAt: TimestampSchema,

@@ -1,4 +1,4 @@
-import { Checkbox, Label, Textarea } from '@exponetdb/ui'
+import { Checkbox, Input, Label, Textarea } from '@exponetdb/ui'
 import { type ReactNode, useId, useState } from 'react'
 import { useApi } from '../../lib/api/context.tsx'
 import { t } from '../../lib/i18n/i18n.ts'
@@ -6,7 +6,7 @@ import { useGuardedPlan } from '../targets/plan-request.ts'
 import { useReason } from './backup-actions.tsx'
 import { FormDialog } from './form-dialog.tsx'
 import type { Repository } from './model.ts'
-import { ActionButton, type Refusals } from './parts.tsx'
+import { ActionButton, type Refusals, SelectField } from './parts.tsx'
 
 /**
  * The lifecycle of one backup repository record (ADR-0036): "Allow runs"
@@ -33,6 +33,7 @@ export function RepositoryLifecycle(props: {
     <div className="flex flex-col items-start gap-2">
       {props.repository.ownership === 'adopted_observed' ? <AllowRuns {...props} /> : null}
       {props.repository.encryption.cipher === 'none' ? null : <AttestOfflineKey {...props} />}
+      <RecordCheck {...props} />
       <RetireRepository {...props} />
     </div>
   )
@@ -182,6 +183,156 @@ function AttestOfflineKey(props: {
           />
           <p className="m-0 text-xs text-foreground-lighter">
             {t('wave9.repositoryLifecycle.attest.hint')}
+          </p>
+        </div>
+      </FormDialog>
+    </>
+  )
+}
+
+/** Records a check a person made by hand: the deletion lock, or the encryption sub-keys. */
+function RecordCheck(props: {
+  readonly repository: Repository
+  readonly refusals: Refusals
+}): ReactNode {
+  const { client } = useApi()
+  const createPlan = useGuardedPlan()
+  const reason = useReason(props.refusals)
+  const id = useId()
+  const { repository } = props
+  const subjects = [
+    ...(repository.provider === 'posix' ? [] : (['deletion_lock'] as const)),
+    // The engine's word wins over the declared cipher: it asks for the check only when encrypted.
+    ...(repository.engine !== 'pgbackrest' ||
+    (repository.encryption.cipher === 'none' &&
+      repository.engineVersion.advisory !== 'subkey_check_missing' &&
+      !(repository.checks ?? []).some((check) => check.subject === 'encryption_subkeys'))
+      ? []
+      : (['encryption_subkeys'] as const)),
+  ]
+  const [open, setOpen] = useState(false)
+  const [chosen, setChosen] = useState<(typeof subjects)[number]>()
+  const [outcome, setOutcome] = useState<'passed' | 'failed' | ''>('')
+  const [at, setAt] = useState('')
+  const [observed, setObserved] = useState('')
+  const subject = chosen ?? subjects[0]
+  if (subject === undefined) return null
+  const checkedAt = new Date(at)
+  const problem =
+    outcome === ''
+      ? t('wave9.handCheck.outcome.missing')
+      : Number.isNaN(checkedAt.getTime()) || checkedAt.getTime() > Date.now()
+        ? t('wave9.handCheck.at.missing')
+        : observed.trim().length === 0
+          ? t('wave9.handCheck.observed.missing')
+          : looksLikeKey(observed)
+            ? t('wave9.repositoryLifecycle.attest.keyLike')
+            : undefined
+  return (
+    <>
+      <ActionButton
+        label={t('wave9.handCheck')}
+        disabledReason={reason('check', 'registry.manage')}
+        onClick={() => {
+          setChosen(undefined)
+          setOutcome('')
+          setAt('')
+          setObserved('')
+          setOpen(true)
+        }}
+        data-action="repository-check"
+      />
+      <FormDialog
+        open={open}
+        onOpenChange={setOpen}
+        title={t('wave9.handCheck.title')}
+        description={t('wave9.handCheck.body')}
+        submitLabel={t('wave9.repositoryLifecycle.plan')}
+        problem={problem}
+        onFailure={(error) => props.refusals.record('check', error)}
+        onSubmit={() =>
+          createPlan(() =>
+            client.operation('planBackupRepositoryCheck', {
+              params: { repositoryId: repository.id },
+              body: {
+                subject,
+                outcome: outcome === 'failed' ? 'failed' : 'passed',
+                checkedAt: checkedAt.toISOString(),
+                observed,
+              },
+            }),
+          )
+        }
+      >
+        <SelectField
+          label={t('wave9.handCheck.subject')}
+          value={subject}
+          options={subjects.map((value) => ({
+            value,
+            label: t(
+              value === 'deletion_lock' ? 'wave9.handCheck.lock' : 'wave9.handCheck.subkeys',
+            ),
+          }))}
+          onChange={(next) => {
+            setChosen(next)
+            // The result and the words belong to the other check.
+            setOutcome('')
+            setObserved('')
+          }}
+        />
+        <p className="m-0 text-xs text-foreground-light" data-check-how={subject}>
+          {t(
+            subject === 'deletion_lock'
+              ? 'wave9.handCheck.lock.how'
+              : 'wave9.handCheck.subkeys.how',
+          )}
+        </p>
+        <SelectField
+          label={t('wave9.handCheck.outcome')}
+          value={outcome}
+          options={[
+            { value: '', label: t('wave9.handCheck.outcome.choose') },
+            {
+              value: 'passed',
+              label: t(
+                subject === 'deletion_lock'
+                  ? 'wave9.handCheck.lock.passed'
+                  : 'wave9.handCheck.subkeys.passed',
+              ),
+            },
+            {
+              value: 'failed',
+              label: t(
+                subject === 'deletion_lock'
+                  ? 'wave9.handCheck.lock.failed'
+                  : 'wave9.handCheck.subkeys.failed',
+              ),
+            },
+          ]}
+          onChange={setOutcome}
+        />
+        <div className="flex flex-col gap-1">
+          <Label htmlFor={`${id}-at`}>{t('wave9.handCheck.at')}</Label>
+          <Input
+            id={`${id}-at`}
+            type="datetime-local"
+            value={at}
+            onChange={(event) => setAt(event.target.value)}
+          />
+        </div>
+        <div className="flex flex-col gap-1">
+          <Label htmlFor={`${id}-observed`}>{t('wave9.handCheck.observed')}</Label>
+          <Textarea
+            id={`${id}-observed`}
+            rows={3}
+            maxLength={500}
+            autoComplete="off"
+            spellCheck={false}
+            value={observed}
+            onChange={(event) => setObserved(event.target.value)}
+          />
+          <p className="m-0 text-xs text-foreground-lighter">
+            {t('wave9.handCheck.observed.hint')}
           </p>
         </div>
       </FormDialog>

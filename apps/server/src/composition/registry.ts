@@ -8,15 +8,20 @@ import {
 import type { ControlStore } from '@exponetdb/control-store'
 import {
   dueDriftTargets,
+  ensureHistoryPartitions,
+  maintainHistoryPartitions,
   maintainSamplePartitions,
   maintainStatementPartitions,
+  pruneStatementDaily,
   RegistrationSnapshotStore,
   recordDriftFailure,
   recordLedgerWatch,
   recordMigrationFinding,
   rollupStatements,
   runDriftCheck,
+  sampleActivity,
   sampleStatements,
+  sampleStorage,
   sampleTarget,
   statementTargets,
   targetsToSample,
@@ -44,6 +49,8 @@ import {
   type RegistryPolicyContext,
   registryKinds,
   suspendForIdentityMismatch,
+  type TargetRecord,
+  verifyNewCredentials,
   verifyPendingCredentials,
 } from '@exponetdb/registry'
 import type { Keyring } from '@exponetdb/secrets'
@@ -200,6 +207,8 @@ export function registryPolicy(
 export interface ObservationTasks {
   /** Verifies pending credentials by logging in with them. */
   verifyCredentials(): Promise<string | undefined>
+  /** The first login with a role's first password entered just now. */
+  verifyNewCredentials(): Promise<string | undefined>
   /** One health sample of every active or suspended target (bounded concurrency). */
   sampleHealth(): Promise<string | undefined>
   /** Scheduled drift checks of the targets that are due. */
@@ -215,8 +224,17 @@ export interface ObservationTasks {
   sampleStatements(): Promise<string | undefined>
   /** The daily statement aggregates of the finished days. */
   rollupStatements(): Promise<string | undefined>
-  /** Statement delta partitions ahead and expired ones dropped (30 days by default, 7 to 90). */
+  /**
+   * Statement delta partitions ahead and expired ones dropped (30 days by default, 7 to 90),
+   * and the daily aggregates older than 400 days removed.
+   */
   statementPartitions(): Promise<string | undefined>
+  /** One activity sample (connections, locks) of every active, suspended or observed target (performance.md §7). */
+  sampleActivity(): Promise<string | undefined>
+  /** One storage sample (tables, indexes) of the same targets. */
+  sampleStorage(): Promise<string | undefined>
+  /** The partitions of both histories: those ahead made, expired ones dropped. */
+  historyPartitions(): Promise<string | undefined>
   /** OD-73: the system's own catalog refresh of every cluster with an observed repository. */
   refreshBackupCatalogs(): Promise<string | undefined>
 }
@@ -303,18 +321,58 @@ export function observationTasks(
   const operations = connectorFor(rt, 'worker', { breaker: true })
   const probes = connectorFor(rt, 'worker', { breaker: false })
   const deps = { store: rt.store, connector: operations, installationId: rt.installationId }
+  const credentialDeps = {
+    store: rt.store,
+    connector: operations,
+    clock: rt.clock,
+    owned: rotationOwner,
+  }
+  const tried = new Set<string>()
+  /**
+   * One sample of every target, at most four at a time. A target that cannot be read is recorded
+   * as a failed sample; only a failure to record is an error here, and it never stops the others.
+   */
+  const eachTarget = async (
+    event: string,
+    failure: string,
+    sample: (target: TargetRecord) => Promise<unknown>,
+  ): Promise<string | undefined> => {
+    const ids = await statementTargets(rt.store)
+    const limit = Math.max(1, Math.min(4, options.sampleConcurrency ?? 4))
+    let next = 0
+    let failed = 0
+    const worker = async () => {
+      for (;;) {
+        const id = ids[next++]
+        if (id === undefined) return
+        const target = await findTarget(rt.store, id)
+        if (target === undefined) continue
+        await sample(target).catch((error: unknown) => {
+          failed++
+          logger.warn(event, { targetId: id, ...describeError(error) })
+        })
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(limit, ids.length) }, worker))
+    if (failed > 0) throw new TaskFailure(failure)
+    return ids.length === 0 ? 'no_targets' : undefined
+  }
+  // Partitions reach two days ahead, so a round goes on when this fails: a sample that finds none
+  // fails by itself.
+  const partitionsAhead = () =>
+    ensureHistoryPartitions(rt.store).catch((error: unknown) => {
+      logger.warn('history.partitions_failed', { ...describeError(error) })
+    })
   return {
+    async verifyNewCredentials() {
+      settleCredentialRound(await verifyNewCredentials(credentialDeps, tried), logger)
+      return undefined
+    },
     async verifyCredentials() {
       // A credential a rotation set through the node is the rotation's to
       // decide: activated only in place of the approved one, never failed
       // on a login that proves nothing (Wave 5 correction F4).
-      const round = await verifyPendingCredentials({
-        store: rt.store,
-        connector: operations,
-        clock: rt.clock,
-        owned: rotationOwner,
-      })
-      settleCredentialRound(round, logger)
+      settleCredentialRound(await verifyPendingCredentials(credentialDeps), logger)
       return undefined
     },
     async sampleHealth() {
@@ -424,36 +482,50 @@ export function observationTasks(
       return undefined
     },
     async sampleStatements() {
-      const ids = await statementTargets(rt.store)
       // Today's and tomorrow's delta partitions exist before any sample writes into them.
       await maintainStatementPartitions(rt.store, options.statementRetentionDays ?? 30)
-      const limit = Math.max(1, Math.min(4, options.sampleConcurrency ?? 4))
-      let next = 0
-      let failed = 0
-      const worker = async () => {
-        for (;;) {
-          const id = ids[next++]
-          if (id === undefined) return
-          const target = await findTarget(rt.store, id)
-          if (target === undefined) continue
-          // A target that cannot be read is recorded as a failed sample; only a failure to
-          // record is an error here, and it never stops the other targets.
-          await sampleStatements(deps, target).catch((error: unknown) => {
-            failed++
-            logger.warn('statements.sample_failed', { targetId: id, ...describeError(error) })
-          })
-        }
-      }
-      await Promise.all(Array.from({ length: Math.min(limit, ids.length) }, worker))
-      if (failed > 0) throw new TaskFailure('statement_samples_unrecorded')
-      return ids.length === 0 ? 'no_targets' : undefined
+      return eachTarget('statements.sample_failed', 'statement_samples_unrecorded', (target) =>
+        sampleStatements(deps, target),
+      )
+    },
+    async sampleActivity() {
+      await partitionsAhead()
+      return eachTarget('activity.sample_failed', 'activity_samples_unrecorded', (target) =>
+        sampleActivity(deps, target),
+      )
+    },
+    async sampleStorage() {
+      await partitionsAhead()
+      return eachTarget('storage.sample_failed', 'storage_samples_unrecorded', (target) =>
+        sampleStorage(deps, target),
+      )
+    },
+    async historyPartitions() {
+      await maintainHistoryPartitions(rt.store).catch((error: unknown) => {
+        logger.warn('history.partitions_failed', { ...describeError(error) })
+        throw new TaskFailure('history_partitions_unmaintained')
+      })
+      return undefined
     },
     async rollupStatements() {
       await rollupStatements(rt.store, 3)
       return undefined
     },
     async statementPartitions() {
-      await maintainStatementPartitions(rt.store, options.statementRetentionDays ?? 30)
+      // Neither half waits for the other: a table that cannot be dropped now stops no pruning.
+      const halves = await Promise.allSettled([
+        maintainStatementPartitions(rt.store, options.statementRetentionDays ?? 30),
+        pruneStatementDaily(rt.store),
+      ])
+      for (const [i, half] of halves.entries()) {
+        if (half.status === 'rejected') {
+          const event = i === 0 ? 'statements.partitions_failed' : 'statements.prune_failed'
+          logger.warn(event, { ...describeError(half.reason) })
+        }
+      }
+      if (halves.some((half) => half.status === 'rejected')) {
+        throw new TaskFailure('statement_retention_unmaintained')
+      }
       return undefined
     },
     async refreshBackupCatalogs() {

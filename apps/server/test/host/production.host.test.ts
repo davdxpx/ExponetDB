@@ -102,4 +102,8 @@ describe('production approval and the critical class (host scenario)', () => {
       'passed',
     ])
   })
+
+  it('nothing the agent or the helper logged, and no audit event, carries a secret', async () => {
+    await w.expectNoSecretLogged()
+  })
 })

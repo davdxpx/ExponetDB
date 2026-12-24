@@ -9,11 +9,11 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/davdxpx/ExponetDB/agent/node/internal/agent"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/canon"
+	"github.com/davdxpx/ExponetDB/agent/node/internal/diskuse"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/helperproto"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/verify"
 )
@@ -85,11 +85,11 @@ func (e *Env) mounts() (canon.Array, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := canon.Array{}
+	var paths []string
 	seen := map[string]bool{}
 	for _, line := range strings.Split(string(data), "\n") {
 		f := strings.Fields(line)
-		if len(f) < 3 || !realFS[f[2]] || seen[f[1]] || len(out) == 64 {
+		if len(f) < 3 || !realFS[f[2]] || seen[f[1]] || len(paths) == 64 {
 			continue
 		}
 		path := strings.ReplaceAll(f[1], `\040`, " ")
@@ -97,8 +97,17 @@ func (e *Env) mounts() (canon.Array, error) {
 			continue
 		}
 		seen[f[1]] = true
-		var st syscall.Statfs_t
-		if syscall.Statfs(e.Root+path, &st) != nil {
+		paths = append(paths, path)
+	}
+	rooted := make([]string, len(paths))
+	for i, path := range paths {
+		rooted[i] = e.Root + path
+	}
+	use := diskuse.Of(rooted)
+	out := canon.Array{}
+	for i, path := range paths {
+		st, ok := use[rooted[i]]
+		if !ok {
 			continue
 		}
 		total := int64(st.Blocks) * st.Bsize

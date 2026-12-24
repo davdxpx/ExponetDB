@@ -410,7 +410,10 @@ describe('the NOT NULL recipe and stable defaults on a large table (VC-030, VC-0
   })
 
   it('takes a validated CHECK the target already has', () => {
-    const proven: CatalogFacts = { ...large, provenNotNull: new Set(['public.lead.note']) }
+    const proven: CatalogFacts = {
+      ...large,
+      provenNotNull: new Map([['public.lead.note', ['lead_note_nn']]]),
+    }
     expect(
       finding(lint([bundle({ up: setNotNull })], { catalog: proven }), 'unsafe_not_null'),
     ).toBeUndefined()
@@ -488,7 +491,10 @@ describe('the review of group F: the recipe, the proof and the lock rule', () =>
   })
 
   it('does not call a SET NOT NULL the lint accepts as proven a slow statement', () => {
-    const proven: CatalogFacts = { ...large, provenNotNull: new Set(['public.lead.note']) }
+    const proven: CatalogFacts = {
+      ...large,
+      provenNotNull: new Map([['public.lead.note', ['lead_note_nn']]]),
+    }
     const r = lint(
       [
         bundle({
@@ -650,6 +656,310 @@ describe('lock risk with and without live catalog facts', () => {
         'create_index_without_concurrently',
       )?.blocking,
     ).toBe(false)
+  })
+
+  it('blocks for the rows that are there, not for a name', () => {
+    const facts: CatalogFacts = {
+      source: 'live',
+      observedAt: '2026-12-23T00:00:00Z',
+      relations: new Map([
+        ['public.lead', { relkind: 'r', bytes: 2 ** 31, rows: 10_000_000 }],
+        ['public.small', { relkind: 'r', bytes: 8192, rows: 10 }],
+        ['public.mv', { relkind: 'm', bytes: 8192, rows: 10 }],
+        ['public.p', { relkind: 'p', bytes: 2 ** 31, rows: 10_000_000 }],
+        ['public.p_1', { relkind: 'r', bytes: 2 ** 31, rows: 10_000_000 }],
+      ]),
+      links: {
+        foreignKeys: [],
+        partitions: [{ parent: 'public.p', partition: 'public.p_1', isDefault: false }],
+        inheritors: [],
+        views: new Set(),
+        checkedDomains: new Set(),
+        computedDomains: new Set(),
+        derivedDomains: [],
+        rowColumns: new Set(),
+        types: new Map(),
+      },
+      provenNotNull: new Map([['public.lead.a', ['proof']]]),
+    }
+    const blocking = (up: string) =>
+      lint([bundle({ up })], { catalog: facts })
+        .bundles.flatMap((b) => b.findings)
+        .filter((f) => f.blocking)
+        .map((f): string => f.rule)
+        .filter((rule) => /concurrently|slow|not_null|not_valid|rewrite$/.test(rule))
+    // A view that is made again is as large as before, a new table is empty.
+    expect(
+      blocking(
+        'DROP MATERIALIZED VIEW public.mv;\nCREATE MATERIALIZED VIEW public.mv AS SELECT 1 AS id;\nCREATE UNIQUE INDEX i ON public.mv (id);\n',
+      ),
+    ).toEqual([])
+    expect(
+      blocking(
+        'DROP TABLE public.small;\nCREATE TABLE IF NOT EXISTS public.small (a int);\nCREATE INDEX i ON public.small (a);\n',
+      ),
+    ).toEqual([])
+    expect(blocking('CREATE INDEX i ON public.p (id);\n')).not.toEqual([])
+    // Partitions go with their table.
+    expect(
+      blocking(
+        'DROP TABLE public.p;\nCREATE TABLE public.p (id int) PARTITION BY RANGE (id);\nCREATE TABLE IF NOT EXISTS public.p_1 PARTITION OF public.p DEFAULT;\nCREATE INDEX i ON public.p (id);\n',
+      ),
+    ).toEqual([])
+    // The lock on a new partition keeps nobody off its table; code can have attached another one.
+    expect(
+      blocking(
+        'CREATE TABLE public.p_2 (LIKE public.p INCLUDING ALL);\nALTER TABLE public.p ATTACH PARTITION public.p_2 DEFAULT;\nALTER TABLE public.p VALIDATE CONSTRAINT c;\n',
+      ),
+    ).toEqual([])
+    const index = 'CREATE INDEX i ON public.lead (id);\n'
+    const renamed =
+      'ALTER TABLE public.lead RENAME TO lead_old;\nCREATE TABLE public.lead (id int) PARTITION BY RANGE (id);\n'
+    expect(
+      blocking(
+        `${renamed}DO $$ BEGIN EXECUTE 'ALTER TABLE lead ATTACH PARTITION lead_old DEFAULT'; END $$;\n${index}`,
+      ),
+    ).toContain('create_index_without_concurrently')
+    expect(blocking(`${renamed}${index}`)).toEqual([])
+    // What the request attached itself does not get lost behind code either.
+    const attached =
+      'CREATE TABLE public.q (id int) PARTITION BY RANGE (id);\nALTER TABLE public.q ATTACH PARTITION public.lead DEFAULT;\n'
+    const code = 'DO $$ BEGIN NULL; END $$;\n'
+    for (const sql of [`${attached}${code}`, attached]) {
+      expect(blocking(`${sql}CREATE INDEX i ON public.q (id);\n`)).toContain(
+        'create_index_without_concurrently',
+      )
+    }
+    // Code does not make a known size unknown: a large table stays large, a small one small.
+    const sized = (bytes: number, links: NonNullable<CatalogFacts['links']> | null, up: string) =>
+      lint([bundle({ up })], {
+        catalog: {
+          ...facts,
+          links,
+          relations: new Map([
+            ['public.p', { relkind: 'p', bytes, rows: bytes / 100 }],
+            ['public.p_1', { relkind: 'r', bytes, rows: bytes / 100 }],
+          ]),
+        },
+      })
+        .bundles.flatMap((b) => b.findings)
+        .filter((f) => f.blocking)
+        .map((f): string => f.rule)
+    const more =
+      'DO $$ BEGIN NULL; END $$;\nCREATE TABLE public.p_2 PARTITION OF public.p FOR VALUES FROM (6) TO (7);\n'
+    for (const links of [facts.links ?? null, null]) {
+      const check = `${more}ALTER TABLE public.p ADD COLUMN n int CHECK (n > 0);\n`
+      expect(sized(2 ** 31, links, check)).toContain('add_constraint_without_not_valid')
+      const parts = check.replace('TO (7)', 'TO (7) PARTITION BY RANGE (id)')
+      const last = parts.split('\n')
+      const mixed = [last[1], last[0], ...last.slice(2)].join('\n')
+      expect(sized(2 ** 31, links, mixed)).toContain('add_constraint_without_not_valid')
+      const rules = sized(8192, links, `${more}CREATE INDEX i ON public.p (id);\n`)
+      expect(rules).not.toContain('create_index_without_concurrently')
+    }
+    const first = `${more.split('\n')[1]}\nCREATE INDEX i ON public.p (id);\n`
+    expect(
+      sized(8192, { ...(facts.links as NonNullable<typeof facts.links>), partitions: [] }, first),
+    ).not.toContain('create_index_without_concurrently')
+    // A new table is empty until something writes to it, also through a view of the request.
+    const lookup = (between: string) =>
+      lint(
+        [
+          bundle({
+            up: `CREATE TABLE public.c (id int, r int);\n${between}ALTER TABLE public.c ADD FOREIGN KEY (r) REFERENCES public.lead (id);\n`,
+          }),
+        ],
+        { catalog: facts },
+      )
+        .bundles[0]?.statements.at(-1)
+        ?.locks.find((l) => l.on === 'public.lead')?.duration
+    expect(lookup('CREATE TABLE public.d (id int);\nINSERT INTO public.d VALUES (1);\n')).toBe(
+      'brief',
+    )
+    for (const between of [
+      'INSERT INTO public.c VALUES (1, 1);\n',
+      'CREATE VIEW public.v AS SELECT * FROM public.c;\nINSERT INTO public.v VALUES (1, 1);\n',
+      'INSERT INTO public.lead VALUES (1);\n',
+    ]) {
+      expect(lookup(between), between).toBe('scan')
+    }
+    // An unknown type does not hide what reads the rows for certain.
+    expect(
+      blocking(
+        "DO $$ BEGIN CREATE TYPE public.mood AS ENUM ('a'); END $$;\nALTER TABLE public.lead ADD COLUMN z int;\nALTER TABLE public.lead ADD COLUMN m public.mood, VALIDATE CONSTRAINT c;\n",
+      ),
+    ).toContain('lock_held_across_slow_statement')
+    // Drizzle makes an enum like this.
+    expect(
+      blocking(
+        "DO $$ BEGIN CREATE TYPE public.mood AS ENUM ('a'); EXCEPTION WHEN duplicate_object THEN null; END $$;\nALTER TABLE public.lead ADD COLUMN z int;\nALTER TABLE public.lead ADD COLUMN m public.mood;\n",
+      ),
+    ).toEqual([])
+    // A column of the same name goes on another table.
+    expect(
+      blocking(
+        'ALTER TABLE public.small DROP COLUMN a;\nALTER TABLE public.lead ALTER COLUMN a SET NOT NULL;\n',
+      ),
+    ).not.toContain('unsafe_not_null')
+    // The large table under a new name, and the lock it had before.
+    expect(
+      blocking(
+        'ALTER TABLE public.small RENAME TO old;\nALTER TABLE public.lead RENAME TO small;\nALTER TABLE public.small VALIDATE CONSTRAINT c;\nCREATE INDEX i ON public.small (a);\n',
+      ),
+    ).toEqual(
+      expect.arrayContaining([
+        'create_index_without_concurrently',
+        'lock_held_across_slow_statement',
+      ]),
+    )
+  })
+
+  it('names the way that fits the statement on a large table', () => {
+    const facts: CatalogFacts = {
+      source: 'live',
+      observedAt: '2026-12-23T00:00:00Z',
+      relations: new Map([
+        ['public.lead', { relkind: 'r', bytes: 2 ** 31, rows: 10_000_000 }],
+        ['public.events', { relkind: 'p', bytes: 2 ** 31, rows: 10_000_000 }],
+        ['public.small', { relkind: 'r', bytes: 8192, rows: 10 }],
+      ]),
+      links: {
+        foreignKeys: [],
+        partitions: [{ parent: 'public.events', partition: 'public.events_1', isDefault: false }],
+        inheritors: [],
+        views: new Set(),
+        checkedDomains: new Set(['public.email']),
+        computedDomains: new Set(),
+        derivedDomains: [],
+        rowColumns: new Set<string>(),
+        types: new Map(),
+      },
+    }
+    const of = (up: string, rule: string) => {
+      const r = lint([bundle({ up })], { catalog: facts })
+      const f = finding(r, rule)
+      return f === undefined ? undefined : { blocking: f.blocking, way: f.remediation }
+    }
+    const index = 'create_index_without_concurrently'
+    expect(of('CREATE INDEX i ON public.lead (a);\n', index)).toMatchObject({
+      blocking: true,
+      way: expect.stringMatching(/^Use CREATE INDEX CONCURRENTLY/),
+    })
+    expect(of('CREATE INDEX i ON public.events (a);\n', index)).toMatchObject({
+      blocking: true,
+      way: expect.stringContaining('ON ONLY'),
+    })
+    expect(of('CREATE INDEX i ON ONLY public.events (a);\n', index)).toBeUndefined()
+
+    const constraint = 'add_constraint_without_not_valid'
+    const add = (what: string, table = 'lead') => `ALTER TABLE public.${table} ADD ${what};\n`
+    expect(of(add('CHECK (a > 0)'), constraint)?.way).toMatch(/^Add it NOT VALID/)
+    expect(of(add('UNIQUE (a)'), constraint)?.way).toMatch(/^A key cannot be added NOT VALID/)
+    expect(of(add('COLUMN n int CHECK (n > 0)'), constraint)).toMatchObject({
+      blocking: true,
+      way: expect.stringMatching(/^Add the column alone and the CHECK/),
+    })
+    expect(of(add('COLUMN n int UNIQUE'), constraint)?.way).toMatch(/^Add the column alone, build/)
+    expect(of(add('COLUMN n int CHECK (n > 0)', 'small'), constraint)).toBeUndefined()
+    // Without a size a CHECK beside a new column is no finding.
+    const unknown = lint([bundle({ up: add('COLUMN n int CHECK (n > 0)') })])
+    expect(finding(unknown, constraint)).toBeUndefined()
+
+    expect(of(add('UNIQUE (a)', 'events'), constraint)?.way).toMatch(/^ALTER TABLE ONLY/)
+    expect(of('ALTER TABLE ONLY public.events ADD UNIQUE (a);\n', constraint)).toBeUndefined()
+    const foreign = add('FOREIGN KEY (a) REFERENCES public.small', 'events')
+    expect(of(foreign, constraint)).toMatchObject({
+      blocking: true,
+      way: expect.stringContaining('to each partition'),
+    })
+    // Once the partitions have it this statement ends the way, but not for a CHECK beside it.
+    const ready: CatalogFacts = {
+      ...facts,
+      links: {
+        ...(facts.links as NonNullable<CatalogFacts['links']>),
+        foreignKeys: [
+          {
+            from: 'public.events_1',
+            to: 'public.small',
+            name: 'events_1_a_fkey',
+            inherited: false,
+            columns: ['a'],
+            referenced: ['id'],
+            key: 'small_pkey',
+            takenOver: { valid: true, primary: true, pairs: ['a=id'], rule: 'saaff' },
+          },
+        ],
+      },
+    }
+    const blocks = (up: string) =>
+      finding(lint([bundle({ up })], { catalog: ready }), constraint)?.blocking
+    expect(blocks(foreign)).toBe(false)
+    expect(blocks(foreign.replace(';', ', ADD CHECK (a > 0);'))).toBe(true)
+    expect(blocks(foreign.replace('(a)', '(b)'))).toBe(true)
+    expect(blocks(foreign.replace(';', ' (id);'))).toBe(false)
+    expect(blocks(foreign.replace(';', ' ON DELETE CASCADE;'))).toBe(true)
+    expect(blocks(foreign.replace(';', ' (other);'))).toBe(true)
+    const gone = 'ALTER TABLE public.events_1 DROP CONSTRAINT events_1_a_fkey;\n'
+    expect(blocks(`${gone}${foreign}`)).toBe(true)
+    expect(
+      blocks(`ALTER TABLE public.events ATTACH PARTITION public.more DEFAULT;\n${foreign}`),
+    ).toBe(true)
+    expect(of(add('EXCLUDE (a WITH =)'), constraint)?.way).toMatch(/exclusion constraint/)
+
+    const rewrite = 'volatile_default_rewrite'
+    expect(of(add('COLUMN n public.email'), rewrite)).toMatchObject({
+      blocking: true,
+      way: expect.stringContaining('base type of the domain'),
+    })
+    expect(of(add('COLUMN n public.plain'), rewrite)).toBeUndefined()
+    const r = lint([bundle({ up: add('COLUMN n public.email') })], { catalog: facts })
+    expect(r.bundles[0]?.compatibility.observed).toBe('data_rewrite')
+  })
+
+  it('says that a unique index needs distinct rows, on a table that has some', () => {
+    const rule = 'unique_needs_distinct_rows'
+    const of = (up: string) => finding(lint([bundle({ up })]), rule)
+    expect(of('CREATE UNIQUE INDEX i ON public.lead (a);\n')).toMatchObject({
+      level: 'info',
+      blocking: false,
+    })
+    expect(of('ALTER TABLE public.lead ADD PRIMARY KEY (a);\n')).toBeDefined()
+    expect(of('CREATE INDEX i ON public.lead (a);\n')).toBeUndefined()
+    expect(of('ALTER TABLE public.lead ADD UNIQUE USING INDEX i;\n')).toBeUndefined()
+    expect(
+      of('CREATE TABLE public.t (a int);\nCREATE UNIQUE INDEX i ON public.t (a);\n'),
+    ).toBeUndefined()
+  })
+
+  it('counts SET NOT NULL as brief once a CHECK proves it', () => {
+    const lock = (up: string) =>
+      lint([bundle({ up })]).bundles[0]?.statements.at(-1)?.locks[0]?.duration
+    const set = 'ALTER TABLE public.lead ALTER COLUMN a SET NOT NULL'
+    const proof = 'ALTER TABLE public.lead ADD CONSTRAINT c CHECK (a IS NOT NULL);\n'
+    expect(lock(`${set};\n`)).toBe('scan')
+    expect(lock(`${proof}${set};\n`)).toBe('brief')
+    // PostgreSQL drops the proof first; a new name or code can take it away unseen.
+    expect(lock(`${proof}${set}, DROP CONSTRAINT c;\n`)).toBe('scan')
+    expect(lock(`${proof}ALTER TABLE public.lead DROP CONSTRAINT c;\n${set};\n`)).toBe('scan')
+    expect(lock(`${proof}DO $$ BEGIN END $$;\n${set};\n`)).toBe('scan')
+    const known: CatalogFacts = {
+      source: 'live',
+      observedAt: '2026-12-23T00:00:00Z',
+      relations: new Map(),
+      provenNotNull: new Map([['public.lead.a', ['c']]]),
+    }
+    const live = (up: string) =>
+      lint([bundle({ up })], { catalog: known }).bundles[0]?.statements.at(-1)?.locks[0]?.duration
+    expect(live(`${set};\n`)).toBe('brief')
+    expect(live(`${set}, DROP CONSTRAINT c;\n`)).toBe('scan')
+    expect(live(`ALTER TABLE public.lead DROP CONSTRAINT c;\n${set};\n`)).toBe('scan')
+    expect(live(`ALTER TABLE public.lead DROP CONSTRAINT other;\n${set};\n`)).toBe('brief')
+    // The rewrite for a domain beside it stays.
+    expect(live(`CREATE DOMAIN public.d AS int NOT NULL;\n${set}, ADD COLUMN n public.d;\n`)).toBe(
+      'rewrite',
+    )
+    // Another command of the statement still reads the rows.
+    expect(lock(`${proof}${set}, ADD CHECK (b > 0);\n`)).toBe('scan')
   })
 
   it('refuses CREATE INDEX CONCURRENTLY on a partitioned table', () => {
@@ -1231,7 +1541,7 @@ describe('partition attach and detach lock the partition (review REV-MIG round 4
       expect(['high', 'critical']).not.toContain(r.bundles[0]?.lockSeverity)
     })
 
-    it(`locks parent and partition on DETACH, both lightly with CONCURRENTLY (PostgreSQL ${major})`, () => {
+    it(`locks parent and partition on DETACH, the parent lightly with CONCURRENTLY (PostgreSQL ${major})`, () => {
       const plain = lint(
         [
           bundle({
@@ -1257,8 +1567,115 @@ describe('partition attach and detach lock the partition (review REV-MIG round 4
       )
       expect(concurrent.bundles[0]?.statements[0]?.locks).toEqual([
         expect.objectContaining({ on: 'public.p', mode: 'SHARE UPDATE EXCLUSIVE' }),
-        expect.objectContaining({ on: 'public.big', mode: 'SHARE UPDATE EXCLUSIVE' }),
+        expect.objectContaining({ on: 'public.big', mode: 'ACCESS EXCLUSIVE', severity: 'high' }),
       ])
     })
   }
+})
+
+describe('locks known only with the catalog', () => {
+  const catalog: CatalogFacts = {
+    source: 'live',
+    observedAt: '2026-12-23T00:00:00Z',
+    relations: new Map(),
+    links: {
+      foreignKeys: [],
+      partitions: [],
+      inheritors: [],
+      views: new Set(['public.there']),
+      checkedDomains: new Set(),
+      computedDomains: new Set(),
+      derivedDomains: [],
+      rowColumns: new Set<string>(),
+      types: new Map(),
+    },
+  }
+  const replace = (name: string) => `CREATE OR REPLACE VIEW public.${name} AS SELECT 1 AS a;\n`
+  const severities = (ups: string[], ctx: Partial<LintContext> = { catalog }) =>
+    lint(
+      ups.map((up) => bundle({ up, id: ulid() })),
+      ctx,
+    ).bundles.map((b) => b.lockSeverity)
+
+  it('locks a replaced view only when it can be there', () => {
+    expect(severities([replace('there')])).toEqual(['high'])
+    expect(severities([replace('new_one')])).toEqual(['none'])
+    // Without a catalog, after a bundle that made it, and after code nobody can read.
+    expect(severities([replace('new_one')], {})).toEqual(['high'])
+    expect(severities([replace('new_one'), replace('new_one')])).toEqual(['none', 'high'])
+    expect(severities(['DO $$ BEGIN END $$;\n', replace('new_one')])).toEqual(['none', 'high'])
+    for (const maker of [
+      'ALTER SCHEMA old RENAME TO public;\n',
+      'CREATE EXTENSION pg_stat_statements SCHEMA public;\n',
+      'CREATE SCHEMA s CREATE VIEW new_one AS SELECT 1 AS a;\n',
+      'ALTER EXTENSION pg_stat_statements SET SCHEMA public;\n',
+      'ALTER VIEW s.new_one SET SCHEMA public;\n',
+    ]) {
+      expect(severities([maker, replace('new_one')])[1], maker).toBe('high')
+    }
+    expect(severities(['CREATE TABLE public.a (id int);\n', replace('new_one')])[1]).toBe('none')
+  })
+
+  it('does not count what depends on a table of the same transaction', () => {
+    const made = 'CREATE TABLE public.nn (id int, b int);\n'
+    for (const sql of [
+      'ALTER TABLE public.nn DROP COLUMN b CASCADE;',
+      'DROP TABLE public.nn CASCADE;',
+    ]) {
+      expect(severities([`${made}${sql}\n`])).toEqual(['none'])
+      expect(severities([`${sql}\n`])).toEqual(['high'])
+      // An older table that references it by now loses its foreign key.
+      const tied = 'ALTER TABLE public.old ADD FOREIGN KEY (x) REFERENCES public.nn NOT VALID;\n'
+      expect(severities([`${made}${tied}${sql}\n`])).toEqual(['high'])
+    }
+    // A function or schema of that name is something else.
+    expect(severities([`${made}DROP FUNCTION public.nn() CASCADE;\n`])).toEqual(['high'])
+    expect(severities([`${made}DROP SCHEMA nn CASCADE;\n`])).toEqual(['high'])
+  })
+
+  it('keeps the strongest of two locks on one table', () => {
+    const statements = (sql: string, links: Partial<NonNullable<CatalogFacts['links']>>) => {
+      const r = lint([bundle({ up: sql })], {
+        catalog: {
+          ...catalog,
+          links: {
+            foreignKeys: [],
+            partitions: [],
+            inheritors: [],
+            views: new Set(),
+            checkedDomains: new Set(),
+            computedDomains: new Set(),
+            derivedDomains: [],
+            rowColumns: new Set<string>(),
+            types: new Map(),
+            ...links,
+          },
+        },
+      })
+      return r.bundles[0]?.statements[0]?.locks.map((l) => [l.on, l.mode, l.severity])
+    }
+    const key = (n: number) => ({
+      from: 'public.a',
+      to: `public.b${n}`,
+      name: `k${n}`,
+      inherited: false,
+      key: '',
+      columns: ['b'],
+      referenced: ['id'],
+    })
+    expect(
+      statements(
+        'ALTER TABLE public.a DROP CONSTRAINT k1, ADD FOREIGN KEY (c) REFERENCES public.b1 (id);\n',
+        { foreignKeys: [key(1)] },
+      ),
+    ).toEqual([
+      ['public.a', 'ACCESS EXCLUSIVE', 'high'],
+      ['public.b1', 'ACCESS EXCLUSIVE', 'high'],
+    ])
+    const many = statements('DROP TABLE public.a;\n', {
+      foreignKeys: Array.from({ length: 250 }, (_, i) => key(i)),
+    })
+    expect(many).toHaveLength(102)
+    expect(many?.at(-1)?.[0]).toBe('150 more locks on linked tables')
+  })
 })

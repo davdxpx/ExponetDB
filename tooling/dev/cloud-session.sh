@@ -73,16 +73,13 @@ if [ -n "$browsers" ] && [ -n "$pinned_json" ] && [ -d "$browsers" ]; then
 fi
 
 # 4. Containers for the integration tests.
-bash tooling/dev/control-store.sh >/dev/null
+services="$(bash tooling/dev/control-store.sh)"
 bash tooling/dev/targets.sh >/dev/null
 
 # 5. The environment file every integration-test shell sources.
 cat >/root/exdb-testenv.sh <<VARS
 # Written by tooling/dev/cloud-session.sh: local, disposable test containers only.
-export EXDB_TEST_PG_URL="postgres://postgres:\$(cat ${root}/.exdb-dev-superuser)@127.0.0.1:${EXDB_DEV_PG_PORT:-55432}/postgres"
-export EXDB_TEST_S3_ENDPOINT="http://127.0.0.1:${EXDB_DEV_S3_PORT:-57070}"
-export EXDB_TEST_S3_ACCESS_KEY="exdbtest"
-export EXDB_TEST_S3_SECRET_KEY="\$(cat ${root}/.exdb-dev-s3-secret)"
+${services//cat ./"cat ${root}/."}
 export EXDB_TEST_TARGETS=${root}/.exdb-dev-targets/targets.json
 VARS
 bun run toolchain >/dev/null

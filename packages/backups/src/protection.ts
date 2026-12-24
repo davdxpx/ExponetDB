@@ -1,5 +1,5 @@
 import type { BackupProtection } from '@exponetdb/contracts'
-import { archiveOfMajor } from './timelines.ts'
+import { archiveOfMajor, timelineOf } from './timelines.ts'
 
 /**
  * The measured protection of a cluster ([architecture.md §4](../../../exponetdb-docs/09-backups-and-restore/architecture.md#4-freshness-rpo-and-rto-as-measured-values),
@@ -16,6 +16,14 @@ export const CATALOG_STALE_AFTER_MS = 30 * 60_000
 /** How far an observed time may lie in the future (clock skew) before it is not believed. */
 export const FUTURE_TOLERANCE_MS = 5 * 60_000
 export const ARCHIVE_STALE_AFTER_MS = 10 * 60_000
+/** A lock's rules can be changed at the provider: its experiment is repeated within a year. */
+export const LOCK_PROOF_MAX_AGE_MS = 365 * 86_400_000
+
+/** What a person checked by hand and recorded (`backup.repository.record_check`). */
+export interface RecordedFact {
+  readonly outcome: 'passed' | 'failed'
+  readonly checkedAtMs: number
+}
 
 export interface RepositoryFact {
   readonly id: string
@@ -23,7 +31,12 @@ export interface RepositoryFact {
   readonly provider: string
   readonly state: 'registered' | 'observing' | 'active' | 'degraded' | 'retired'
   readonly ownership: 'external' | 'adopted_observed' | 'adopted_runs' | 'owned'
-  readonly lockCapability: 'unknown' | 'unsupported' | 'unproven' | 'proven'
+  /** What the operator declared at adoption: `none` says that there is no lock. */
+  readonly lockMode: 'none' | 's3_object_lock' | 'r2_bucket_lock' | 'unknown'
+  readonly lockCapability: 'unknown' | 'unsupported' | 'unproven'
+  /** The newest recorded check of the deletion lock and of the encryption sub-keys. */
+  readonly lockCheck: RecordedFact | null
+  readonly subkeyCheck: RecordedFact | null
   readonly cipher: 'aes-256-cbc' | 'restic' | 'none' | 'unknown'
   readonly offlineCopyConfirmed: boolean
   readonly engineAdvisory: 'none' | 'below_floor' | 'subkey_check_missing' | 'unknown'
@@ -131,7 +144,7 @@ function pitrBase(
 ): { readonly base: BackupFact; readonly coverage: WalFact } | undefined {
   for (const base of [...bases].sort((a, b) => a.startedAtMs - b.startedAtMs)) {
     if (base.walStart === null || base.beforeTimelineChange) continue
-    const timeline = Number.parseInt(base.walStart.slice(0, 8), 16)
+    const timeline = timelineOf(base.walStart)
     const coverage = wal.find(
       (w) =>
         w.repositoryId === base.repositoryId &&
@@ -149,6 +162,37 @@ function pitrBase(
     }
   }
   return undefined
+}
+
+/**
+ * Whether a gap of the archive cuts off a backup that still exists: it ends after the backup's
+ * first segment. WAL missing from before every backup is needed by none.
+ */
+function gapTouches(w: WalFact, bases: readonly BackupFact[]): boolean {
+  return bases.some(
+    (b) =>
+      b.repositoryId === w.repositoryId &&
+      archiveOfMajor(w.archiveId, b.postgresMajor) &&
+      (b.walStart === null
+        ? w.gapEnds.length > 0
+        : timelineOf(b.walStart) === w.timeline &&
+          w.gapEnds.some((end) => end > (b.walStart as string))),
+  )
+}
+
+/**
+ * What is known of a repository's deletion lock: a recorded experiment, while it is not too old,
+ * and else what was declared. No lock is a fault and not a missing proof.
+ */
+export function lockState(
+  r: Pick<RepositoryFact, 'lockMode' | 'lockCapability' | 'lockCheck'>,
+  nowMs: number,
+): 'proven' | 'ineffective' | 'not_proven' {
+  if (r.lockCheck?.outcome === 'failed') return 'ineffective'
+  if (r.lockCheck !== null && nowMs - r.lockCheck.checkedAtMs <= LOCK_PROOF_MAX_AGE_MS) {
+    return 'proven'
+  }
+  return r.lockMode === 'none' || r.lockCapability === 'unsupported' ? 'ineffective' : 'not_proven'
 }
 
 /**
@@ -197,9 +241,18 @@ export function computeProtection(input: ProtectionInput): BackupProtection {
     } else if (!fresh(r, nowMs)) {
       reasons.add('catalog_stale')
     }
-    if (offHost(r) && r.lockCapability !== 'proven') reasons.add('lock_not_proven')
+    if (offHost(r)) {
+      const lock = lockState(r, nowMs)
+      if (lock === 'ineffective') reasons.add('lock_ineffective')
+      if (lock === 'not_proven') reasons.add('lock_not_proven')
+    }
     if (r.cipher !== 'none' && !r.offlineCopyConfirmed) reasons.add('offline_key_unconfirmed')
-    if (r.engineAdvisory !== 'none') reasons.add('engine_advisory')
+    if (r.subkeyCheck?.outcome === 'failed') reasons.add('subkeys_weak')
+    if (r.engineAdvisory === 'below_floor' || r.engineAdvisory === 'unknown') {
+      reasons.add('engine_advisory')
+    } else if (r.engineAdvisory === 'subkey_check_missing' && r.subkeyCheck === null) {
+      reasons.add('subkey_check_missing')
+    }
   }
   if (readable.length > 0 && offHostIds.size === 0) reasons.add('not_off_host')
 
@@ -237,9 +290,8 @@ export function computeProtection(input: ProtectionInput): BackupProtection {
   const wal = input.wal.filter(
     (w) => readableIds.has(w.repositoryId) && offHostIds.has(w.repositoryId),
   )
-  if (wal.some((w) => w.current && w.gapEnds.length > 0)) reasons.add('wal_gap')
-
   const bases = counted.filter((b) => b.kind !== 'logical')
+  if (wal.some((w) => w.current && gapTouches(w, bases))) reasons.add('wal_gap')
   const pitr = pitrBase(bases, wal)
   const skew = input.clockSkewSeconds ?? null
 
@@ -256,8 +308,9 @@ export function computeProtection(input: ProtectionInput): BackupProtection {
     undefined,
   )
   if (archiveOk && walNewest?.maxArchivedAtMs != null && pitr !== undefined) {
-    // The engine lists the oldest and newest segment of an archive, not every segment between:
-    // a hole inside the range is found only by a verify run or a restore (review finding A-4).
+    // The archive's segments are listed by name, not read (review finding A-4). The check of one
+    // backup reads that backup's own WAL only: a damaged segment between two backups passes it.
+    // So this stays until a check reads the whole repository.
     reasons.add('wal_continuity_unproven')
     const age = nowMs - walNewest.maxArchivedAtMs
     const uncertainty = Math.max(skew ?? 0, seconds(nowMs - walNewest.observedAtMs))
@@ -351,14 +404,21 @@ export function computeProtection(input: ProtectionInput): BackupProtection {
     has('rpo_unknown') ||
     has('drill_failed') ||
     has('not_off_host') ||
-    has('lock_not_proven') ||
+    has('lock_ineffective') ||
     has('offline_key_unconfirmed') ||
     has('engine_advisory') ||
+    has('subkeys_weak') ||
     has('repository_unreadable') ||
     has('catalog_stale')
   ) {
     state = 'at_risk'
-  } else if (drillState !== 'passed_in_cadence' || has('wal_continuity_unproven')) {
+  } else if (
+    // Nothing is known to be wrong, and a proof is missing or too old.
+    drillState !== 'passed_in_cadence' ||
+    has('wal_continuity_unproven') ||
+    has('lock_not_proven') ||
+    has('subkey_check_missing')
+  ) {
     state = 'unproven'
   } else {
     state = 'protected'

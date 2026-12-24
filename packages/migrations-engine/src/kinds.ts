@@ -1,5 +1,6 @@
 import type { OperationKind } from '@exponetdb/operations'
 import type { MigrationKindDeps } from './deps.ts'
+import { MigrationGiveUpKind } from './give-up.ts'
 import { MigrationApplyKind } from './kind.ts'
 import { ImportReplayKind, MigrationBaselineKind } from './legacy.ts'
 import { RevisionPurgeKind } from './purge.ts'
@@ -12,6 +13,7 @@ export function migrationKinds(deps: MigrationKindDeps): readonly OperationKind[
   return [
     new MigrationApplyKind(deps),
     new MigrationApplyKind(deps, 'migration.resume'),
+    new MigrationGiveUpKind(deps),
     new MigrationVerifyKind(deps),
     new MigrationRollbackKind(deps),
     new ImportReplayKind(deps),
