@@ -881,7 +881,7 @@ function decisionBlocks(r: ImportReport, itemId: string): Block[] {
         { title: 'DIFFERS' },
       ],
       rows: failing.items.map((f) => [
-        f.statement === null ? '-' : String(f.statement),
+        f.statement === null ? '-' : String(f.statement + 1),
         f.object,
         f.failed.join(', '),
       ]),
@@ -958,7 +958,7 @@ const remoteCommands: readonly CommandSpec[] = [
         rows: d.events.map((e) => [
           e.event,
           e.at,
-          e.statementIndex === null ? '-' : String(e.statementIndex),
+          e.statementIndex === null ? '-' : String(e.statementIndex + 1),
           dash(e.sqlstate),
         ]),
         empty: 'No events.',

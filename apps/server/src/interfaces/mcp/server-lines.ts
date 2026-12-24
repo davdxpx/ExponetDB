@@ -71,6 +71,12 @@ const PLAN_OUTPUTS: ReadonlySet<unknown> = new Set(
   ),
 )
 
+/**
+ * A statement by its place in `up.sql`, counted from 1 as in the Web App. The data counts some
+ * from 0 (`statementIndex`), so the number to look for there stands beside it.
+ */
+const nth = (index: number): string => `${index + 1} (statementIndex ${index})`
+
 const ENDED: ReadonlySet<string> = new Set([
   'succeeded',
   'failed',
@@ -106,6 +112,15 @@ function operationLines(value: Json, id: string): string[] {
     const migration = token(m['migrationId'], MIGRATION)
     return code === undefined || migration === undefined ? [] : [{ m, code, migration }]
   })
+  // Only a migration that stopped part-way is resumed; one that was rolled back is planned again.
+  const halfDone = failed.filter(
+    ({ m }) => Array.isArray(m['nextSteps']) && m['nextSteps'].includes('resume'),
+  )
+  if (value['errorCode'] === 'VERIFICATION_FAILED' && halfDone.length > 0) {
+    lines.push(
+      'A statement failed and the change is not complete: that is what VERIFICATION_FAILED means here. verify.sql is not the cause.',
+    )
+  }
   for (const { m, code, migration } of failed.slice(0, 4)) {
     const statement = count(m['statementIndex'])
     const condition = token(m['condition'], WORD)
@@ -113,16 +128,26 @@ function operationLines(value: Json, id: string): string[] {
       ? unique(m['nextSteps'].map((step) => token(step, WORD)))
       : []
     lines.push(
-      `Migration ${migration}: ${code}${statement === undefined ? '' : ` at statement ${statement} (counted from 0)`}${condition === undefined ? '' : `, ${condition}`}.${ways.length === 0 ? '' : ` Ways forward: ${some(ways)}.`}`,
+      `Migration ${migration}: ${code}${statement === undefined ? '' : ` at statement ${nth(statement)}`}${condition === undefined ? '' : `, ${condition}`}.${ways.length === 0 ? '' : ` Ways forward: ${some(ways)}.`}`,
     )
+  }
+  const planId = ident(value['planId'])
+  if (planId !== undefined && halfDone.some((f) => f.m['condition'] === 'unique_violation')) {
+    // Names come from the bundle, so the lines say where they stand. A resume plan has no table.
+    lines.push(
+      value['kind'] === 'migration.resume'
+        ? `Which rows: if it rebuilt an index, plan_get ${planId} names it (resume.cleanup), schema_search finds its table (parent), schema_inspect of that table shows the columns. Else see the statement in up.sql.`
+        : `Which rows: plan_get ${planId} names the table; schema_inspect of that table shows its unique indexes with their columns.`,
+    )
+  }
+  if (halfDone.some((f) => f.code === 'MIGRATION_LOCK_TIMEOUT')) {
+    lines.push(`Before a resume: ${OPEN_TRANSACTIONS}`)
   }
   const resolution = record(value['resolution'])
   const remediation = record(value['failure'])['remediation']
   // Both are the server's own text. The failure's names the cause, so it goes first; the general
   // text of a failed statement asks for a new revision, which the ways forward may not offer.
-  const statementFailed = failed.some(
-    (f) => f.code === value['errorCode'] && Array.isArray(f.m['nextSteps']),
-  )
+  const statementFailed = failed.some((f) => f.code === value['errorCode'] && ofStatement(f))
   const next =
     typeof remediation === 'string' && !statementFailed ? remediation : resolution['reason']
   if (state !== 'succeeded' && resolution['kind'] !== 'none' && typeof next === 'string') {
@@ -135,7 +160,14 @@ function operationLines(value: Json, id: string): string[] {
   return lines
 }
 
+/** Only a failed statement carries ways forward (`statementFailure` of the application). */
+const ofStatement = ({ m }: { readonly m: Json }): boolean => Array.isArray(m['nextSteps'])
+
 const GIVE_UP = 'migration.give_up'
+
+/** Why a statement that locks nobody out can still wait, and where to see for whom. */
+const OPEN_TRANSACTIONS =
+  'sessions_list shows which transactions are open for long; locks_list only who waits at that moment, so ask it while the statement runs. Building an index CONCURRENTLY waits for older transactions, also of sessions that work on other tables; dropping one waits for those that use its table.'
 
 /** What giving a stopped migration up leaves and drops, from the plan's binding (ids and counts). */
 function giveUpLines(value: Json): string[] {
@@ -151,7 +183,7 @@ function giveUpLines(value: Json): string[] {
   const never = all === undefined ? 0 : all - finished - (giveUp['stopped'] === null ? 0 : 1)
   const kept = isRecord(stopped['invalidIndex'])
   return [
-    `It ends migration ${migration} without completing it: it stays not applied, ${finished} finished statement(s) stay, ${never > 0 ? `${never} later statement(s) never ran, ` : ''}${isRecord(giveUp['cleanup']) ? 'the INVALID index it left is dropped' : kept ? 'an INVALID index stays and is named in the plan' : 'nothing is dropped'}.${unproven ? ` Whether statement ${statement ?? 'unknown'} (counted from 0) left something cannot be proven: have your human look at the target first.` : ''}`,
+    `It ends migration ${migration} without completing it: it stays not applied, ${finished} finished statement(s) stay, ${never > 0 ? `${never} later statement(s) never ran, ` : ''}${isRecord(giveUp['cleanup']) ? 'the INVALID index it left is dropped' : kept ? 'an INVALID index stays and is named in the plan' : 'nothing is dropped'}.${unproven ? ` Whether statement ${statement === undefined ? 'unknown' : nth(statement)} left something cannot be proven: have your human look at the target first.` : ''}`,
   ]
 }
 
@@ -169,7 +201,7 @@ function analysisLines(value: Json): string[] {
   const lock =
     mode === undefined
       ? `lock severity ${severity}`
-      : `strongest lock ${mode}${statement === undefined ? '' : ` (statement ${statement}, counted from 1)`}${strongest['onNewTable'] === true ? ' on a table it creates' : ''}, lock severity ${severity}`
+      : `strongest lock ${mode}${statement === undefined ? '' : ` (statement ${statement})`}${strongest['onNewTable'] === true ? ' on a table it creates' : ''}, lock severity ${severity}`
   const lint = unique(
     migrations.flatMap((m) => records(m['lint']).map((f) => token(f['rule'], WORD))),
   )
@@ -308,7 +340,7 @@ function resumeLines(value: Json): string[] {
       ? ' First it drops an INVALID index and then builds it anew. Nothing proves that the stopped statement made that index: have your human look at it first.'
       : ' First it drops the INVALID index the stopped statement left, and then builds it anew.'
   return [
-    `It finishes migration ${migration} from statement ${from} (counted from 0) of ${all}.${cleanup} The plan did not check the rows: if they stopped the statement, they stop it again until they are corrected.`,
+    `It finishes migration ${migration} from statement ${nth(from)} of ${all}.${cleanup} The plan did not check the rows: if they stopped the statement, they stop it again until they are corrected.${cleanup === '' ? '' : ` Nor did it look for open transactions: ${OPEN_TRANSACTIONS}`}`,
   ]
 }
 
@@ -354,6 +386,22 @@ const EMPTY: Readonly<Record<string, string>> = {
     'No object matches. q is a part of the name of an object, not of a value in a row; without q every object of the given kinds is listed.',
 }
 
+/** The listed operations that ended without success: a fact of the page, not that something is still open. */
+function unsuccessful(operations: Json[]): string[] {
+  const named = operations.flatMap((o) => {
+    const id = ident(o['id'])
+    const state = token(o['state'], WORD)
+    return id === undefined || state === undefined || state === 'succeeded' || !ENDED.has(state)
+      ? []
+      : [`${id} (${state})`]
+  })
+  return named.length === 0
+    ? []
+    : [
+        `Ended without success, newest first: ${some(named, 5)}. A later operation may have settled it.`,
+      ]
+}
+
 function listLines(
   tool: LineTool,
   value: Json,
@@ -364,6 +412,7 @@ function listLines(
   const lines = [
     `${tool.title}: ${items.length} item(s)${more ? '; more with the cursor in nextCursor' : ''}.`,
   ]
+  if (tool.name === 'operation_list') lines.push(...unsuccessful(records(items)))
   if (tool.name === 'schema_search' && value['complete'] === false) {
     lines.push(
       'Part of the schema could not be read, so objects may be missing: schema_inspect without an object says what.',
@@ -400,7 +449,13 @@ function lintLines(title: string, lint: Json): string[] {
   ]
 }
 
-function migrationStatusLines(value: Json): string[] {
+/** The operation that ran last for a migration, and one that has not ended, by migration id. */
+export type LastRuns = ReadonlyMap<
+  string,
+  { readonly ran?: string; readonly open?: { readonly id: string; readonly state: string } }
+>
+
+function migrationStatusLines(value: Json, lastRuns: LastRuns): string[] {
   const pending = records(value['pending'])
   const applied = records(value['applied']).filter((m) => m['reverted'] !== true)
   const unverified = applied.filter((m) => record(m['verification'])['status'] === 'failed')
@@ -429,8 +484,26 @@ function migrationStatusLines(value: Json): string[] {
     )
   }
   if (incomplete.length > 0) {
+    const said = incomplete.slice(0, 4).flatMap((id) => {
+      const runs = lastRuns.get(id)
+      const [ran, open] = [ident(runs?.ran), ident(runs?.open?.id)]
+      const of = incomplete.length === 1 ? 'It' : id
+      return [
+        ...(ran === undefined ? [] : [`${of} ran last in operation ${ran}.`]),
+        ...(open === undefined
+          ? []
+          : [
+              `Operation ${open} for ${of === 'It' ? 'it' : of} is ${token(runs?.open?.state, WORD)}: read it before you plan another.`,
+            ]),
+      ]
+    })
+    const all = incomplete.every((id) => lastRuns.has(id))
+    const where = [
+      ...said,
+      ...(all ? [] : ['operation_list for this target shows its operations.']),
+    ].join(' ')
     lines.push(
-      `Migration ${some(incomplete)} started outside a transaction and is not finished: no other migration can be planned here until it is finished or given up. operation_list for this target shows its operation. Still running: wait. Ended: operation_get says why; correct that cause, then migration_resume_plan (giveUp: true ends it without completing it).`,
+      `Migration ${some(incomplete)} started outside a transaction and is not finished: no other migration can be planned here until it is finished or given up. ${where} Still running: wait. Ended: operation_get says why; correct that cause, then migration_resume_plan (giveUp: true ends it without completing it).`,
     )
   }
   return lines
@@ -457,8 +530,11 @@ function locksLines(value: Json): string[] {
     cut || roots.length === 0
       ? 'waits[] names who waits for whom.'
       : `The wait starts at pid ${some(roots.map(String))}: sessions_list shows what it runs and since when, if it is a client of this database.`
+  const noTable = waits.some((w) => w['relation'] === null)
+    ? ' A wait without a relation is mostly one for the end of another transaction, as when an index is built CONCURRENTLY.'
+    : ''
   return [
-    `${cut ? 'At least ' : ''}${waits.length} session(s) wait for a lock. ${start} No tool here ends a session of the database: tell your human the pid. The owner of that session commits or closes it; otherwise a database administrator ends it (pg_terminate_backend). If sessions_list shows an exponetdbOperationId for it, it is a running operation: leave it and read operation_get.`,
+    `${cut ? 'At least ' : ''}${waits.length} session(s) wait for a lock. ${start} No tool here ends a session of the database: tell your human the pid. The owner of that session commits or closes it; otherwise a database administrator ends it (pg_terminate_backend). If sessions_list shows an exponetdbOperationId for it, it is a running operation: leave it and read operation_get.${noTable}`,
   ]
 }
 
@@ -508,8 +584,76 @@ function healthLines(value: Json): string[] {
   const conditions = unique(
     records(value['conditions']).map((c) => token(c['condition'], /^[a-z][a-z0-9_.-]{0,63}$/)),
   )
+  // `null` can also mean that this read does not report the part, or that the grant may not see it.
+  const node = token(record(value['node'])['state'], WORD)
+  const backups = token(record(value['backups'])['state'], WORD)
   return [
-    `Health ${state}${because === undefined ? '' : ` (${because}: ExponetDB could not observe it, the database may be fine)`}${conditions.length === 0 ? '' : `, conditions: ${some(conditions)}`}. It covers connections, identity, settings and sessions of the last sample, not slow queries (query_stats, sql_explain), waits right now (locks_list) or backups (backups_list with this target).`,
+    `Health ${state}${because === undefined ? '' : ` (${because}: ExponetDB could not observe it, the database may be fine)`}${conditions.length === 0 ? '' : `, conditions: ${some(conditions)}`}. It covers connections, identity, settings and sessions of the last sample, not slow queries (query_stats, sql_explain) or waits right now (locks_list).`,
+    `${node === undefined ? 'Node agent: not reported here, which says neither that there is none nor that it is well; nodes_list shows those this grant may see.' : `Node agent: ${node}.`} ${backups === undefined ? 'Backups: not reported here either; ask backups_list with this target.' : `Backup protection: ${backups}; backups_list with this target says why.`}`,
+  ]
+}
+
+const SAMPLING: ReadonlyMap<unknown, string> = new Map([
+  [
+    'not_permitted',
+    'The observer role may not read the statements of other roles, so newer calls are missing. Tell your human: a database administrator grants it pg_read_all_stats.',
+  ],
+  ['failing', 'The last samples failed, so newer calls are missing.'],
+])
+
+function queryStatsLines(value: Json): string[] {
+  const window = record(value['window'])
+  const [from, to] = [token(window['from'], TIME), token(window['to'], TIME)]
+  const sampling = record(value['sampling'])
+  const every = count(sampling['intervalSeconds'])
+  const state =
+    sampling['state'] === 'not_sampled_yet'
+      ? `No sample was taken yet, so an empty list says nothing. ${every === undefined ? 'Call again later' : `One is taken about every ${Math.ceil(every / 60)} minute(s): do not poll before that`}. The first one also shows whether pg_stat_statements is set up here at all.`
+      : SAMPLING.get(sampling['state'])
+  const last = token(sampling['lastSampleAt'], TIME)
+  const found = records(value['statements']).length
+  return [
+    `Statement statistics: ${found} statement(s)${value['truncated'] === true ? ', cut at the limit' : ''}${from === undefined || to === undefined ? '' : `, window ${from} to ${to}`}.${last === undefined ? '' : ` Last sample ${last}; later calls are not in it.`}`,
+    ...(state !== undefined
+      ? [state]
+      : found === 0
+        ? [
+            'No call was counted in this window: that takes two samples in it, and sampling.gaps names the times without one. It does not say that nothing is slow now: sessions_list shows what runs.',
+          ]
+        : []),
+  ]
+}
+
+/** Rule ids by level, so that a warning does not hide in the data. */
+function advisorLines(value: Json): string[] {
+  const findings = records(value['findings'])
+  const skipped = records(value['skipped']).length
+  const of = (level: string) => {
+    const found = findings.filter((f) => f['level'] === level)
+    const rules = unique(found.map((f) => token(f['rule'], WORD)))
+    return found.length === 0 ? [] : [`${found.length} ${level} (${some(rules)})`]
+  }
+  const levels = ['critical', 'warning', 'info'].flatMap(of)
+  return [
+    `Advisors: ${levels.length === 0 ? 'nothing found' : levels.join(', ')} in the categories that ran (without categories: security and performance).${skipped === 0 ? '' : ` ${skipped} rule(s) were skipped (skipped[] says why), so this says nothing about them.`}`,
+  ]
+}
+
+function tableStatsLines(value: Json): string[] {
+  const indexes = records(value['indexes'])
+  const invalid = indexes.filter((i) => i['valid'] === false).length
+  const twice = indexes.filter((i) => typeof i['duplicateOf'] === 'string').length
+  return [
+    `Table statistics: ${records(value['tables']).length} table(s), ${indexes.length} index(es)${value['truncated'] === true ? ', cut at the limit' : ''}.${invalid === 0 ? '' : ` ${invalid} index(es) are INVALID (valid: false): a build is running, or one stopped part-way (migration_status).`}${twice === 0 ? '' : ` ${twice} repeat another one (duplicateOf).`}`,
+  ]
+}
+
+function explainLines(value: Json): string[] {
+  const summary = record(value['summary'])
+  const scans = Array.isArray(summary['sequentialScans']) ? summary['sequentialScans'].length : 0
+  const measured = summary['actualRows'] !== null
+  return [
+    `${measured ? 'Measured: the statement ran.' : 'Estimate only: the statement did not run. Costs are units of the planner, not milliseconds, and durationMs is the time of the EXPLAIN.'}${scans === 0 ? '' : ` ${scans} table(s) are scanned without an index (summary.sequentialScans), in full unless a LIMIT or the like ends it early; on a small table that is normal.`}`,
   ]
 }
 
@@ -555,6 +699,7 @@ export function serverLines(
   tool: LineTool,
   value: Json,
   scopes: ReadonlySet<Scope>,
+  lastRuns: LastRuns = new Map(),
 ): readonly string[] {
   const id = typeof value['id'] === 'string' ? value['id'] : undefined
   if (OPERATION_OUTPUTS.has(tool.output) && id !== undefined) return operationLines(value, id)
@@ -570,7 +715,7 @@ export function serverLines(
             `${tool.title}: no bundles were sent, so nothing was checked; executionRoleAliases names the roles a bundle may use here.`,
           ]
     case 'migration_status':
-      return migrationStatusLines(value)
+      return migrationStatusLines(value, lastRuns)
     case 'locks_list':
       return locksLines(value)
     case 'sessions_list':
@@ -593,6 +738,14 @@ export function serverLines(
     }
     case 'sql_query':
       return rowsLine(value)
+    case 'sql_explain':
+      return explainLines(value)
+    case 'advisors_run':
+      return advisorLines(value)
+    case 'table_stats':
+      return tableStatsLines(value)
+    case 'query_stats':
+      return queryStatsLines(value)
     default:
       return [`${tool.title}: done.`]
   }

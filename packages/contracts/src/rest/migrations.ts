@@ -158,7 +158,7 @@ export const BundleIngestResultSchema = z
         revision: z.int().min(1),
         status: z.enum(['stored', 'unchanged', 'verify_revision', 'rewritten_unapplied']).meta({
           description:
-            'stored: first ingestion; unchanged: the same bytes again; verify_revision: same apply checksum, new verify, rollback or comment bytes; rewritten_unapplied: a new apply checksum for an id never applied anywhere (the earlier content stays stored for audit).',
+            'stored: new; unchanged: the same bytes; verify_revision: same apply checksum, other verify, rollback or comment bytes; rewritten_unapplied: new apply checksum of an id never applied anywhere (the earlier content is kept).',
         }),
       }),
     ),

@@ -331,7 +331,7 @@ export function operationBlocks(o: Operation): Block[] {
         `${m.migrationId}_${m.name}`,
         m.applyOutcome,
         m.verificationOutcome,
-        m.statementIndex === null ? '-' : String(m.statementIndex),
+        m.statementIndex === null ? '-' : String(m.statementIndex + 1),
         m.errorCode ?? m.sqlstate ?? '-',
       ]),
     })
@@ -426,7 +426,7 @@ export function verificationFailureBlocks(
         .slice(0, FAILURES_LISTED)
         .map((f) => [
           dash(f.file),
-          f.statement === null ? '-' : String(f.statement),
+          f.statement === null ? '-' : String(f.statement + 1),
           f.object,
           f.failed.join(', '),
           f.excused ? 'yes' : 'no',

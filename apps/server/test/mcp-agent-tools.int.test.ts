@@ -739,18 +739,25 @@ describe('a unique index on rows with duplicates', () => {
     const stopped = await run(planned.structuredContent?.['id'])
     const text = stopped.content[0]?.text ?? ''
     expect(text).toContain(
-      `Migration ${id}: MIGRATION_EXECUTION_FAILED at statement 0 (counted from 0), unique_violation.`,
+      `Migration ${id}: MIGRATION_EXECUTION_FAILED at statement 1 (statementIndex 0), unique_violation.`,
     )
-    expect(text).toMatch(/Next step: Some rows share a value that must be unique/)
+    expect(text).toMatch(/Next step: Rows share a value that must be unique/)
     expect(stopped.structuredContent).toMatchObject({
       applyOutcome: 'partially_applied',
-      failure: { message: expect.stringMatching(/^It stopped at statement 0 .*unique_violation/) },
+      failure: {
+        message: expect.stringMatching(
+          /^Statement 1 .*failed.*unique_violation.*verify\.sql is not the cause/,
+        ),
+      },
       resolution: { kind: 'ask_human' },
     })
 
     const status = await agent.call('migration_status', { target: w.ids.stagingTarget })
     expect(status.content[0]?.text).toContain(
       `Migration ${id} started outside a transaction and is not finished`,
+    )
+    expect(status.content[0]?.text).toContain(
+      `It ran last in operation ${String(stopped.structuredContent?.['id'])}.`,
     )
     const other = await agent.call('migration_plan', {
       target: w.ids.stagingTarget,
@@ -782,7 +789,13 @@ describe('a unique index on rows with duplicates', () => {
     const cleaned = await resume(true)
     expect(cleaned.isError, cleaned.content[0]?.text.slice(0, 900)).toBeUndefined()
     expect(cleaned.content[0]?.text).toContain(
-      `It finishes migration ${id} from statement 0 (counted from 0) of 1. First it drops the INVALID index`,
+      `It finishes migration ${id} from statement 1 (statementIndex 0) of 1. First it drops the INVALID index`,
+    )
+    // While the resume waits for the worker, the status names it, and still what stopped before.
+    const waiting = await agent.call('plan_apply', { planId: cleaned.structuredContent?.['id'] })
+    const meanwhile = await agent.call('migration_status', { target: w.ids.stagingTarget })
+    expect(meanwhile.content[0]?.text).toContain(
+      `It ran last in operation ${String(stopped.structuredContent?.['id'])}. Operation ${String(waiting.structuredContent?.['id'])} for it is queued: read it`,
     )
     const done = await run(cleaned.structuredContent?.['id'])
     expect(done.structuredContent).toMatchObject({ state: 'succeeded' })

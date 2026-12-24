@@ -878,7 +878,7 @@ export const QueryCancelResultSchema = z
     queryId: QueryIdSchema,
     outcome: z.enum(['canceled', 'finished']).meta({
       description:
-        'canceled: the cancel reached the read while it ran (its caller gets QUERY_CANCELED unless it finished in that moment); finished: none of your reads with this id is running (it ended, or never started).',
+        'canceled: it was running (its caller gets QUERY_CANCELED unless it finished in that moment); finished: none of your reads with this id is running (it ended, or never started).',
     }),
   })
   .meta({ id: 'QueryCancelResult' })
@@ -1944,7 +1944,7 @@ export const StatementSamplingSchema = z
       .enum(['active', 'extension_missing', 'not_sampled_yet', 'failing', 'not_permitted'])
       .meta({
         description:
-          "extension_missing: pg_stat_statements is not installed or not preloaded (CAPABILITY_UNAVAILABLE for live reads); not_permitted: the observer role cannot read other roles' statements (pg_read_all_stats); failing: the last samples failed.",
+          'extension_missing: pg_stat_statements is not installed or not preloaded; not_permitted: the observer role lacks pg_read_all_stats; failing: the last samples failed.',
       }),
     intervalSeconds: z.int().min(60),
     lastSampleAt: TimestampSchema.nullable(),

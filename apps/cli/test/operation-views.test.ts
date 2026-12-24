@@ -55,6 +55,17 @@ describe('operation show: the L0 gate of a rolled-back migration', () => {
     )
   })
 
+  it('counts statements from 1, as the Web App does', () => {
+    const o = failedByGate()
+    const [migration] = o.migrations ?? []
+    if (migration === undefined) throw new Error('no migration')
+    const row = (statementIndex: number | null) =>
+      operationBlocks({ ...o, migrations: [{ ...migration, statementIndex }] }).flatMap((b) =>
+        b.kind === 'table' ? b.rows.filter((r) => String(r[0]).startsWith(MIGRATION)) : [],
+      )[0]?.[3]
+    expect([row(0), row(2), row(null)]).toEqual(['1', '3', '-'])
+  })
+
   it('says nothing about a gate when none was recorded', () => {
     expect(linesOf(failedByGate()).filter((l) => l.includes('L0 gate'))).toEqual([])
   })

@@ -103,7 +103,7 @@ export interface StoppedStatement {
 /** Conditions whose way forward is another than the one of their kind. */
 const BEFORE_RESUME_OF: Readonly<Record<string, string>> = {
   unique_violation:
-    'Some rows share a value that must be unique: a resume fails until they are corrected, and no other migration can be planned here until this one is finished or given up. Find them with GROUP BY over the columns of the index.',
+    'Rows share a value that must be unique: a resume fails until the application or a person corrects them, and no other migration can be planned here until this one is finished or given up. For an index, GROUP BY over its columns finds them.',
   duplicate_table:
     'Something of that name is already there, and neither a resume nor giving up removes it. A person looks at it first and drops or renames it (an INVALID index of an earlier attempt is dropped).',
   query_canceled:
@@ -119,7 +119,8 @@ const BEFORE_RESUME: Readonly<Record<FailureKind, string>> = {
     'The statement does not fit the database as it is, so a resume without another change fails the same way.',
   environment:
     'The server could not do it (space, memory or another limit). An administrator settles that first.',
-  transient: 'It met a lock, a conflict or a lost connection, so a resume can succeed.',
+  transient:
+    'It met a lock, a conflict or a lost connection. Once that is over, a resume can succeed.',
   unknown: 'Find out from the condition and the statement why it failed, and settle that first.',
 }
 
@@ -131,8 +132,8 @@ const BEFORE_RESUME: Readonly<Record<FailureKind, string>> = {
 export function stoppedAdvice(stopped: StoppedStatement): { message: string; remediation: string } {
   const which =
     stopped.statementIndex === null
-      ? 'It stopped'
-      : `It stopped at statement ${stopped.statementIndex} (counted from 0)`
+      ? 'A statement failed'
+      : `Statement ${stopped.statementIndex + 1} (counted from 1) failed`
   // A lock timeout reports the condition of a time limit too, but its kind is transient.
   const before =
     stopped.condition !== undefined &&
@@ -146,7 +147,7 @@ export function stoppedAdvice(stopped: StoppedStatement): { message: string; rem
       ? 'If another change can make the database fit it, a person makes that change and migration_resume_plan finishes it. Otherwise give it up (migration_resume_plan with giveUp: true; what finished stays). Then plan it again with a corrected text or, if it is already applied on another target (its text is fixed then), write a new migration.'
       : 'Then finish it: migration_resume_plan (cleanup: true rebuilds the INVALID index of a failed build). If the change is no longer wanted: giveUp: true, which removes an INVALID index it built; what finished stays. What your human has already decided is enough to plan either.'
   return {
-    message: `${which}, outside a transaction${stopped.condition === undefined ? '' : ` (${stopped.condition})`}. What ran before that stays applied; the change is not complete.`,
+    message: `${which}, outside a transaction${stopped.condition === undefined ? '' : ` (${stopped.condition})`}; verify.sql is not the cause. What ran before that stays applied; the change is not complete.`,
     remediation: `${before} ${next}`,
   }
 }
