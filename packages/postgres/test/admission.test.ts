@@ -626,6 +626,110 @@ describe('settings reads (SEC-01)', () => {
   })
 })
 
+describe('columns of system relations that a data read may not see', () => {
+  const REFUSED: readonly string[] = [
+    'SELECT tgname, tgargs FROM pg_catalog.pg_trigger',
+    'SELECT t.tgname FROM pg_catalog.pg_trigger t WHERE t.tgargs IS NOT NULL',
+    'SELECT count(*) FROM pg_catalog.pg_trigger ORDER BY max(tgargs)',
+    'SELECT * FROM pg_catalog.pg_trigger',
+    'TABLE pg_catalog.pg_trigger',
+    'SELECT t.* FROM pg_catalog.pg_trigger t',
+    'SELECT t FROM pg_catalog.pg_trigger t',
+    'SELECT to_jsonb(pg_trigger) FROM pg_catalog.pg_trigger',
+    'SELECT t.to_jsonb FROM pg_catalog.pg_trigger t',
+    'SELECT pg_catalog.pg_trigger.row_to_json FROM pg_catalog.pg_trigger',
+    'SELECT x FROM (SELECT t.json_agg AS x FROM pg_catalog.pg_trigger t) s',
+    'SELECT s.v FROM pg_catalog.pg_trigger t, LATERAL (SELECT to_jsonb(t) AS v) s',
+    'SELECT * FROM (SELECT * FROM pg_catalog.pg_trigger) s',
+    'WITH x AS (SELECT * FROM pg_catalog.pg_trigger) SELECT tgname FROM x',
+    'SELECT 1::oid UNION ALL SELECT * FROM pg_catalog.pg_trigger',
+    'SELECT * FROM public.a JOIN (public.b CROSS JOIN pg_catalog.pg_trigger) ON true',
+    'SELECT j.* FROM (public.a CROSS JOIN pg_catalog.pg_trigger) j',
+    'SELECT j FROM (public.a CROSS JOIN pg_catalog.pg_trigger) j',
+    'SELECT x FROM pg_catalog.pg_trigger AS t(a, b, c, x)',
+    'SELECT j.x FROM (pg_catalog.pg_trigger t CROSS JOIN public.a) AS j(a, x)',
+    'SELECT a.oid FROM pg_catalog.pg_trigger a NATURAL JOIN pg_catalog.pg_trigger b',
+    'SELECT a.oid FROM pg_catalog.pg_trigger a JOIN pg_catalog.pg_trigger b USING (tgargs)',
+    'SELECT pg_get_triggerdef(oid) FROM pg_catalog.pg_trigger',
+    'SELECT pg_catalog.pg_get_triggerdef(1::oid, true)',
+    'EXPLAIN SELECT tgargs FROM pg_catalog.pg_trigger',
+    'SELECT action_statement FROM information_schema.triggers',
+    'SELECT * FROM information_schema.triggers',
+    'SELECT srvname, srvoptions FROM pg_catalog.pg_foreign_server',
+    'SELECT fdwoptions FROM pg_catalog.pg_foreign_data_wrapper',
+    'SELECT ftoptions FROM pg_catalog.pg_foreign_table',
+    'SELECT o.option_value FROM pg_catalog.pg_foreign_server s, LATERAL pg_catalog.pg_options_to_table(s.srvoptions) AS o(option_name, option_value)',
+    'SELECT attmissingval FROM pg_catalog.pg_attribute',
+    'SELECT attfdwoptions FROM pg_catalog.pg_attribute',
+    'SELECT pid, query FROM pg_catalog.pg_stat_activity',
+    'SELECT * FROM pg_catalog.pg_stat_activity',
+    "SELECT pid FROM pg_catalog.pg_stat_activity WHERE query LIKE '%x%'",
+    'SELECT query FROM pg_catalog.pg_stat_statements',
+    'SELECT conninfo FROM pg_catalog.pg_stat_wal_receiver',
+  ]
+  const RELATIONS: readonly string[] = [
+    'SELECT data FROM pg_catalog.pg_largeobject',
+    'SELECT option_name FROM information_schema.foreign_server_options',
+    'SELECT option_name FROM information_schema.foreign_table_options',
+    'SELECT option_name FROM information_schema.foreign_data_wrapper_options',
+    'SELECT option_name FROM information_schema.column_options',
+    'SELECT srvoptions FROM information_schema._pg_foreign_servers',
+  ]
+  const ADMITTED: readonly string[] = [
+    'SELECT tgname, tgenabled FROM pg_catalog.pg_trigger',
+    'SELECT count(*) FROM pg_catalog.pg_trigger',
+    'SELECT * FROM (SELECT tgname FROM pg_catalog.pg_trigger) s',
+    'SELECT s.*, to_jsonb(s) FROM (SELECT tgname FROM pg_catalog.pg_trigger) s',
+    'WITH x(a) AS (SELECT attname FROM pg_catalog.pg_attribute) SELECT * FROM x',
+    'SELECT c.*, a.attname FROM pg_catalog.pg_class c JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid',
+    'SELECT * FROM public.a WHERE EXISTS (SELECT 1 FROM pg_catalog.pg_stat_activity)',
+    'SELECT state, count(*) FROM pg_catalog.pg_stat_activity GROUP BY state',
+    'SELECT trigger_name, action_timing FROM information_schema.triggers',
+    'SELECT srvname FROM pg_catalog.pg_foreign_server',
+    // The names count only beside the system relation.
+    'SELECT query, tgargs, conninfo FROM public.notes',
+    'SELECT * FROM other.pg_trigger',
+    'SELECT * FROM public.triggers',
+  ]
+  const each = (texts: readonly string[]) =>
+    SUPPORTED_MAJORS.flatMap((m) => texts.map((t) => [m, t] as const))
+
+  it.each(each(REFUSED))('refuses on %i: %s', (major, text) => {
+    expect(admitReadSync(major, text)).toMatchObject({
+      ok: false,
+      code: 'QUERY_CONSTRUCT_UNSUPPORTED',
+      reason: 'column_secret',
+    })
+  })
+
+  it.each(each(RELATIONS))('refuses the relation on %i: %s', (major, text) => {
+    expect(admitReadSync(major, text)).toMatchObject({ ok: false, reason: 'relation_secret' })
+  })
+
+  it.each(each(ADMITTED))('admits on %i: %s', (major, text) => {
+    expect(admitReadSync(major, text)).toMatchObject({ ok: true })
+  })
+
+  it('says which column to leave out', () => {
+    expect(admitReadSync(17, 'SELECT * FROM pg_catalog.pg_stat_activity')).toMatchObject({
+      construct: '*: name the columns, without query',
+    })
+    expect(admitReadSync(17, 'SELECT query FROM pg_catalog.pg_stat_activity')).toMatchObject({
+      construct: 'query: not shown to a data read',
+    })
+  })
+
+  it('leaves the verify.sql profile as it was', () => {
+    for (const text of [
+      "SELECT pg_get_triggerdef(oid) LIKE '%x%' AS ok FROM pg_catalog.pg_trigger",
+      'SELECT bool_and(tgargs IS NOT NULL) AS ok FROM pg_catalog.pg_trigger',
+      'SELECT count(*) = 0 AS ok FROM information_schema.foreign_table_options',
+    ]) {
+      expect(admitVerifySync(17, text)).toMatchObject({ ok: true })
+    }
+  })
+})
+
 describe('grammar per major', () => {
   it('parses PostgreSQL 18 syntax with the 18 grammar only', () => {
     const virtual = 'SELECT 1'

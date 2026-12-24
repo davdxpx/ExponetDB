@@ -327,6 +327,13 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
           ],
         })
       }
+      // The statement is cut out of its text by characters, not bytes.
+      for (const text of [
+        "/* ä€😀 */ SELECT id, password FROM public.accounts WHERE id = 1 AND 'ü😀' = 'ü😀'; -- ü",
+        "-- ü\nSELECT id, password FROM public.accounts WHERE id = 1 AND 'ü€😀' = 'ü€😀'",
+      ]) {
+        expect(await read(text, options), text).toMatchObject({ rows: [[1, null]] })
+      }
       const visible = { sensitiveColumns: ['public.accounts.password'], maxBytes: 5_000 }
       for (const id of [2, 5]) {
         expect(
