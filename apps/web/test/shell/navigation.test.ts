@@ -175,7 +175,7 @@ describe('the entries other pages need in the navigation', () => {
       label: 'Projects',
       path: '/settings/projects',
       section: 'settings',
-      requires: [],
+      requires: ['permission:targets.read'],
     })
     expect(safeReturnTo('/settings/projects')).toBe('/settings/projects')
     expect(sectionMenu('settings').map((entry) => entry.label)).toEqual([
@@ -265,13 +265,20 @@ describe('what the navigation offers a person (UXT-3 round 2 F-9)', () => {
   it('leaves out a section without a page for the person and keeps the others whole', () => {
     const viewer = shownSections(new Set())
     expect(viewer.map((section) => section.id)).not.toContain('audit')
-    expect(viewer.find((section) => section.id === 'access')?.path).toBe('/access/connected-apps')
+    expect(viewer.find((section) => section.id === 'access')?.path).toBe('/connect')
     expect(shownSections(undefined)).toEqual(NAV_SECTIONS)
-    expect(sectionMenu('settings', new Set()).map((item) => item.id)).toEqual([
+    // Somebody without any role keeps only the pages that refuse nobody.
+    expect(viewer.map((section) => section.id)).toEqual(['overview', 'changes', 'access'])
+    expect(sectionMenu('changes', new Set()).map((item) => item.id)).toEqual([
+      'changes',
+      'plans',
+      'operations',
+    ])
+    expect(sectionMenu('settings', new Set(['targets.read'])).map((item) => item.id)).toEqual([
       'products',
       'projects',
       'environments',
-      'installation',
     ])
+    expect(navItemShown(page('approvals'), new Set(['migrations.apply']))).toBe(false)
   })
 })

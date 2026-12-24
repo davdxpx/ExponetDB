@@ -12,9 +12,9 @@ import { t } from '../../lib/i18n/i18n.ts'
 import { classifyFailure } from '../../lib/query/errors.ts'
 import { toReadable } from '../../lib/query/readable.ts'
 import { useMe } from '../../lib/session/guard.tsx'
+import { holdsForAll } from '../../lib/session/holds-at.ts'
 import { CreateButton } from '../../lib/ui/create-button.tsx'
 import { NotFoundPage } from '../../shell/not-found.tsx'
-import { holds } from '../access/fields.tsx'
 import { EnrollmentTokens, EnrollNodeButton } from './enrollment.tsx'
 import { clustersQuery, isServerId, nodesQuery, serverQuery } from './keys.ts'
 import { clusterPath, nodePath } from './model.ts'
@@ -47,6 +47,9 @@ function ServerDetail({ serverId }: { readonly serverId: string }): ReactNode {
   const [registering, setRegistering] = useState(false)
   if (server.isError && classifyFailure(server.error).kind === 'not_found') return <NotFoundPage />
   const value = server.data
+  // The server decides both, a new cluster and a new node, for the whole installation.
+  const mayRegister =
+    value !== undefined && value.state !== 'retired' && holdsForAll(me, 'registry.manage')
   return (
     <InfraPage
       title={
@@ -67,9 +70,7 @@ function ServerDetail({ serverId }: { readonly serverId: string }): ReactNode {
         <ServerAnswerSection key={serverId} server={value} />
       )}
       <InfraSection id="server-clusters" title={t('infra.server.clusters.title')}>
-        {value === undefined ||
-        value.state === 'retired' ||
-        !holds(me, 'registry.manage') ? null : (
+        {!mayRegister ? null : (
           <div>
             <CreateButton onClick={() => setRegistering(true)}>
               {t('infra.server.clusters.register')}
@@ -203,8 +204,8 @@ function ServerDetail({ serverId }: { readonly serverId: string }): ReactNode {
           )}
         />
       </InfraSection>
-      {/* Offered only for a server read as active; a retired or unread one offers nothing. */}
-      {value === undefined || value.state === 'retired' ? null : (
+      {/* A server read as active, and a role that may enroll there; anything else offers nothing. */}
+      {value === undefined || !mayRegister ? null : (
         <InfraSection
           id="server-enroll"
           title={t('infra.enroll.title')}

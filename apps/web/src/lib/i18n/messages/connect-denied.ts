@@ -5,7 +5,7 @@
  */
 export const connectDeniedMessages = {
   'connectDenied.roles':
-    'The roles owner and admin hold that permission: ask one of them for the address. Whether other people may see addresses of nonprod targets is an open decision (OD-41).',
+    'The roles owner and admin hold it when they are given for the whole installation: ask one of these people for the address. Whether other people may see addresses of nonprod targets is an open decision (OD-41).',
   'connectDenied.settings.title': 'Settings that need no address',
   'connectDenied.settings.tls':
     'TLS with the server verified: sslmode=verify-full, with the cluster’s CA certificate as sslrootcert.',

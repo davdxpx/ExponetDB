@@ -5,10 +5,10 @@ import { type ReactNode, useState } from 'react'
 import { useApi } from '../../lib/api/context.tsx'
 import { t } from '../../lib/i18n/i18n.ts'
 import { useMe } from '../../lib/session/guard.tsx'
+import { holdsForAll } from '../../lib/session/holds-at.ts'
 import { NotFoundPage } from '../../shell/not-found.tsx'
 import { ProfileAvatar } from '../account/avatar.tsx'
 import { AccessDetailFrame } from './detail-frame.tsx'
-import { holds } from './fields.tsx'
 import { InvitationLink, type RevealedInvitation } from './invitation-link.tsx'
 import { isIdentityId } from './keys.ts'
 import { identityBindingsQuery, identityQuery } from './people-keys.ts'
@@ -32,7 +32,7 @@ export function PersonPage({ identityId }: { readonly identityId: string }): Rea
 function PersonRead({ identityId }: { readonly identityId: string }): ReactNode {
   const { client } = useApi()
   const me = useMe()
-  const canManage = holds(me, 'access.manage')
+  const canManage = holdsForAll(me, 'access.manage')
   const line = useStatusLine()
   const [revealed, setRevealed] = useState<RevealedInvitation | null>(null)
   const query = useQuery(identityQuery(client, identityId))
