@@ -30,6 +30,10 @@ A token, a session, a key or a second factor in the wrong hands.
 | Access is taken away while its session is open | the next request is refused | `apps/server/test/http-auth.int.test.ts` "a removed binding takes effect on the next request (no stale privileges)" |
 | Access runs out while a change of it is queued | the change never starts | `apps/server/test/http-auth.int.test.ts` "a queued grant of an applier whose binding lapsed is GRANT_REVOKED; nothing is applied" |
 | An emergency grant runs out while its operation waits for approval | refused when it would start | `apps/server/test/http-migrations.int.test.ts` "refuses at dispatch an operation whose grant expired while it waited for its approval" |
+| The administrator of one project makes a colleague an approver of their own changes | somebody above has to approve that role | `apps/server/test/http-scope-roles.int.test.ts` "is approved by somebody above only: not the giver, not the receiver, not a peer" |
+| They give a role that lasts longer than their own | shortened to their own end | `apps/server/test/http-scope-roles.int.test.ts` "a role never lasts longer than the giver’s own" |
+| They lose their role while a role they gave is being written | nothing is written | `apps/server/test/http-scope-roles.int.test.ts` "writes nothing when the giver lost the role after the apply" |
+| They try addresses to learn who has an account | one answer, then slowed down and locked | `apps/server/test/http-scope-roles.int.test.ts` "answers the same for an unknown, an invited and a disabled person, then slows down" |
 
 ## 2. Forged agent
 

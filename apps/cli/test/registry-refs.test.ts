@@ -263,3 +263,45 @@ describe('target register by names', () => {
     expect(api.requests).toEqual([])
   })
 })
+
+describe('the roles of one project', () => {
+  it('names who holds each, who gave it and whether that person still manages access there', async () => {
+    api.on(
+      'GET',
+      `/projects/${PRJ}/roles`,
+      ok('listProjectRoles', {
+        items: [
+          {
+            bindingId: ulid('rlb', 1),
+            identity: {
+              id: ulid('idn', 1),
+              kind: 'human',
+              label: 'human #2',
+              displayName: 'Grace\u001b[2J',
+              state: 'active',
+            },
+            roleId: 'developer',
+            scope: { kind: 'project', projectId: PRJ },
+            scopeName: 'shop/platform',
+            expiresAt: null,
+            givenAbove: false,
+            givenBy: {
+              identityId: ulid('idn', 2),
+              label: 'human #1',
+              displayName: null,
+              stillManages: false,
+            },
+            cannotRemove: null,
+          },
+        ],
+        nextCursor: null,
+      }),
+    )
+    const r = await api.cli(['project', 'roles', PRJ])
+    expect(r.code, r.stderr).toBe(0)
+    expect(r.stdout).toMatch(/developer +Grace/)
+    expect(r.stdout).toContain('human #1')
+    expect(r.stdout).toContain('shop/platform')
+    expect(r.stdout).not.toContain('\u001b[2J')
+  })
+})
