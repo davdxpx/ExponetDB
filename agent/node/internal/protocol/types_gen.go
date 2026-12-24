@@ -968,6 +968,106 @@ type CapRebootRequiredResult struct {
 	Required bool     `json:"required"`
 }
 
+// CapReplicationInspectArgs is part of an exponetdb.node/v1 message.
+type CapReplicationInspectArgs struct {
+	Cluster ClusterRef `json:"cluster"`
+}
+
+// CapReplicationInspectResult is part of an exponetdb.node/v1 message.
+type CapReplicationInspectResult struct {
+	Followers      []CapReplicationInspectResultFollower `json:"followers"`
+	FollowersTotal int64                                 `json:"followersTotal"`
+	// What a primary has written, or a standby has replayed.
+	PositionLsn *string `json:"positionLsn"`
+	// The PostgreSQL server's own clock.
+	ReadAt string `json:"readAt"`
+	// One of: "primary", "standby".
+	Role       string                              `json:"role"`
+	Settings   CapReplicationInspectResultSettings `json:"settings"`
+	Slots      []CapReplicationInspectResultSlot   `json:"slots"`
+	SlotsTotal int64                               `json:"slotsTotal"`
+	// null on a primary.
+	Standby  *CapReplicationInspectResultStandby `json:"standby"`
+	Timeline int64                               `json:"timeline"`
+}
+
+// CapReplicationInspectResultFollower is part of an exponetdb.node/v1 message.
+type CapReplicationInspectResultFollower struct {
+	LagBytes *int64 `json:"lagBytes"`
+	// PostgreSQL's replay_lag; null when nothing was measured of late.
+	LagMilliseconds *int64 `json:"lagMilliseconds"`
+	// RFC 3339, UTC (Z).
+	LastReplyAt *string `json:"lastReplyAt"`
+	// Pattern: ^[0-9A-F]{1,8}\/[0-9A-F]{1,8}$
+	ReplayedLsn *string `json:"replayedLsn"`
+	// A name read from PostgreSQL or the host.
+	Role *string `json:"role"`
+	// A name read from PostgreSQL or the host.
+	Slot *string `json:"slot"`
+	// pg_stat_replication.state
+	State *string `json:"state"`
+	// pg_stat_replication.sync_state
+	SyncState *string `json:"syncState"`
+}
+
+// CapReplicationInspectResultSettings is part of an exponetdb.node/v1 message.
+type CapReplicationInspectResultSettings struct {
+	HotStandby              bool  `json:"hotStandby"`
+	MaxConnections          int64 `json:"maxConnections"`
+	MaxLocksPerTransaction  int64 `json:"maxLocksPerTransaction"`
+	MaxPreparedTransactions int64 `json:"maxPreparedTransactions"`
+	// null: no limit.
+	MaxSlotWALKeepBytes *int64 `json:"maxSlotWalKeepBytes"`
+	MaxWALSenders       int64  `json:"maxWalSenders"`
+	MaxWorkerProcesses  int64  `json:"maxWorkerProcesses"`
+	// wal_level
+	WALLevel string `json:"walLevel"`
+}
+
+// CapReplicationInspectResultSlot is part of an exponetdb.node/v1 message.
+type CapReplicationInspectResultSlot struct {
+	Active bool `json:"active"`
+	// A name read from PostgreSQL or the host.
+	Name          string `json:"name"`
+	Physical      bool   `json:"physical"`
+	RetainedBytes *int64 `json:"retainedBytes"`
+	// pg_replication_slots.wal_status
+	WALStatus *string `json:"walStatus"`
+}
+
+// CapReplicationInspectResultStandby is part of an exponetdb.node/v1 message.
+// null on a primary.
+type CapReplicationInspectResultStandby struct {
+	// Up to reportedLsn; null unless the receiver streams.
+	LagBytes *int64 `json:"lagBytes"`
+	// At most this much behind: the age of the last message once everything
+	// reported is replayed, otherwise the age of the last replayed commit. null
+	// when unknown.
+	LagMilliseconds *int64 `json:"lagMilliseconds"`
+	// RFC 3339, UTC (Z).
+	LastReplayedCommitAt *string `json:"lastReplayedCommitAt"`
+	// Pattern: ^[0-9A-F]{1,8}\/[0-9A-F]{1,8}$
+	ReceivedLsn *string `json:"receivedLsn"`
+	// null: nothing is received from a primary.
+	Receiver           *CapReplicationInspectResultStandbyReceiver `json:"receiver"`
+	ReplayPaused       bool                                        `json:"replayPaused"`
+	UpstreamConfigured bool                                        `json:"upstreamConfigured"`
+}
+
+// CapReplicationInspectResultStandbyReceiver is part of an exponetdb.node/v1
+// message. null: nothing is received from a primary.
+type CapReplicationInspectResultStandbyReceiver struct {
+	// RFC 3339, UTC (Z).
+	LastMessageAt *string `json:"lastMessageAt"`
+	// The primary's position as its last messages told it.
+	ReportedLsn *string `json:"reportedLsn"`
+	// A name read from PostgreSQL or the host.
+	Slot *string `json:"slot"`
+	// pg_stat_wal_receiver.status
+	Status   string `json:"status"`
+	Timeline *int64 `json:"timeline"`
+}
+
 // CapRestoreDiscardArgs is part of an exponetdb.node/v1 message.
 type CapRestoreDiscardArgs struct {
 	// Pattern: ^run_[0-7][0-9A-HJKMNP-TV-Z]{25}$
@@ -2231,6 +2331,7 @@ var CapabilityKeys = []string{
 	"postgres.tls.inspect@1",
 	"postgres.tls.plan@1",
 	"postgres.tls.rotate@1",
+	"replication.inspect@1",
 	"restore.discard@1",
 	"restore.execute@1",
 	"restore.execute@2",
@@ -2324,6 +2425,8 @@ func NewCapabilityArgs(key string) (any, bool) {
 		return &CapTlsPlanArgs{}, true
 	case "postgres.tls.rotate@1":
 		return &CapTlsRotateArgs{}, true
+	case "replication.inspect@1":
+		return &CapReplicationInspectArgs{}, true
 	case "restore.discard@1":
 		return &CapRestoreDiscardArgs{}, true
 	case "restore.execute@1":
@@ -2432,6 +2535,8 @@ func NewCapabilityResult(key string) (any, bool) {
 		return &CapTlsPlanResult{}, true
 	case "postgres.tls.rotate@1":
 		return &CapTlsRotateResult{}, true
+	case "replication.inspect@1":
+		return &CapReplicationInspectResult{}, true
 	case "restore.discard@1":
 		return &CapRestoreDiscardResult{}, true
 	case "restore.execute@1":

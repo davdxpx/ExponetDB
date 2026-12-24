@@ -51,6 +51,7 @@ func All(e *Env) []agent.Capability {
 		logInspect{f("log.inspect@2", "")},
 		walStatus{c("wal.status@1", "")},
 		walArchiveStatus{c("wal.archive_status@1", "")},
+		replicationInspect{c("replication.inspect@1", "")},
 		forwarded{u("packages.audit@1"), helperproto.OpPackagesAudit},
 		forwarded{u("packages.plan_update@1"), helperproto.OpPackagesPlanUpdate},
 		// Wave 9 Part B (ADR-0037): the helper answers every backup and

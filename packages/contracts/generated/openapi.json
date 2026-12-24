@@ -12993,6 +12993,7 @@
           "log.inspect@2",
           "wal.status@1",
           "wal.archive_status@1",
+          "replication.inspect@1",
           "packages.audit@1",
           "packages.plan_update@1",
           "agent.diagnostics@2",

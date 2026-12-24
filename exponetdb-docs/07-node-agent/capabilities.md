@@ -104,6 +104,7 @@ the chosen backup engine package, `libpq5`. Anything else is outside scope (C-3)
 |---|---|---|---|---|
 | `wal.status@1` | read | agent | — | current LSN, WAL dir size, `max_wal_size`, replication slots and retained WAL, `pg_stat_wal` |
 | `wal.archive_status@1` | read | agent | — | `pg_stat_archiver`, last archived/failed segment and time, engine-specific archive check |
+| `replication.inspect@1` | read | agent | — | what one server is in a pair ([ADR-0043 §7](../01-architecture/adr/0043-second-server-and-switchover.md)): role, timeline, position, a standby's receiver and lag, who streams from it, slots, and the settings a standby needs; see the rules below |
 | `backup.list@1` | read | helper (engine `info` with fixed argv, run as the engine user through a transient unit; restic `snapshots`) | — | engine catalog: backups, sizes, LSN ranges, archive range, the stanza's `db-system-id` and cipher (Wave 9 Part B, ADR-0037) |
 | `backup.list@2` | read | helper (as `@1`) | — | the same catalog in pages (`backupOffset`, `gapOffset`; at most 500 backups and 2,000 WAL gaps each) under `catalogDigest`, a digest of the whole list, with the totals; each gap with the segment before and after it. What the node could not read is counted (`unreadBackups`, `unreadArchives`) instead of one flag for every cap. `@1` stays for a Control Plane or an agent of an earlier release; its `truncated` is also set when only the gaps (64 per archive id) were cut |
 | `backup.timers@1` | read | helper (`systemctl list-timers`, fixed argv) | — | timers that name pgbackrest, restic or backup: discovered, never changed (adopt mode, ADR-0036 §3) |
@@ -119,6 +120,28 @@ the chosen backup engine package, `libpq5`. Anything else is outside scope (C-3)
 | `restore.execute@2` | apply (starts a run) | helper (as `@1`) | observable | as `@1`, then the node scans every table of every restored database and counts its rows (check `census`): no table at all, or a table that cannot be read, fails the restore. A drill needs it ([`restore.md`](../09-backups-and-restore/restore.md#2-restore-plan)) |
 | `restore.verify@1` | apply (read on scratch; starts a run) | helper | idempotent | `amcheck` on indexes, probes, row counts of configured tables; the fingerprint and ledger head are compared by the Control Plane from the inputs the run reports |
 | `restore.discard@1` | apply | helper (stop temporary cluster, remove scratch directory) | idempotent | stops a server only when the process named in `postmaster.pid` serves this directory; refuses while that is unclear or the server cannot be asked |
+
+**[DECIDED]** (2026-12-24) What `replication.inspect@1` says, and what it leaves
+open:
+
+- **An unknown lag is `null`, never 0.** A standby knows its lag only while its
+  receiver streams. `lagBytes` counts up to the position the primary last told
+  it. `lagMilliseconds` is an upper limit: the age of the last message once
+  everything reported is replayed, otherwise the age of the last commit it
+  replayed. A cut line therefore reads as a growing number, and as `null` once
+  PostgreSQL gives the connection up. Clocks that disagree (a negative age)
+  give `null` too.
+- **Both sides are read by themselves.** On the primary a follower's
+  `lagMilliseconds` is PostgreSQL's own `replay_lag`, which is `null` when
+  nothing was written for a while; `lastReplyAt` says how old the answer is.
+  Whether two servers belong together, and which finding follows, is decided by
+  the Control Plane from both readings, never by the agent.
+- **The timeline of a standby can be a moment behind** right after a promotion:
+  its control file names the new one at the next restart point. Steps that
+  depend on it read it differently (ADR-0043).
+- **Not reported:** the connection string, the primary's address, and the names
+  that clients gave themselves (§6).
+- Lists hold at most 64 entries; the totals say how many there are.
 
 ### The agent itself ([ADR-0042](../01-architecture/adr/0042-agent-updates-through-exponetdb.md))
 

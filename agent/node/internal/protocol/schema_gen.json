@@ -3446,6 +3446,470 @@
       ],
       "type": "object"
     },
+    "NodeCapReplicationInspectArgs": {
+      "additionalProperties": false,
+      "properties": {
+        "cluster": {
+          "$ref": "#/$defs/NodeClusterRef"
+        }
+      },
+      "required": [
+        "cluster"
+      ],
+      "type": "object"
+    },
+    "NodeCapReplicationInspectResult": {
+      "additionalProperties": false,
+      "properties": {
+        "followers": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "lagBytes": {
+                "anyOf": [
+                  {
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "lagMilliseconds": {
+                "anyOf": [
+                  {
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "PostgreSQL's replay_lag; null when nothing was measured of late."
+              },
+              "lastReplyAt": {
+                "anyOf": [
+                  {
+                    "description": "RFC 3339, UTC (Z).",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "replayedLsn": {
+                "anyOf": [
+                  {
+                    "pattern": "^[0-9A-F]{1,8}\\/[0-9A-F]{1,8}$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "role": {
+                "anyOf": [
+                  {
+                    "description": "A name read from PostgreSQL or the host.",
+                    "maxLength": 256,
+                    "type": "string",
+                    "untrusted": true
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "slot": {
+                "anyOf": [
+                  {
+                    "description": "A name read from PostgreSQL or the host.",
+                    "maxLength": 256,
+                    "type": "string",
+                    "untrusted": true
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "state": {
+                "anyOf": [
+                  {
+                    "description": "pg_stat_replication.state",
+                    "maxLength": 16,
+                    "type": "string",
+                    "untrusted": true
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "syncState": {
+                "anyOf": [
+                  {
+                    "description": "pg_stat_replication.sync_state",
+                    "maxLength": 16,
+                    "type": "string",
+                    "untrusted": true
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "slot",
+              "role",
+              "state",
+              "syncState",
+              "replayedLsn",
+              "lastReplyAt",
+              "lagBytes",
+              "lagMilliseconds"
+            ],
+            "type": "object"
+          },
+          "maxItems": 64,
+          "type": "array"
+        },
+        "followersTotal": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "positionLsn": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9A-F]{1,8}\\/[0-9A-F]{1,8}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What a primary has written, or a standby has replayed."
+        },
+        "readAt": {
+          "description": "The PostgreSQL server's own clock.",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        },
+        "role": {
+          "enum": [
+            "primary",
+            "standby"
+          ],
+          "type": "string"
+        },
+        "settings": {
+          "additionalProperties": false,
+          "properties": {
+            "hotStandby": {
+              "type": "boolean"
+            },
+            "maxConnections": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "maxLocksPerTransaction": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "maxPreparedTransactions": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "maxSlotWalKeepBytes": {
+              "anyOf": [
+                {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "null: no limit."
+            },
+            "maxWalSenders": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "maxWorkerProcesses": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "walLevel": {
+              "description": "wal_level",
+              "maxLength": 16,
+              "type": "string",
+              "untrusted": true
+            }
+          },
+          "required": [
+            "walLevel",
+            "hotStandby",
+            "maxConnections",
+            "maxWorkerProcesses",
+            "maxWalSenders",
+            "maxPreparedTransactions",
+            "maxLocksPerTransaction",
+            "maxSlotWalKeepBytes"
+          ],
+          "type": "object"
+        },
+        "slots": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "active": {
+                "type": "boolean"
+              },
+              "name": {
+                "description": "A name read from PostgreSQL or the host.",
+                "maxLength": 256,
+                "type": "string",
+                "untrusted": true
+              },
+              "physical": {
+                "type": "boolean"
+              },
+              "retainedBytes": {
+                "anyOf": [
+                  {
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "walStatus": {
+                "anyOf": [
+                  {
+                    "description": "pg_replication_slots.wal_status",
+                    "maxLength": 16,
+                    "type": "string",
+                    "untrusted": true
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "name",
+              "physical",
+              "active",
+              "walStatus",
+              "retainedBytes"
+            ],
+            "type": "object"
+          },
+          "maxItems": 64,
+          "type": "array"
+        },
+        "slotsTotal": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "standby": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "lagBytes": {
+                  "anyOf": [
+                    {
+                      "maximum": 9007199254740991,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Up to reportedLsn; null unless the receiver streams."
+                },
+                "lagMilliseconds": {
+                  "anyOf": [
+                    {
+                      "maximum": 9007199254740991,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "At most this much behind: the age of the last message once everything reported is replayed, otherwise the age of the last replayed commit. null when unknown."
+                },
+                "lastReplayedCommitAt": {
+                  "anyOf": [
+                    {
+                      "description": "RFC 3339, UTC (Z).",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "receivedLsn": {
+                  "anyOf": [
+                    {
+                      "pattern": "^[0-9A-F]{1,8}\\/[0-9A-F]{1,8}$",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "receiver": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "lastMessageAt": {
+                          "anyOf": [
+                            {
+                              "description": "RFC 3339, UTC (Z).",
+                              "format": "date-time",
+                              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "reportedLsn": {
+                          "anyOf": [
+                            {
+                              "pattern": "^[0-9A-F]{1,8}\\/[0-9A-F]{1,8}$",
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "The primary's position as its last messages told it."
+                        },
+                        "slot": {
+                          "anyOf": [
+                            {
+                              "description": "A name read from PostgreSQL or the host.",
+                              "maxLength": 256,
+                              "type": "string",
+                              "untrusted": true
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "status": {
+                          "description": "pg_stat_wal_receiver.status",
+                          "maxLength": 16,
+                          "type": "string",
+                          "untrusted": true
+                        },
+                        "timeline": {
+                          "anyOf": [
+                            {
+                              "maximum": 4294967295,
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "status",
+                        "timeline",
+                        "slot",
+                        "lastMessageAt",
+                        "reportedLsn"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "null: nothing is received from a primary."
+                },
+                "replayPaused": {
+                  "type": "boolean"
+                },
+                "upstreamConfigured": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "upstreamConfigured",
+                "receiver",
+                "receivedLsn",
+                "replayPaused",
+                "lastReplayedCommitAt",
+                "lagBytes",
+                "lagMilliseconds"
+              ],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "null on a primary."
+        },
+        "timeline": {
+          "maximum": 4294967295,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "readAt",
+        "role",
+        "timeline",
+        "positionLsn",
+        "standby",
+        "followers",
+        "followersTotal",
+        "slots",
+        "slotsTotal",
+        "settings"
+      ],
+      "type": "object"
+    },
     "NodeCapRestoreDiscardArgs": {
       "additionalProperties": false,
       "properties": {
@@ -8313,6 +8777,24 @@
       "reloadStep": null,
       "result": {
         "$ref": "#/$defs/NodeCapTlsRotateResult"
+      },
+      "runSeconds": 300,
+      "sealedFields": [],
+      "settleSeconds": 95
+    },
+    "replication.inspect@1": {
+      "args": {
+        "$ref": "#/$defs/NodeCapReplicationInspectArgs"
+      },
+      "effectStep": null,
+      "kind": "read",
+      "major": 1,
+      "name": "replication.inspect",
+      "path": "agent",
+      "reconcile": "none",
+      "reloadStep": null,
+      "result": {
+        "$ref": "#/$defs/NodeCapReplicationInspectResult"
       },
       "runSeconds": 300,
       "sealedFields": [],

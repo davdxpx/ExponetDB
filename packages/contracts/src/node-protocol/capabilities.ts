@@ -1147,6 +1147,93 @@ const WalArchiveStatusResult = z
   })
   .meta({ id: 'NodeCapWalArchiveStatusResult' })
 
+const TimelineSchema = z.int().min(1).max(4_294_967_295)
+const ReplicationInspectArgs = z.strictObject({ cluster: ClusterRefSchema }).meta({
+  id: 'NodeCapReplicationInspectArgs',
+})
+/**
+ * `replication.inspect@1` (ADR-0043 §7): what one server is and how far a
+ * standby is behind. A lag that is not known is null, never 0. Nothing here
+ * names a host, a connection string or a name a client chose for itself.
+ */
+const ReplicationInspectResult = z
+  .strictObject({
+    readAt: TimestampSchema.meta({ description: "The PostgreSQL server's own clock." }),
+    role: z.enum(['primary', 'standby']),
+    timeline: TimelineSchema,
+    positionLsn: LsnSchema.nullable().meta({
+      description: 'What a primary has written, or a standby has replayed.',
+    }),
+    standby: z
+      .strictObject({
+        upstreamConfigured: z.boolean(),
+        receiver: z
+          .strictObject({
+            status: untrustedText(16, 'pg_stat_wal_receiver.status'),
+            timeline: TimelineSchema.nullable(),
+            slot: NameText.nullable(),
+            lastMessageAt: TimestampSchema.nullable(),
+            reportedLsn: LsnSchema.nullable().meta({
+              description: "The primary's position as its last messages told it.",
+            }),
+          })
+          .nullable()
+          .meta({ description: 'null: nothing is received from a primary.' }),
+        receivedLsn: LsnSchema.nullable(),
+        replayPaused: z.boolean(),
+        lastReplayedCommitAt: TimestampSchema.nullable(),
+        lagBytes: BytesSchema.nullable().meta({
+          description: 'Up to reportedLsn; null unless the receiver streams.',
+        }),
+        lagMilliseconds: CountSchema.nullable().meta({
+          description:
+            'At most this much behind: the age of the last message once everything reported is replayed, otherwise the age of the last replayed commit. null when unknown.',
+        }),
+      })
+      .nullable()
+      .meta({ description: 'null on a primary.' }),
+    followers: z
+      .array(
+        z.strictObject({
+          slot: NameText.nullable(),
+          role: NameText.nullable(),
+          state: untrustedText(16, 'pg_stat_replication.state').nullable(),
+          syncState: untrustedText(16, 'pg_stat_replication.sync_state').nullable(),
+          replayedLsn: LsnSchema.nullable(),
+          lastReplyAt: TimestampSchema.nullable(),
+          lagBytes: BytesSchema.nullable(),
+          lagMilliseconds: CountSchema.nullable().meta({
+            description: "PostgreSQL's replay_lag; null when nothing was measured of late.",
+          }),
+        }),
+      )
+      .max(64),
+    followersTotal: CountSchema,
+    slots: z
+      .array(
+        z.strictObject({
+          name: NameText,
+          physical: z.boolean(),
+          active: z.boolean(),
+          walStatus: untrustedText(16, 'pg_replication_slots.wal_status').nullable(),
+          retainedBytes: BytesSchema.nullable(),
+        }),
+      )
+      .max(64),
+    slotsTotal: CountSchema,
+    settings: z.strictObject({
+      walLevel: untrustedText(16, 'wal_level'),
+      hotStandby: z.boolean(),
+      maxConnections: CountSchema,
+      maxWorkerProcesses: CountSchema,
+      maxWalSenders: CountSchema,
+      maxPreparedTransactions: CountSchema,
+      maxLocksPerTransaction: CountSchema,
+      maxSlotWalKeepBytes: BytesSchema.nullable().meta({ description: 'null: no limit.' }),
+    }),
+  })
+  .meta({ id: 'NodeCapReplicationInspectResult' })
+
 // ----- packages (audit and planning only in Wave 5) -----
 
 const PackageNameSchema = z.string().regex(/^[a-z0-9][a-z0-9+.-]{1,63}$/)
@@ -2090,6 +2177,13 @@ export const NODE_CAPABILITIES = {
     'agent',
     WalArchiveStatusArgs,
     WalArchiveStatusResult,
+  ),
+  'replication.inspect@1': capability(
+    'replication.inspect',
+    'read',
+    'agent',
+    ReplicationInspectArgs,
+    ReplicationInspectResult,
   ),
   'packages.audit@1': capability(
     'packages.audit',

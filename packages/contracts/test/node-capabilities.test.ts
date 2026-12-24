@@ -107,13 +107,17 @@ describe('node capability catalog (capabilities.md, G5 record §2)', () => {
     }
   })
 
-  it('holds exactly the capabilities the scope matrices of G5, G9 and ADR-0042 name', () => {
+  it('holds exactly the capabilities the scope matrices of G5, G9, ADR-0042 and ADR-0043 name', () => {
     const matrix = [
       section(readDoc('14-roadmap/gates/5.md'), '## 2. Capability scope matrix'),
       section(readDoc('14-roadmap/gates/9.md'), '## 2. Capability scope matrix'),
       section(
         readDoc('01-architecture/adr/0042-agent-updates-through-exponetdb.md'),
         '## Capability scope matrix',
+      ),
+      section(
+        readDoc('01-architecture/adr/0043-second-server-and-switchover.md'),
+        '### Capability scope matrix',
       ),
     ].join('\n')
     const inScope = new Set<string>()

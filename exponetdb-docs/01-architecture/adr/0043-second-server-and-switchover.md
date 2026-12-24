@@ -342,7 +342,8 @@ Each can be merged by itself.
 | # | Piece | State |
 |---|---|---|
 | 1 | The host-side steps (`agent/node/internal/replica`) and their lab | built |
-| 2 | `replication.inspect@1`; role, timeline and lag of every member shown and recorded | planned |
+| 2a | `replication.inspect@1`: role, timeline and lag of one server, read by its agent, recorded as a node-signed observation and shown by the CLI | built |
+| 2b | The same in the Web App, both servers side by side | planned |
 | 3 | Members of a cluster in the Control Store (a new, additive bundle), registration through a plan | planned |
 | 4a | The host-side steps that make a standby from a copy, rebuild it and drop its slot, and their lab | built |
 | 4b | Create, check, rebuild and remove a standby: capabilities, the supervised copy, operations and plans | planned |
@@ -350,6 +351,15 @@ Each can be merged by itself.
 | 6 | Web App and CLI, both under the same names | planned |
 | 7 | The forced takeover (after OD-103) | planned |
 | 8 | One hundred switchovers through the Control Plane, with real agents in containers; the runbook for real servers | planned |
+
+### Capability scope matrix
+
+What the pieces add to the node agent's catalog; the contract test
+`node-capabilities.test.ts` holds the catalog to it.
+
+| Capability | In the catalog | Notes |
+|---|---|---|
+| `replication.inspect` | yes | piece 2a; reads only |
 
 A guided upgrade to a new major version of PostgreSQL has its own decision,
 [ADR-0045](./0045-major-version-upgrade.md); physical replication does not cross major versions.

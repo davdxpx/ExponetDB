@@ -102,8 +102,41 @@ let extensionInstalled = false
 /** What the simulated node says about the event triggers of the inspected database. */
 let eventTriggers = { eventTriggersHeld: true, enabledEventTriggers: [] as string[] }
 
+/** A standby whose receiver is gone: it does not know how far it is behind. */
+const CUT_OFF_STANDBY = {
+  readAt: '2026-12-24T05:10:00Z',
+  role: 'standby',
+  timeline: 2,
+  positionLsn: '0/3000060',
+  standby: {
+    upstreamConfigured: true,
+    receiver: null,
+    receivedLsn: '0/3000060',
+    replayPaused: false,
+    lastReplayedCommitAt: '2026-12-24T04:00:00Z',
+    lagBytes: null,
+    lagMilliseconds: null,
+  },
+  followers: [],
+  followersTotal: 0,
+  slots: [],
+  slotsTotal: 0,
+  settings: {
+    walLevel: 'replica',
+    hotStandby: true,
+    maxConnections: 100,
+    maxWorkerProcesses: 8,
+    maxWalSenders: 10,
+    maxPreparedTransactions: 0,
+    maxLocksPerTransaction: 64,
+    maxSlotWalKeepBytes: null,
+  },
+}
+
 function answers(capability: string): JsonObject {
   switch (capability) {
+    case 'replication.inspect@1':
+      return CUT_OFF_STANDBY
     case 'postgres.status@1':
       return { ...STATUS, running }
     case 'postgres.reload@2':
@@ -915,6 +948,48 @@ describe('a refused node plan names its cause (TC-056)', () => {
       running = true
       await node.stop()
     }
+  })
+})
+
+describe('what a server is in a pair (ADR-0043)', () => {
+  const inspect = (w: World, node: SimulatedNode) =>
+    owner.browser.call('POST', `/api/v1/nodes/${node.nodeId}/inspections`, {
+      capability: 'replication.inspect@1',
+      clusterId: w.clusterId,
+      args: {},
+    })
+
+  it('keeps the answer of the node as it is: an unknown lag stays unknown', async () => {
+    const { w, node } = await setup('nonprod')
+    const asked = await inspect(w, node)
+    expect([asked.status, asked.body?.code]).toEqual([202, undefined])
+    await drive()
+    expect((await view(asked.body.id)).state).toBe('succeeded')
+    const seen = await owner.browser.call(
+      'GET',
+      `/api/v1/nodes/${node.nodeId}/observations?capability=replication.inspect%401&clusterId=${w.clusterId}`,
+    )
+    expect(seen.body.items).toHaveLength(1)
+    expect(seen.body.items[0]).toMatchObject({
+      operationId: asked.body.id,
+      source: 'agent_reported',
+      result: CUT_OFF_STANDBY,
+    })
+    await node.stop()
+  })
+
+  it('refuses it on a node whose agent cannot do it yet, and names the update', async () => {
+    const w = await registryWorld(db)
+    await placeTarget(db, w, 'nonprod')
+    const node = await simulatedNode(db, keyring, w, respond, {
+      without: ['replication.inspect@1'],
+    })
+    node.start()
+    const refused = await inspect(w, node)
+    expect([refused.status, refused.body?.code]).toEqual([409, 'CAPABILITY_UNAVAILABLE'])
+    expect(refused.body.details).toEqual({ reason: 'capability_unsupported' })
+    expect(refused.body.remediation).toContain('install the current node agent')
+    await node.stop()
   })
 })
 

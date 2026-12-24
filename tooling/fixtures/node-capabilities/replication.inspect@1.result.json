@@ -1,0 +1,54 @@
+{
+  "readAt": "2026-12-24T05:10:00.123Z",
+  "role": "standby",
+  "timeline": 3,
+  "positionLsn": "1A/3C0012F0",
+  "standby": {
+    "upstreamConfigured": true,
+    "receiver": {
+      "status": "streaming",
+      "timeline": 3,
+      "slot": "exponetdb_standby_1",
+      "lastMessageAt": "2026-12-24T05:09:59.9Z",
+      "reportedLsn": "1A/3C002000"
+    },
+    "receivedLsn": "1A/3C002000",
+    "replayPaused": false,
+    "lastReplayedCommitAt": "2026-12-24T05:09:58Z",
+    "lagBytes": 3344,
+    "lagMilliseconds": 2123
+  },
+  "followers": [
+    {
+      "slot": null,
+      "role": "backup",
+      "state": "streaming",
+      "syncState": "async",
+      "replayedLsn": null,
+      "lastReplyAt": null,
+      "lagBytes": null,
+      "lagMilliseconds": null
+    }
+  ],
+  "followersTotal": 1,
+  "slots": [
+    {
+      "name": "backup_slot",
+      "physical": true,
+      "active": false,
+      "walStatus": "reserved",
+      "retainedBytes": null
+    }
+  ],
+  "slotsTotal": 1,
+  "settings": {
+    "walLevel": "replica",
+    "hotStandby": true,
+    "maxConnections": 200,
+    "maxWorkerProcesses": 8,
+    "maxWalSenders": 10,
+    "maxPreparedTransactions": 0,
+    "maxLocksPerTransaction": 64,
+    "maxSlotWalKeepBytes": 10737418240
+  }
+}
