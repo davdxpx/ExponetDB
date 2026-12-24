@@ -56,7 +56,8 @@ arbitrary software, or opening a shell.
    repository credentials are sealed to the node's bound encryption key
    (`ns1`).
 10. Local redaction of logs before they leave the host.
-11. systemd hardening, resource limits, no core dumps (`LimitCORE=0`).
+11. systemd hardening, resource limits, no core dumps (`LimitCORE=0`). `tooling/test/agent-units.test.ts`
+    holds what each unit allows; it fails when a limit is dropped or widened.
     **[OBSERVED]** (Wave 5 Phase 6) in the shipped units
     ([`agent/node/packaging/systemd`](../../agent/node/packaging/systemd)):
     the agent without capabilities, the helper socket-activated with four
