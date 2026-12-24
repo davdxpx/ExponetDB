@@ -83,7 +83,21 @@ async function startServer(major: 16 | 17 | 18, name: string): Promise<TestServe
   return server
 }
 
-describe.each([16, 17, 18] as const)('archiving on PostgreSQL %i', (major) => {
+/**
+ * Each suite has a server and a Control Store of its own and mostly waits, so all four run at once;
+ * the cases of one suite follow each other. The rule has to hold on every version. The behavior of
+ * ExponetDB itself is the same on all of them: one server proves it.
+ */
+const SUITES = [
+  { about: 'the rule on PostgreSQL 16', major: 16, own: false },
+  { about: 'the rule on PostgreSQL 17', major: 17, own: false },
+  { about: 'the rule on PostgreSQL 18', major: 18, own: false },
+  { about: 'the reads of ExponetDB', major: 17, own: true },
+] as const
+
+const IN_ORDER = { concurrent: false }
+
+describe.concurrent.each(SUITES)('archiving, $about', ({ major, own }) => {
   let h: Harness
   let a: RegistryActor
   let server: TestServer
@@ -150,7 +164,7 @@ describe.each([16, 17, 18] as const)('archiving on PostgreSQL %i', (major) => {
     container = `exdb-archiving-${major}-${randomUUID().slice(0, 8)}`
     server = await startServer(major, container)
     await archiveWith('cp %p /tmp/%f')
-    h = await harness(`exdb_it_archiving${major}`, {
+    h = await harness(own ? 'exdb_it_archiving' : `exdb_it_archiving${major}`, {
       snapshots: (input) =>
         new RegistrationSnapshotStore({
           store: input.worker,
@@ -203,77 +217,81 @@ describe.each([16, 17, 18] as const)('archiving on PostgreSQL %i', (major) => {
     await docker('rm', '-f', '-v', container)
   })
 
-  it('says nothing about a quiet server whose last success is long ago', async () => {
-    await segments(1)
-    await drained()
-    await wait(LIMIT + 1)
-    expect(await seen()).toEqual(calm)
-  })
-
-  it('says nothing about a busy server with a backlog, as long as files leave', async () => {
-    await archiveWith('sleep 2; cp %p /tmp/%f')
-    await segments(6)
-    await wait(LIMIT + 1)
-    expect(Number(await waiting())).toBeGreaterThan(0)
-    expect(await seen()).toEqual(calm)
-    await archiveWith('cp %p /tmp/%f')
-    await drained()
-  })
-
-  it('names a command that hangs, until that command has ended', async () => {
-    await archiveWith('sleep 1000')
-    await segments(3)
-    const early = await seen({ thresholds: DEFAULT_THRESHOLDS })
-    expect(early.condition, 'not before the limit').toBeUndefined()
-    await wait(LIMIT + 1)
-    const hanging = await seen()
-    expect(hanging).toMatchObject({
-      state: 'degraded',
-      others: [],
-      reasons: ['wal_archive_stalled'],
-    })
-    expect(hanging.condition).toMatchObject({
-      severity: 'warning',
-      count: 3,
-      values: { attemptFailed: false, commandRunning: true },
-    })
-    // The proof that PostgreSQL itself counted nothing.
-    await withSuperuser(server, 'postgres', async (c) => {
-      const r = await c.query('SELECT failed_count::int AS n FROM pg_stat_archiver')
-      expect(r.rows[0]?.n).toBe(0)
+  if (!own) {
+    it('says nothing about a quiet server whose last success is long ago', IN_ORDER, async () => {
+      await segments(1)
+      await drained()
+      await wait(LIMIT + 1)
+      expect(await seen()).toEqual(calm)
     })
 
-    // A corrected setting alone changes nothing.
-    await archiveWith('cp %p /tmp/%f')
-    await wait(2)
-    expect((await seen()).reasons).toEqual(['wal_archive_stalled'])
-    await endCommand()
-    await drained()
-    expect(await seen()).toEqual(calm)
-  })
+    it(
+      'says nothing about a busy server with a backlog, as long as files leave',
+      IN_ORDER,
+      async () => {
+        await archiveWith('sleep 2; cp %p /tmp/%f')
+        await segments(6)
+        await wait(LIMIT + 1)
+        expect(Number(await waiting())).toBeGreaterThan(0)
+        expect(await seen()).toEqual(calm)
+        await archiveWith('cp %p /tmp/%f')
+        await drained()
+      },
+    )
 
-  it('names an empty command and a failing one, each for what it is', async () => {
-    await archiveWith('')
-    await segments(1)
-    await wait(LIMIT + 1)
-    const empty = await seen()
-    expect(empty.condition?.values).toMatchObject({ attemptFailed: false, commandRunning: false })
-    expect(empty.reasons).toEqual(['wal_archive_stalled'])
+    it('names a command that hangs, until that command has ended', IN_ORDER, async () => {
+      await archiveWith('sleep 1000')
+      await segments(3)
+      const early = await seen({ thresholds: DEFAULT_THRESHOLDS })
+      expect(early.condition, 'not before the limit').toBeUndefined()
+      await wait(LIMIT + 1)
+      const hanging = await seen()
+      expect(hanging).toMatchObject({
+        state: 'degraded',
+        others: [],
+        reasons: ['wal_archive_stalled'],
+      })
+      expect(hanging.condition).toMatchObject({
+        severity: 'warning',
+        count: 3,
+        values: { attemptFailed: false, commandRunning: true },
+      })
+      // The proof that PostgreSQL itself counted nothing.
+      await withSuperuser(server, 'postgres', async (c) => {
+        const r = await c.query('SELECT failed_count::int AS n FROM pg_stat_archiver')
+        expect(r.rows[0]?.n).toBe(0)
+      })
 
-    await archiveWith('false')
-    await wait(LIMIT)
-    const failing = await seen()
-    expect(failing.condition?.values).toMatchObject({ attemptFailed: true })
-    expect(failing.reasons).toEqual(['wal_archive_failing'])
-    await archiveWith('cp %p /tmp/%f')
-    await drained()
-    expect(await seen()).toEqual(calm)
-  })
+      // A corrected setting alone changes nothing.
+      await archiveWith('cp %p /tmp/%f')
+      await wait(2)
+      expect((await seen()).reasons).toEqual(['wal_archive_stalled'])
+      await endCommand()
+      await drained()
+      expect(await seen()).toEqual(calm)
+    })
 
-  // What follows is ExponetDB's own behavior, the same on every version: one server proves it.
-  if (major !== 17) return
+    it('names an empty command and a failing one, each for what it is', IN_ORDER, async () => {
+      await archiveWith('')
+      await segments(1)
+      await wait(LIMIT + 1)
+      const empty = await seen()
+      expect(empty.condition?.values).toMatchObject({ attemptFailed: false, commandRunning: false })
+      expect(empty.reasons).toEqual(['wal_archive_stalled'])
 
-  it('asks a server once a minute, and one failed read ends no warning', async () => {
+      await archiveWith('false')
+      await wait(LIMIT)
+      const failing = await seen()
+      expect(failing.condition?.values).toMatchObject({ attemptFailed: true })
+      expect(failing.reasons).toEqual(['wal_archive_failing'])
+      await archiveWith('cp %p /tmp/%f')
+      await drained()
+      expect(await seen()).toEqual(calm)
+    })
+    return
+  }
+
+  it('asks a server once a minute, and one failed read ends no warning', IN_ORDER, async () => {
     let ms = 0
     const archiving = new ArchivingMemory(() => ms)
     expect(await seen({ archiving })).toEqual(calm)
@@ -306,7 +324,7 @@ describe.each([16, 17, 18] as const)('archiving on PostgreSQL %i', (major) => {
     return seconds
   }
 
-  it('is not held up by a read that is locked, denied or slow', async () => {
+  it('is not held up by a read that is locked, denied or slow', IN_ORDER, async () => {
     const locker = await superuserClient(server, database)
     try {
       await locker.query('BEGIN')
@@ -356,7 +374,7 @@ describe.each([16, 17, 18] as const)('archiving on PostgreSQL %i', (major) => {
     expect((await seen()).known).toBe(true)
   })
 
-  it('gives the advisor the same rule, and a read it may not do is no pass', async () => {
+  it('gives the advisor the same rule, and a read it may not do is no pass', IN_ORDER, async () => {
     const advise = () =>
       runAdvisors(
         {
@@ -381,7 +399,7 @@ describe.each([16, 17, 18] as const)('archiving on PostgreSQL %i', (major) => {
     ])
   })
 
-  it('says nothing about files on a standby that does not archive', async () => {
+  it('says nothing about files on a standby that does not archive', IN_ORDER, async () => {
     await archiveWith('')
     await segments(2)
     await docker('exec', container, 'bash', '-c', 'touch $PGDATA/standby.signal')

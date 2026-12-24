@@ -550,6 +550,20 @@ describe('the backup requirement of a policy rule (P6, migration.destructive-bac
       expect(durationMs(bad)).toBeNull()
   })
 
+  it('neither asks for a new approval nor refuses a change because of the archive', () => {
+    const at = { observedAtMs: NOW, attemptFailed: false }
+    for (const archiving of [
+      null,
+      { ...at, stalled: false },
+      { ...at, stalled: true },
+      { ...at, stalled: true, attemptFailed: true },
+    ]) {
+      expect(verifiedBackupWithin(input({ archiving }), H24)).toBe(true)
+      // The only part of the protection a restore plan carries.
+      expect(computeProtection(input({ archiving })).rto).toEqual(computeProtection(input()).rto)
+    }
+  })
+
   it('is met by a verified off-host backup newer than the age, on a fresh catalog', () => {
     expect(verifiedBackupWithin(input(), H24)).toBe(true)
     // A logical backup may lack the database the change is for.
