@@ -73,7 +73,23 @@ and the fence empties them on the old primary too. The pre-check names them.
   inspected once it is a member.
 - **Removing** (`registry.cluster.member.remove`) changes the record, not the
   server. A server with a live membership cannot be retired, and a cluster
-  with one cannot either.
+  with one cannot either. Once a standby has a replication slot on the primary
+  (piece 4b), the slot goes first, because a forgotten one fills the primary's disk.
+
+**Three statements that look alike, each with one place** (ADR-0044, a restore drill on another machine, needs
+the second and the third):
+
+| Statement | Place | Who writes it | What it allows |
+|---|---|---|---|
+| This server holds a live copy of this cluster | `registry.cluster_members` | the Control Plane, by a plan | reads, and later the steps of a standby |
+| This host lets itself be used for that cluster, as a standby or for drills | the host's own root-owned file (`foreign-clusters.json`) | the host's operator, never the Control Plane | what the root helper accepts |
+| Drills of this cluster run on that node | the cluster's backup policy (`drillNodeId`) | the Control Plane, by the policy's plan | nothing but drills |
+
+A member is not a drill machine by itself, and a drill machine is not a member: it
+holds a copy for the length of a drill only. When one machine is both, the policy
+names its node and the role is read from the membership, not written a second
+time. The tier of a server counts all three reasons to hold a cluster's data (its
+own cluster, a membership, a drill policy) in one place in `packages/registry`.
 
 ### 2. The fence is PostgreSQL's own: `standby.signal`
 
