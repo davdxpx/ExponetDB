@@ -65,8 +65,9 @@ your own ExponetDB. The server needs `curl` or `wget` and has to reach
 `--cluster 17/main`.
 
 **Without the line:** when this ExponetDB carries no signed release of the agent, or
-one that has no `setup` yet (0.9.0 and older), or when the server does not reach
-GitHub. In place of step 2, bring the archive of the server's architecture,
+one that has no `setup` yet (0.9.0 and older), or one whose manifest does not name
+the packages of both amd64 and arm64 (agents of the one it names still update to
+it), or when the server does not reach GitHub. In place of step 2, bring the archive of the server's architecture,
 `exponetdb-node-<version>.manifest.json`, its `.sig` if the release has one, and
 `exponetdb-node-<version>.SHA256SUMS` from the release `node-agent@<version>` into
 an empty directory of root's own. **Check before you run anything of it**, then

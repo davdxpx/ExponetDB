@@ -387,6 +387,19 @@ describe('the enrollment token', () => {
     expect(await axeViolations(container)).toEqual([])
   })
 
+  it('comes with the steps and the reason when the release does not name both packages', async () => {
+    const user = userEvent.setup()
+    const world = new World()
+    world.enrollPlans = [enrollPlan()]
+    world.agentSetup = { state: 'incomplete', version: '1.3.0', command: null }
+    mountApp('/infrastructure/nodes', world)
+    await user.click(await screen.findByRole('button', { name: 'Reveal token' }))
+    const shown = await screen.findByRole('region', { name: 'Enrollment token' })
+    await waitFor(() => expect(shown.textContent).toContain('for both amd64 and arm64'))
+    expect(shown.textContent).toContain('--token-file')
+    expect(within(shown).queryByRole('button', { name: 'Copy line' })).toBeNull()
+  })
+
   it('explains a refused reveal when the list was older than the reveal elsewhere', async () => {
     const user = userEvent.setup()
     const world = new World()

@@ -387,7 +387,9 @@ function RevealedToken({
             {t(
               setup === undefined || setup.state === 'unreadable'
                 ? 'infra.enroll.setup.unread'
-                : 'infra.enroll.setup.none',
+                : setup.state === 'incomplete'
+                  ? 'infra.enroll.setup.incomplete'
+                  : 'infra.enroll.setup.none',
             )}
           </p>
           <p className="text-sm">{t('infra.enroll.commands.body')}</p>
