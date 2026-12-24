@@ -109,6 +109,10 @@ export const targetOverviewMessages = {
   'overview.health.condition.tls_expiring': 'The server certificate expires soon',
   'overview.health.condition.count': '{count} affected',
   'overview.health.condition.slots': 'Slots: {used} of {usable} in use',
+  'overview.health.condition.databaseLimit':
+    'Other clients hold almost every connection this database allows, or it is full',
+  'overview.health.condition.databaseSlots':
+    'Limit of this database: at least {used} of {usable} connections in use',
   'overview.health.condition.oldest': 'Oldest: {duration}',
   'overview.health.condition.xidAge': 'Transaction ID age: {age}',
   'overview.health.condition.unknown': 'A condition this page does not know',

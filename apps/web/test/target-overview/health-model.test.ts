@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import {
   conditionDetails,
   conditionGroup,
+  conditionKey,
   gapCauseKey,
   historyPoints,
   historyTotals,
@@ -227,6 +228,21 @@ describe('the migration matrix', () => {
   })
 })
 
+describe('conditionKey', () => {
+  it("says whether the server or the database's own limit is short", () => {
+    const base = {
+      condition: 'connections_high',
+      severity: 'warning',
+      count: 4,
+      observedAt: '2026-10-13T10:00:00Z',
+    } as const
+    expect(conditionKey(base)).toBe('overview.health.condition.connections_high')
+    expect(conditionKey({ ...base, values: { databaseLimit: true } })).toBe(
+      'overview.health.condition.databaseLimit',
+    )
+  })
+})
+
 describe('conditionDetails', () => {
   const base = {
     condition: 'connections_high',
@@ -239,6 +255,12 @@ describe('conditionDetails', () => {
     expect(
       conditionDetails({ ...base, values: { clientBackends: 212, usableSlots: 400 } }),
     ).toEqual([{ kind: 'slots', used: 212, usable: 400 }])
+    expect(
+      conditionDetails({
+        ...base,
+        values: { clientBackends: 4, usableSlots: 5, databaseLimit: true },
+      }),
+    ).toEqual([{ kind: 'databaseSlots', used: 4, usable: 5 }])
     expect(
       conditionDetails({
         ...base,
