@@ -2,6 +2,7 @@ import { newId } from '@exponetdb/kernel'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import {
   ClusterMemberAddKind,
+  clusterReplication,
   clusterRetirement,
   getServer,
   listClusterMembers,
@@ -312,6 +313,102 @@ describe('what the node of a member said', () => {
       await said(p, other)
       expect(await state(p), JSON.stringify(other)).toBe('not_streaming')
     }
+  })
+})
+
+describe('the servers of a cluster side by side', () => {
+  const answer = (role: string, over: object = {}, receiver: string | null = null) => ({
+    role,
+    timeline: 3,
+    positionLsn: '0/5000000',
+    standby:
+      role === 'primary'
+        ? null
+        : { receiver: receiver === null ? null : { status: receiver }, lagBytes: null, ...over },
+  })
+  const say = (p: Pair, nodeId: string, result: object, agoMinutes = 0) =>
+    seed(
+      `INSERT INTO nodes.observations (job_id, node_id, cluster_id, capability, args_hash, operation_id, result, observed_at)
+       SELECT $1, $2, $3, 'replication.inspect@1', 'sha256:' || repeat('0', 64), created_by_operation_id, $4::jsonb,
+              clock_timestamp() - make_interval(mins => $5)
+         FROM registry.clusters WHERE cluster_id = $3`,
+      [newId('job', Date.now()), nodeId, p.clusterId, JSON.stringify(result), agoMinutes],
+    )
+  const states = async (p: Pair) =>
+    (await clusterReplication(h.serve, p.clusterId)).map((s) => [s.serverId, s.heldAs, s.state])
+
+  it('puts the primary first, says what each node said last, and keeps an unknown lag unknown', async () => {
+    const p = await pair()
+    const primaryNode = await node(p.primary, [p.identifier])
+    expect(await states(p)).toEqual([[p.primary, 'primary', 'not_checked']])
+    // An answer from before the server was a member says nothing about the member.
+    await say(p, p.standbyNode, answer('standby', {}, 'streaming'), 5)
+    await joined(p)
+    expect(await states(p)).toEqual([
+      [p.primary, 'primary', 'not_checked'],
+      [p.standby, 'member', 'not_checked'],
+    ])
+    expect((await getServer(h.serve, p.standby))?.memberOf).toEqual([p.clusterId])
+    expect((await getServer(h.serve, p.primary))?.memberOf).toEqual([])
+    await say(p, primaryNode, answer('primary'))
+    await say(p, p.standbyNode, answer('standby', { lagMilliseconds: 0 }, 'streaming'))
+    const [first, second] = await clusterReplication(h.serve, p.clusterId)
+    expect(first).toMatchObject({
+      nodeId: primaryNode,
+      state: 'primary',
+      observation: { role: 'primary', timeline: 3, positionLsn: '0/5000000', lagBytes: null },
+    })
+    expect(second).toMatchObject({
+      nodeId: p.standbyNode,
+      state: 'streaming',
+      observation: { role: 'standby', lagBytes: null, lagMilliseconds: 0 },
+    })
+    await say(p, p.standbyNode, answer('standby'))
+    expect((await states(p))[1]?.[2]).toBe('not_streaming')
+  })
+
+  it('names a standby on another timeline, a paused replay, and never makes an old answer fresh', async () => {
+    const p = await pair()
+    const primaryNode = await node(p.primary, [p.identifier])
+    await joined(p)
+    await say(p, primaryNode, { ...answer('primary'), timeline: 4 })
+    // Read long before it was recorded: the node was cut off in between.
+    await say(p, p.standbyNode, {
+      ...answer('standby', { replayPaused: true }, 'streaming'),
+      readAt: '2026-01-02T03:04:05Z',
+    })
+    const [, second] = await clusterReplication(h.serve, p.clusterId)
+    expect(second).toMatchObject({
+      state: 'other_timeline',
+      observation: { replayPaused: true, observedAt: '2026-01-02T03:04:05.000000Z' },
+    })
+    expect((await listClusterMembers(h.serve, p.clusterId))[0]?.checkedAt).toBe(
+      '2026-01-02T03:04:05.000000Z',
+    )
+    // A server whose clock runs ahead does not make its answer younger than its arrival.
+    await say(p, p.standbyNode, {
+      ...answer('standby', {}, 'streaming'),
+      timeline: 4,
+      readAt: '2999-01-01T00:00:00Z',
+    })
+    // An older answer that arrives after it does not take its place.
+    await say(p, p.standbyNode, { ...answer('standby'), readAt: '2026-01-02T03:05:00Z' })
+    expect((await listClusterMembers(h.serve, p.clusterId))[0]?.replication).toBe('streaming')
+    const [, ahead] = await clusterReplication(h.serve, p.clusterId)
+    expect(ahead).toMatchObject({ state: 'streaming', observation: { replayPaused: false } })
+    expect(Date.parse(ahead?.observation?.observedAt ?? '')).toBeLessThan(Date.now() + 60_000)
+  })
+
+  it('names a server that is not what the registry has it for, on either side', async () => {
+    const p = await pair()
+    const primaryNode = await node(p.primary, [p.identifier])
+    await joined(p)
+    await say(p, primaryNode, answer('standby', {}, 'streaming'))
+    await say(p, p.standbyNode, answer('primary'))
+    expect((await states(p)).map(([, , state]) => state)).toEqual([
+      'unexpected_role',
+      'unexpected_role',
+    ])
   })
 })
 

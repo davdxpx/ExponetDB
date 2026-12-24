@@ -10,6 +10,7 @@ import { WAIT_FLAGS, waits } from '../cli/watch.ts'
 import { CliError } from '../errors.ts'
 import { ago, dash, header } from '../output/format.ts'
 import { result } from '../output/model.ts'
+import { bytes } from './backup.ts'
 
 /**
  * The registry ([`15-cli/README.md`](../../../../exponetdb-docs/15-cli/README.md)):
@@ -25,6 +26,22 @@ const MANAGE = ['registry.manage']
 
 const health = (h: { readonly state: string; readonly observedAt: string } | null, now: number) =>
   h === null ? 'unknown' : `${h.state} (${ago(h.observedAt, now)})`
+
+/** How far a standby is behind; `unknown` when nobody can say, never 0; `-` for a primary. */
+const behind = (
+  o: {
+    readonly role: string
+    readonly lagBytes: number | null
+    readonly lagMilliseconds: number | null
+  } | null,
+): string => {
+  if (o === null || o.role === 'primary') return '-'
+  const known = [
+    ...(o.lagBytes === null ? [] : [bytes(o.lagBytes)]),
+    ...(o.lagMilliseconds === null ? [] : [`${(o.lagMilliseconds / 1000).toFixed(1)}s`]),
+  ]
+  return known.length === 0 ? 'unknown' : known.join(', ')
+}
 
 function optional<T>(input: CommandInput, name: string, map: (v: string) => T): Record<string, T> {
   const v = flag(input, name)
@@ -865,6 +882,7 @@ export const registryCommands: readonly CommandSpec[] = [
           ['Provider', s.provider],
           ['Location', s.location],
           ['Tier', s.derivedTier],
+          ['Standby of', s.memberOf.join(', ') || null],
           [
             'OS',
             s.observedFacts === null ? null : `${s.observedFacts.os} (${s.observedFacts.kernel})`,
@@ -1446,6 +1464,58 @@ export const registryCommands: readonly CommandSpec[] = [
         empty: 'No members: the cluster runs on one server.',
       },
     ],
+  }),
+  showCommand({
+    path: ['cluster', 'replication'],
+    summary: 'Show the servers of a cluster side by side: the primary and the standbys.',
+    description:
+      'ROLE is what ExponetDB has on record; ANSWER, BEHIND, TIMELINE and POSITION are what the node of the server said at the time in CHECKED (replication.inspect@1), not what is true now. BEHIND is measured against the server the standby receives from. streaming does not prove that this is the primary; other_timeline: it is on another timeline than the primary last named, so one answer is old or it follows another server. unexpected_role: the server said it is a primary where a standby is on record, or the other way round. The command asks no server; ask one with exponetdb node inspect.',
+    group: 'registry',
+    args: [{ name: 'cluster', description: 'A cluster id.', required: true }],
+    action: 'cluster.replication.get',
+    scopes: NODES,
+    output: 'ClusterReplication',
+    title: 'replication',
+    operation: 'getClusterReplication',
+    params: (i) => ({ clusterId: arg(i, 'cluster') }),
+    view: (v, now) => [
+      {
+        kind: 'table',
+        columns: [
+          { title: 'SERVER', flexible: true },
+          { title: 'ROLE' },
+          { title: 'ANSWER' },
+          { title: 'BEHIND' },
+          { title: 'TIMELINE' },
+          { title: 'POSITION' },
+          { title: 'CHECKED' },
+        ],
+        rows: v.servers.map((s) => [
+          s.serverName ?? '(not visible)',
+          s.heldAs === 'primary' ? 'primary' : 'standby',
+          s.readable && s.nodeId === null
+            ? 'no node agent'
+            : s.state === 'unexpected_role'
+              ? `unexpected_role: says ${s.observation?.role}`
+              : s.observation?.replayPaused === true
+                ? `${s.state}, replay paused`
+                : s.state,
+          behind(s.observation),
+          dash(s.observation?.timeline),
+          dash(s.observation?.positionLsn),
+          ago(s.observation?.observedAt, now),
+        ]),
+        empty: 'No server is on record for this cluster.',
+      },
+    ],
+    next: (v) =>
+      v.servers
+        .filter((s) => s.nodeId !== null)
+        .slice(0, 2)
+        .map(
+          (s) =>
+            `exponetdb node inspect ${s.nodeId} --capability replication.inspect@1 --cluster ${v.clusterId}`,
+        ),
   }),
   planCommand({
     path: ['cluster', 'member-add'],

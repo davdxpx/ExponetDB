@@ -156,6 +156,8 @@ export {
   ClusterMemberAddKind,
   type ClusterMemberRecord,
   ClusterMemberRemoveKind,
+  type ClusterServerRecord,
+  clusterReplication,
   listClusterMembers,
   MEMBER_LIST_LIMIT,
   planClusterMemberAdd,

@@ -648,6 +648,14 @@ changes anything on a host.
   member, then `streaming` or `not_streaming` with the time of the answer. The
   same system identifier does not prove that a server follows: a copied data
   directory has it too.
+- **Side by side.** `GET /clusters/{id}/replication`, CLI `cluster replication` and the
+  cluster page show the primary and the members with each one's last answer and its time.
+  `streaming` does not prove that a standby receives from this primary; one on another
+  timeline than the primary last named reads `other_timeline`. The time is when the server
+  was read, never later: an answer a node delivers late does not look fresh.
+  A primary where the registry has a member reads `unexpected_role`: two servers that both
+  accept writes hold different data. The server page names the clusters of which it holds a
+  standby (`memberOf`).
 - **Removing** ends the record, which stays as history; the server can become a
   member again. It works when the node is gone. A standby on the server keeps
   running and keeps the data, so remove it there first. The plan says whether the

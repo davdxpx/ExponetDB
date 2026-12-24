@@ -20,6 +20,7 @@ import type {
   ClusterMemberView,
   ClusterMemoryLimitRequest,
   ClusterRegisterRequest,
+  ClusterReplication,
   ClusterRetireRequest,
   CredentialHandOver,
   CredentialView,
@@ -121,6 +122,7 @@ import {
   type ClusterRecord,
   CREDENTIAL_LIST_LIMIT,
   clusterBootstrapSql,
+  clusterReplication,
   clusterRetirement,
   clusterView,
   credentialView,
@@ -755,6 +757,35 @@ export class RegistryUseCases {
       nodeId: m.nodeId === null ? null : brand('nod', m.nodeId),
       replication: { state: m.replication, checkedAt: m.checkedAt },
     }))
+  }
+
+  /** ADR-0043 §8: both servers side by side, each as its own node last saw it. */
+  async replication(caller: CallerLike, clusterId: string): Promise<ClusterReplication> {
+    await this.#cluster('cluster.replication.get', caller, clusterId)
+    const servers = bounded(
+      await clusterReplication(this.#h.store, clusterId),
+      MEMBER_LIST_LIMIT,
+      (s) => s,
+    )
+    // A server can hold a cluster of a higher tier too: its name and node are shown as `server.get`
+    // shows them, and the row stays, so nobody takes a hidden standby for a missing one.
+    const items: ClusterReplication['servers'] = []
+    for (const s of servers.items) {
+      const subject = { kind: 'server' as const, serverId: s.serverId }
+      const readable = await this.#h.allowed(this.#h.store, 'server.get', caller, subject)
+      items.push({
+        ...s,
+        serverId: brand('srv', s.serverId),
+        readable,
+        serverName: readable ? s.serverName : null,
+        nodeId: readable && s.nodeId !== null ? brand('nod', s.nodeId) : null,
+      })
+    }
+    return {
+      clusterId: brand('cls', clusterId),
+      servers: items,
+      truncated: servers.truncated,
+    }
   }
 
   async databases(

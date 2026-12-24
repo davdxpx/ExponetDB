@@ -50,19 +50,25 @@ export interface ClusterMemberRecord {
   readonly checkedAt: string | null
 }
 
+/**
+ * When the server was read. A node that was cut off delivers its answer late, so the time the
+ * answer was recorded can make an old one look fresh; the earlier of the two never does.
+ * The latest answer is the one read last, not the one that arrived last.
+ */
+const CHECKED_AT = `LEAST(o.observed_at, (o.result ->> 'readAt')::timestamptz)`
 const MEMBER_COLUMNS = `m.cluster_id, m.server_id, s.display_name, ${ts('m.added_at')}, m.added_by_operation_id,
   n.node_id, x.streaming, ${ts('x.observed_at')}`
 const MEMBER_FROM = `registry.cluster_members m
   JOIN registry.servers s ON s.server_id = m.server_id
   LEFT JOIN nodes.nodes n ON n.server_id = m.server_id AND ${LIVE_NODE}
   LEFT JOIN LATERAL (
-    SELECT o.observed_at,
+    SELECT ${CHECKED_AT} AS observed_at,
            o.result ->> 'role' = 'standby'
              AND o.result #>> '{standby,receiver,status}' IS NOT DISTINCT FROM 'streaming' AS streaming
       FROM nodes.observations o
      WHERE o.node_id = n.node_id AND o.cluster_id = m.cluster_id
        AND o.capability = 'replication.inspect@1' AND o.observed_at >= m.added_at
-     ORDER BY o.observed_at DESC LIMIT 1) x ON true`
+     ORDER BY ${CHECKED_AT} DESC, o.observed_at DESC LIMIT 1) x ON true`
 
 /** The live members of a cluster, the longest one first. */
 export async function listClusterMembers(
@@ -92,6 +98,98 @@ export async function listClusterMembers(
             ? 'streaming'
             : 'not_streaming',
       checkedAt,
+    }
+  })
+}
+
+/** A server of the cluster with the last answer of its own node to `replication.inspect@1`. */
+export interface ClusterServerRecord {
+  readonly serverId: string
+  readonly serverName: string
+  readonly heldAs: 'primary' | 'member'
+  readonly nodeId: string | null
+  readonly state:
+    | 'not_checked'
+    | 'primary'
+    | 'streaming'
+    | 'other_timeline'
+    | 'not_streaming'
+    | 'unexpected_role'
+  readonly observation: {
+    readonly observedAt: string
+    readonly role: 'primary' | 'standby'
+    readonly timeline: number
+    readonly positionLsn: string | null
+    readonly replayPaused: boolean
+    readonly lagBytes: number | null
+    readonly lagMilliseconds: number | null
+  } | null
+}
+
+/** The primary, then the members: what the registry says of each beside what its node last said. */
+export async function clusterReplication(
+  q: Queryable,
+  clusterId: string,
+): Promise<ClusterServerRecord[]> {
+  const { rows } = await q.query(
+    'registry.members.replication',
+    `SELECT sc.server_id, s.display_name, sc.held_as, n.node_id, ${ts('x.observed_at')},
+            x.result ->> 'role' AS role, x.result ->> 'timeline' AS timeline,
+            x.result ->> 'positionLsn' AS position_lsn,
+            x.result #>> '{standby,receiver,status}' AS receiver,
+            x.result #>> '{standby,replayPaused}' = 'true' AS replay_paused,
+            x.result #>> '{standby,lagBytes}' AS lag_bytes, x.result #>> '{standby,lagMilliseconds}' AS lag_ms
+       FROM registry.server_clusters sc
+       JOIN registry.servers s ON s.server_id = sc.server_id
+       LEFT JOIN registry.cluster_members m
+         ON m.cluster_id = sc.cluster_id AND m.server_id = sc.server_id AND m.removed_at IS NULL
+       LEFT JOIN nodes.nodes n ON n.server_id = sc.server_id AND ${LIVE_NODE}
+       LEFT JOIN LATERAL (
+         SELECT ${CHECKED_AT} AS observed_at, o.result FROM nodes.observations o
+          WHERE o.node_id = n.node_id AND o.cluster_id = sc.cluster_id
+            AND o.capability = 'replication.inspect@1'
+            AND (m.added_at IS NULL OR o.observed_at >= m.added_at)
+          ORDER BY ${CHECKED_AT} DESC, o.observed_at DESC LIMIT 1) x ON true
+      WHERE sc.cluster_id = $1
+      ORDER BY sc.held_as = 'primary' DESC, m.added_at, sc.server_id
+      LIMIT ${MEMBER_LIST_LIMIT + 1}`,
+    [clusterId],
+  )
+  const said = rows.find((row) => row.text('held_as') === 'primary')
+  const primaryTimeline = said?.textOrNull('role') === 'primary' ? said.int('timeline') : null
+  return rows.map((row) => {
+    const heldAs = row.text('held_as') === 'primary' ? 'primary' : 'member'
+    const observedAt = row.textOrNull('observed_at')
+    const role = row.textOrNull('role') === 'primary' ? 'primary' : 'standby'
+    return {
+      serverId: row.text('server_id'),
+      serverName: row.text('display_name'),
+      heldAs,
+      nodeId: row.textOrNull('node_id'),
+      state:
+        observedAt === null
+          ? 'not_checked'
+          : (role === 'primary') !== (heldAs === 'primary')
+            ? 'unexpected_role'
+            : role === 'primary'
+              ? 'primary'
+              : row.textOrNull('receiver') !== 'streaming'
+                ? 'not_streaming'
+                : primaryTimeline !== null && row.int('timeline') !== primaryTimeline
+                  ? 'other_timeline'
+                  : 'streaming',
+      observation:
+        observedAt === null
+          ? null
+          : {
+              observedAt,
+              role,
+              timeline: row.int('timeline'),
+              positionLsn: row.textOrNull('position_lsn'),
+              replayPaused: row.boolOrNull('replay_paused') === true,
+              lagBytes: row.intOrNull('lag_bytes'),
+              lagMilliseconds: row.intOrNull('lag_ms'),
+            },
     }
   })
 }

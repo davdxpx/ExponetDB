@@ -136,7 +136,7 @@ before GA. Marking it open makes its SDK type `string`
 
 ## 8. Update 2026-12-24: the members of a cluster
 
-**[OBSERVED]** Three routes are new (`GET` and `POST /clusters/{id}/members`,
+**[OBSERVED]** Four routes are new (`GET /clusters/{id}/replication`, `GET` and `POST /clusters/{id}/members`,
 `POST /clusters/{id}/members/{serverId}/remove`,
 [`registry.md` §4.6](../02-control-plane/registry.md#46-the-members-of-a-cluster)).
 The closed enum `RetirementDependencyKind` gets the value `cluster_member`, and
@@ -145,3 +145,4 @@ a change with notice, and this section is the notice. A client meets the value
 only for a server or a cluster with a member, which none has before a person
 adds one. `derivedTier` of a server now says `prod` also when a cluster on it was
 declared production or has no tier at all, as authorization judged it before.
+A server carries `memberOf`, the clusters of which it holds a standby (additive).

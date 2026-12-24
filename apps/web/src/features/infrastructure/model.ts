@@ -420,3 +420,24 @@ const KEY_ID = /^[a-z][a-z0-9_]{0,63}$/
 export function isKeyId(value: string): boolean {
   return KEY_ID.test(value)
 }
+
+/** How far a standby is behind: bytes, time or both; `undefined` when neither is known. */
+export function lagText(
+  lag: { readonly lagBytes: number | null; readonly lagMilliseconds: number | null },
+  bytes: (value: number) => string,
+): string | undefined {
+  const parts = [
+    ...(lag.lagBytes === null ? [] : [bytes(lag.lagBytes)]),
+    ...(lag.lagMilliseconds === null ? [] : [timeText(lag.lagMilliseconds)]),
+  ]
+  return parts.length === 0 ? undefined : parts.join(', ')
+}
+
+function timeText(ms: number): string {
+  if (ms < 1_000) return `${ms} ms`
+  const seconds = Math.round(ms / 1_000)
+  if (seconds < 60) return `${seconds} s`
+  const minutes = Math.floor(seconds / 60)
+  if (minutes < 60) return `${minutes} min ${seconds % 60} s`
+  return `${Math.floor(minutes / 60)} h ${minutes % 60} min`
+}

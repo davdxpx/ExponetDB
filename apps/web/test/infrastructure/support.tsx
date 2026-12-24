@@ -43,7 +43,7 @@ export const ENROLL_PLAN = 'pln_01M4S9000000000000000000P2'
 export const TOKEN_ID = 'ent_01M4S9000000000000000000E1'
 export const ENROLL_OP = 'op_01M4S9000000000000000000Q1'
 export const TARGET = 'tgt_01M4S9000000000000000000T1'
-export const OP = 'op_01M4S9000000000000000000O1'
+export const OP = 'op_01M4S9000000000000000000A1'
 export const TOKEN = `exdbt1.${'Q'.repeat(60)}`
 
 export const BIDI = String.fromCodePoint(0x202e)
@@ -63,6 +63,7 @@ export function server(over: Partial<Server> = {}): Server {
     provider: 'hetzner_cloud',
     location: 'fsn1',
     derivedTier: 'nonprod',
+    memberOf: [],
     state: 'active',
     retiredAt: null,
     observedFacts: {
@@ -89,6 +90,21 @@ export function cluster(over: Partial<Cluster> = {}): Cluster {
     derivedTier: 'nonprod',
     declaredTier: 'nonprod',
     health: { state: 'healthy', source: 'live', observedAt: NOW },
+    ...over,
+  }
+}
+
+type ClusterServer = ResponseOf<'getClusterReplication'>['servers'][number]
+
+export function clusterServer(over: Partial<ClusterServer> = {}): ClusterServer {
+  return {
+    serverId: SERVER,
+    readable: true,
+    serverName: 'acme-db-01',
+    heldAs: 'primary',
+    nodeId: NODE,
+    state: 'not_checked',
+    observation: null,
     ...over,
   }
 }
@@ -334,6 +350,12 @@ export class World {
   readonly operations = new Map<string, Record<string, unknown>>([[ENROLL_OP, enrollOperation()]])
   databases: DatabaseView[] = []
   endpoints: EndpointView[] = []
+  /** `GET /clusters/{id}/replication`. */
+  replication: ResponseOf<'getClusterReplication'> = {
+    clusterId: CLUSTER,
+    servers: [clusterServer()],
+    truncated: false,
+  }
   targets: TargetSummary[] = []
   observations: NodeObservation[] = []
   /** What a retirement would meet, by `server:<id>` or `cluster:<id>`; absent is 404. */
@@ -458,6 +480,7 @@ function read(world: World, p: string, url: URL): Response {
     return found === undefined ? problem(404, 'NOT_FOUND', 'Not found.') : json(200, found)
   }
   if (/^\/api\/v1\/clusters\/[^/]+\/bootstrap-sql$/.test(p)) return json(200, world.bootstrap)
+  if (/^\/api\/v1\/clusters\/[^/]+\/replication$/.test(p)) return json(200, world.replication)
   if (/^\/api\/v1\/clusters\/[^/]+\/databases$/.test(p)) {
     return json(200, { items: world.databases, truncated: world.databasesTruncated })
   }
@@ -585,7 +608,7 @@ function change(world: World, p: string): Response {
 }
 
 export interface Mounted {
-  readonly router: { readonly state: { readonly location: { readonly pathname: string } } }
+  readonly router: ReturnType<typeof createAppRouter>
   readonly queryClient: QueryClient
   readonly unmount: () => void
   readonly container: HTMLElement

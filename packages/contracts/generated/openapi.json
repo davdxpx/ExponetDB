@@ -1342,6 +1342,7 @@
               "server.get",
               "cluster.list",
               "cluster.get",
+              "cluster.replication.get",
               "registry.cluster.retirement.get",
               "registry.server.retirement.get",
               "node.list",
@@ -8824,6 +8825,182 @@
           "displayName",
           "caBundle",
           "endpoints"
+        ],
+        "type": "object"
+      },
+      "ClusterReplication": {
+        "description": "The servers of a cluster side by side (ADR-0043), each as its own node saw it.",
+        "properties": {
+          "clusterId": {
+            "description": "cls_ id (ULID).",
+            "pattern": "^cls_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+            "type": "string"
+          },
+          "servers": {
+            "description": "The primary first, then the members, the longest one first.",
+            "items": {
+              "$ref": "#/components/schemas/ClusterReplicationServer"
+            },
+            "type": "array"
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "clusterId",
+          "servers",
+          "truncated"
+        ],
+        "type": "object"
+      },
+      "ClusterReplicationServer": {
+        "properties": {
+          "heldAs": {
+            "description": "What the registry says: the cluster's own server, or a member of it.",
+            "enum": [
+              "primary",
+              "member"
+            ],
+            "type": "string"
+          },
+          "nodeId": {
+            "anyOf": [
+              {
+                "description": "nod_ id (ULID).",
+                "pattern": "^nod_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The live node of the server; null when it has none or `readable` is false."
+          },
+          "observation": {
+            "anyOf": [
+              {
+                "properties": {
+                  "lagBytes": {
+                    "anyOf": [
+                      {
+                        "maximum": 9007199254740991,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Behind the upstream server of the standby, which can itself be behind."
+                  },
+                  "lagMilliseconds": {
+                    "anyOf": [
+                      {
+                        "maximum": 9007199254740991,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "observedAt": {
+                    "description": "When the server was read: its own clock, or the time the answer was recorded if that is earlier.",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                    "type": "string"
+                  },
+                  "positionLsn": {
+                    "anyOf": [
+                      {
+                        "maxLength": 17,
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "What a primary has written, or a standby has replayed."
+                  },
+                  "replayPaused": {
+                    "description": "A pause of the replay was asked for on the standby.",
+                    "type": "boolean"
+                  },
+                  "role": {
+                    "enum": [
+                      "primary",
+                      "standby"
+                    ],
+                    "type": "string"
+                  },
+                  "timeline": {
+                    "maximum": 9007199254740991,
+                    "minimum": 1,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "observedAt",
+                  "role",
+                  "timeline",
+                  "positionLsn",
+                  "replayPaused",
+                  "lagBytes",
+                  "lagMilliseconds"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The last answer of that node to replication.inspect@1, not what is true now. A lag that is not known is null, never 0."
+          },
+          "readable": {
+            "description": "Whether the caller may read this server (`server.get`). If not, its name and node are null; what it said of this cluster is shown.",
+            "type": "boolean"
+          },
+          "serverId": {
+            "description": "srv_ id (ULID).",
+            "pattern": "^srv_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+            "type": "string"
+          },
+          "serverName": {
+            "anyOf": [
+              {
+                "description": "Display name of the server.",
+                "maxLength": 128,
+                "type": "string",
+                "x-untrusted": true
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "description": "What the observation means. streaming: the standby receives from an upstream server; nothing here proves that this is the primary. other_timeline: it streams, on another timeline than the primary last named, so one answer is old or it follows another server. unexpected_role: the server said it is a standby where the registry has the primary, or a primary where it has a member; two servers that both accept writes hold different data.",
+            "enum": [
+              "not_checked",
+              "primary",
+              "streaming",
+              "other_timeline",
+              "not_streaming",
+              "unexpected_role"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "serverId",
+          "readable",
+          "serverName",
+          "heldAs",
+          "nodeId",
+          "state",
+          "observation"
         ],
         "type": "object"
       },
@@ -19480,6 +19657,7 @@
               "server.get",
               "cluster.list",
               "cluster.get",
+              "cluster.replication.get",
               "registry.cluster.retirement.get",
               "registry.server.retirement.get",
               "node.list",
@@ -20575,6 +20753,7 @@
               "server.get",
               "cluster.list",
               "cluster.get",
+              "cluster.replication.get",
               "registry.cluster.retirement.get",
               "registry.server.retirement.get",
               "node.list",
@@ -21867,6 +22046,7 @@
               "server.get",
               "cluster.list",
               "cluster.get",
+              "cluster.replication.get",
               "registry.cluster.retirement.get",
               "registry.server.retirement.get",
               "node.list",
@@ -22415,6 +22595,7 @@
                     "server.get",
                     "cluster.list",
                     "cluster.get",
+                    "cluster.replication.get",
                     "registry.cluster.retirement.get",
                     "registry.server.retirement.get",
                     "node.list",
@@ -22910,6 +23091,7 @@
               "server.get",
               "cluster.list",
               "cluster.get",
+              "cluster.replication.get",
               "registry.cluster.retirement.get",
               "registry.server.retirement.get",
               "node.list",
@@ -23504,6 +23686,7 @@
               "server.get",
               "cluster.list",
               "cluster.get",
+              "cluster.replication.get",
               "registry.cluster.retirement.get",
               "registry.server.retirement.get",
               "node.list",
@@ -29316,6 +29499,16 @@
               }
             ]
           },
+          "memberOf": {
+            "description": "The clusters of which it holds a standby (ADR-0043). A cluster whose serverId it is, is not among them.",
+            "items": {
+              "description": "cls_ id (ULID).",
+              "pattern": "^cls_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+              "type": "string"
+            },
+            "maxItems": 256,
+            "type": "array"
+          },
           "observedFacts": {
             "anyOf": [
               {
@@ -29394,6 +29587,7 @@
           "provider",
           "location",
           "derivedTier",
+          "memberOf",
           "observedFacts",
           "state",
           "retiredAt"
@@ -40104,6 +40298,95 @@
           "PERMISSION_DENIED",
           "RATE_LIMITED",
           "REGISTRY_CONFLICT",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-exponetdb-wave": "9"
+      }
+    },
+    "/clusters/{clusterId}/replication": {
+      "get": {
+        "operationId": "getClusterReplication",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "clusterId",
+            "required": true,
+            "schema": {
+              "description": "cls_ id (ULID).",
+              "pattern": "^cls_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClusterReplication"
+                }
+              }
+            },
+            "description": "OK."
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: GRANT_REVOKED, TOKEN_EXPIRED, UNAUTHENTICATED."
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: INSUFFICIENT_SCOPE, PERMISSION_DENIED."
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: NOT_FOUND."
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: VALIDATION_FAILED."
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: RATE_LIMITED."
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: INTERNAL."
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: CONTROL_PLANE_DEGRADED."
+          }
+        },
+        "security": [
+          {
+            "oauth2": [
+              "nodes.read"
+            ]
+          },
+          {
+            "apiKey": []
+          },
+          {
+            "session": []
+          }
+        ],
+        "summary": "The servers of the cluster side by side (ADR-0043): the primary and the members, with each one's last answer to replication.inspect@1 and its time. POST /nodes/{nodeId}/inspections asks a node again.",
+        "tags": [
+          "clusters"
+        ],
+        "x-exponetdb-action": "cluster.replication.get",
+        "x-exponetdb-action-class": "read",
+        "x-exponetdb-errors": [
+          "CONTROL_PLANE_DEGRADED",
+          "GRANT_REVOKED",
+          "INSUFFICIENT_SCOPE",
+          "INTERNAL",
+          "NOT_FOUND",
+          "PERMISSION_DENIED",
+          "RATE_LIMITED",
           "TOKEN_EXPIRED",
           "UNAUTHENTICATED",
           "VALIDATION_FAILED"

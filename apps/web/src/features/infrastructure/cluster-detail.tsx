@@ -36,6 +36,7 @@ import { usePlanRequest } from './actions.ts'
 import { BootstrapSql } from './bootstrap-sql.tsx'
 import { ClusterAdministration } from './cluster-admin.tsx'
 import { DesiredRolesForm, ObservedRoles, RoleVerifierForm } from './cluster-roles.tsx'
+import { ClusterServers } from './cluster-servers.tsx'
 import { ClusterHealth, DeclaredTier } from './clusters-page.tsx'
 import { RegisterDatabase } from './database-registration.tsx'
 import { AddEndpoint, RetireEndpoint } from './endpoint-actions.tsx'
@@ -54,7 +55,8 @@ import { RotateCredential } from './rotate-credential.tsx'
 
 /**
  * `/infrastructure/clusters/<cls_…>` (information-architecture.md §2.3):
- * one cluster (`GET /clusters/{id}`) with its placements (databases and the
+ * one cluster (`GET /clusters/{id}`) with its servers side by side
+ * (`cluster-servers.tsx`), its placements (databases and the
  * targets on them), its endpoints (addresses: `registry.manage` only, as the
  * server decides), the declared intended tier ("Declare tier", OD-22), roles
  * as cluster-wide desired state, a role's password as a verifier, the
@@ -237,6 +239,15 @@ function ClusterSections({
           description={t('infra.cluster.confirm.description')}
         >
           <ConfirmClusterForm cluster={cluster} />
+        </InfraSection>
+      ) : null}
+      {cluster.managementMode === 'agent' && cluster.state === 'active' ? (
+        <InfraSection
+          id="cluster-servers"
+          title={t('infra.replication.title')}
+          description={t('infra.replication.description')}
+        >
+          <ClusterServers key={cluster.id} cluster={cluster} />
         </InfraSection>
       ) : null}
       <InfraSection

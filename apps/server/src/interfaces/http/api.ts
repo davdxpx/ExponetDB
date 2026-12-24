@@ -1457,6 +1457,8 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
     ),
   listClusterMembers: async (app, call) =>
     value(await app.registry.members(caller(call), clusterId(call))),
+  getClusterReplication: async (app, call) =>
+    value(await app.registry.replication(caller(call), clusterId(call))),
   planClusterMember: async (app, call) =>
     value(
       await app.registry.planClusterMember(

@@ -594,6 +594,73 @@ export const ClusterMemberViewSchema = z
       'A server that a person recorded as a standby of the cluster (ADR-0043). The primary is the serverId of the cluster and not listed.',
   })
 
+const ClusterReplicationServerSchema = z
+  .object({
+    serverId: ServerIdSchema,
+    readable: z.boolean().meta({
+      description:
+        'Whether the caller may read this server (`server.get`). If not, its name and node are null; what it said of this cluster is shown.',
+    }),
+    serverName: untrustedText(128, 'Display name of the server.').nullable(),
+    heldAs: z.enum(['primary', 'member']).meta({
+      description: "What the registry says: the cluster's own server, or a member of it.",
+    }),
+    nodeId: NodeIdSchema.nullable().meta({
+      description: 'The live node of the server; null when it has none or `readable` is false.',
+    }),
+    state: z
+      .enum([
+        'not_checked',
+        'primary',
+        'streaming',
+        'other_timeline',
+        'not_streaming',
+        'unexpected_role',
+      ])
+      .meta({
+        description:
+          'What the observation means. streaming: the standby receives from an upstream server; nothing here proves that this is the primary. other_timeline: it streams, on another timeline than the primary last named, so one answer is old or it follows another server. unexpected_role: the server said it is a standby where the registry has the primary, or a primary where it has a member; two servers that both accept writes hold different data.',
+      }),
+    observation: z
+      .object({
+        observedAt: TimestampSchema.meta({
+          description:
+            'When the server was read: its own clock, or the time the answer was recorded if that is earlier.',
+        }),
+        role: z.enum(['primary', 'standby']),
+        timeline: z.int().min(1),
+        positionLsn: z.string().max(17).nullable().meta({
+          description: 'What a primary has written, or a standby has replayed.',
+        }),
+        replayPaused: z.boolean().meta({
+          description: 'A pause of the replay was asked for on the standby.',
+        }),
+        lagBytes: z.int().min(0).nullable().meta({
+          description: 'Behind the upstream server of the standby, which can itself be behind.',
+        }),
+        lagMilliseconds: z.int().min(0).nullable(),
+      })
+      .nullable()
+      .meta({
+        description:
+          'The last answer of that node to replication.inspect@1, not what is true now. A lag that is not known is null, never 0.',
+      }),
+  })
+  .meta({ id: 'ClusterReplicationServer' })
+
+export const ClusterReplicationSchema = z
+  .object({
+    clusterId: ClusterIdSchema,
+    servers: z.array(ClusterReplicationServerSchema).meta({
+      description: 'The primary first, then the members, the longest one first.',
+    }),
+    truncated: z.boolean(),
+  })
+  .meta({
+    id: 'ClusterReplication',
+    description: 'The servers of a cluster side by side (ADR-0043), each as its own node saw it.',
+  })
+
 export const DatabaseViewSchema = z
   .object({
     id: DatabaseIdSchema,
@@ -866,6 +933,7 @@ export type ClusterRetireRequest = z.infer<typeof ClusterRetireRequestSchema>
 export type ClusterAgentAdoptionRequest = z.infer<typeof ClusterAgentAdoptionRequestSchema>
 export type ClusterMemberRequest = z.infer<typeof ClusterMemberRequestSchema>
 export type ClusterMemberView = z.infer<typeof ClusterMemberViewSchema>
+export type ClusterReplication = z.infer<typeof ClusterReplicationSchema>
 export type ServerRetireRequest = z.infer<typeof ServerRetireRequestSchema>
 export type RetirementPreflight = z.infer<typeof RetirementPreflightSchema>
 export type RetirementGroup = z.infer<typeof RetirementGroupSchema>

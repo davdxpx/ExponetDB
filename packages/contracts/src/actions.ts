@@ -715,6 +715,13 @@ export const ACTIONS = {
   'server.get': read('Get server', 'server', 'nodes.read'),
   'cluster.list': read('List clusters', 'cluster', 'nodes.read'),
   'cluster.get': read('Get cluster', 'cluster', 'nodes.read'),
+  // ADR-0043 §8. The name and node of a server are shown only to whom `server.get` shows them.
+  'cluster.replication.get': read(
+    'Get what the servers of a cluster last said of their replication',
+    'cluster',
+    'nodes.read',
+    { wave: '9', basis: MEMBERS },
+  ),
   'registry.cluster.retirement.get': registryRead(
     'What a retirement of the cluster would meet (blockers, what goes with it, what stays)',
     { wave: '9', basis: 'registry.md §4.4' },

@@ -932,6 +932,37 @@ async function recorded(operationId: string) {
   return rows[0]
 }
 
+describe('the servers of a cluster side by side (ADR-0043 §8)', () => {
+  it('needs nodes.read, and shows no name or node of a server the caller may not read', async () => {
+    const { w, node } = await setup('nonprod')
+    const path = `/api/v1/clusters/${w.clusterId}/replication`
+    const account = await serviceAccount('Replication reader', 'operator')
+    const other = await apiKey(account.id, ['targets.read'], ['nonprod'])
+    const refused = await bearer(other.secret, path)
+    expect([refused.status, refused.body.code]).toEqual([403, 'INSUFFICIENT_SCOPE'])
+    const key = await apiKey(account.id, ['nodes.read'], ['nonprod'])
+    const seen = await bearer(key.secret, path)
+    expect(seen.body.servers).toMatchObject([
+      { serverId: w.serverId, readable: true, serverName: expect.any(String), nodeId: node.nodeId },
+    ])
+    // The same server now also holds a production cluster, so the server is production.
+    const production = await registryWorld(db)
+    await placeTarget(db, production, 'prod')
+    await asReplica(`UPDATE registry.clusters SET server_id = $1 WHERE cluster_id = $2`, [
+      w.serverId,
+      production.clusterId,
+    ])
+    expect((await bearer(key.secret, `/api/v1/servers/${w.serverId}`)).status).toBe(403)
+    const hidden = await bearer(key.secret, path)
+    expect(hidden.status).toBe(200)
+    expect(hidden.body.servers).toMatchObject([
+      { serverId: w.serverId, heldAs: 'primary', readable: false, serverName: null, nodeId: null },
+    ])
+    expect(JSON.stringify(hidden.body)).not.toContain(node.nodeId)
+    await node.stop()
+  })
+})
+
 describe('a refused node plan names its cause (TC-056)', () => {
   it('names the field of an inspection that is not accepted', async () => {
     const { w, node } = await setup('nonprod')
@@ -1129,6 +1160,20 @@ describe('the second server of a cluster (ADR-0043 §1)', () => {
       state: 'streaming',
       checkedAt: expect.any(String),
     })
+    const { body: sides } = await owner.browser.call(
+      'GET',
+      `/api/v1/clusters/${w.clusterId}/replication`,
+    )
+    expect(sides).toMatchObject({
+      clusterId: w.clusterId,
+      truncated: false,
+      servers: [
+        { serverId: w.serverId, heldAs: 'primary', state: 'not_checked', observation: null },
+        { serverId: other.serverId, heldAs: 'member', state: 'streaming', nodeId: standby.nodeId },
+      ],
+    })
+    const { body: holder } = await owner.browser.call('GET', `/api/v1/servers/${other.serverId}`)
+    expect(holder.memberOf).toEqual([w.clusterId])
     // Every other question and every change about the cluster goes to the primary only.
     for (const capability of ['postgres.status@1', 'wal.status@1']) {
       expect((await ask(capability)).body, capability).toMatchObject({

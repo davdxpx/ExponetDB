@@ -2410,6 +2410,7 @@ describe('node reads name their server (TC-031)', () => {
       location: null,
       derivedTier: null,
       observedFacts: null,
+      memberOf: [],
       state: 'active',
       retiredAt: null,
     })

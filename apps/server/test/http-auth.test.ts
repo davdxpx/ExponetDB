@@ -163,6 +163,8 @@ describe('served routes (Wave 2 and 4 to 9)', () => {
       'checkScratchTargetForFiles',
       'getBackupOverview',
       'getBackupPolicy',
+      // ADR-0043 §8: the servers of a cluster side by side.
+      'getClusterReplication',
       'getClusterRetirement',
       'getFindingSummary',
       'getObservationCost',

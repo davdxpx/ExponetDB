@@ -261,7 +261,9 @@ export async function getProjectByPath(
 
 const SERVER_COLUMNS = `s.server_id, s.display_name, s.provider, s.location,
   ${SERVER_TIER} AS derived_tier, s.state,
-  ${ts('s.retired_at')}`
+  ${ts('s.retired_at')},
+  ARRAY(SELECT m.cluster_id FROM registry.cluster_members m
+         WHERE m.server_id = s.server_id AND m.removed_at IS NULL ORDER BY 1 LIMIT 256) AS member_of`
 const SERVER_FROM = `registry.servers s JOIN registry.server_tiers st ON st.server_id = s.server_id`
 
 export async function listServers(q: Queryable, request: PageRequest): Promise<Page<ServerRecord>> {

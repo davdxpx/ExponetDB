@@ -82,6 +82,7 @@ export function serverView(s: ServerRecord): Server {
     provider: s.provider,
     location: s.location,
     derivedTier: s.derivedTier,
+    memberOf: s.memberOf.map((id) => brand('cls', id)),
     // External servers have no node agent before Wave 5: nothing is reported.
     observedFacts: null,
     state: s.state,

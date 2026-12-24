@@ -2777,6 +2777,10 @@ export const ServerSchema = z
     provider: ServerProviderSchema,
     location: name(64, 'Location label.').nullable(),
     derivedTier: TierSchema.nullable(),
+    memberOf: z.array(ClusterIdSchema).max(256).meta({
+      description:
+        'The clusters of which it holds a standby (ADR-0043). A cluster whose serverId it is, is not among them.',
+    }),
     observedFacts: z
       .object({
         os: name(128, 'OS.'),

@@ -398,7 +398,7 @@ Each can be merged by itself.
 |---|---|---|
 | 1 | The host-side steps (`agent/node/internal/replica`) and their lab | built |
 | 2a | `replication.inspect@1`: role, timeline and lag of one server, read by its agent, recorded as a node-signed observation; the CLI returns it as JSON | built |
-| 2b | The same as a page in the Web App and as text in the CLI, both servers side by side | planned |
+| 2b | The same as a page in the Web App and as text in the CLI, both servers side by side (`GET /clusters/{id}/replication`, `cluster replication`) | built |
 | 3 | Members of a cluster in the Control Store (a new, additive bundle), registration and removal through a plan, `replication.inspect@1` on a member's node, REST and CLI | built |
 | 4a | The host-side steps that make a standby from a copy, rebuild it and drop its slot, and their lab | built |
 | 4b | Create, check, rebuild and remove a standby: capabilities, the supervised copy, operations and plans | planned |

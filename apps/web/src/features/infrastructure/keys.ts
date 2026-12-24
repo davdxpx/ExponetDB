@@ -34,6 +34,7 @@ export const infraKeys = {
   cluster: (id: string) => ['infrastructure', 'clusters', id] as const,
   databases: (id: string) => ['infrastructure', 'clusters', id, 'databases'] as const,
   endpoints: (id: string) => ['infrastructure', 'clusters', id, 'endpoints'] as const,
+  replication: (id: string) => ['infrastructure', 'clusters', id, 'replication'] as const,
   bootstrap: (id: string) => ['infrastructure', 'clusters', id, 'bootstrap-sql'] as const,
   retirement: (kind: 'server' | 'cluster', id: string) =>
     ['infrastructure', `${kind}s`, id, 'retirement'] as const,
@@ -170,6 +171,17 @@ export function clusterDatabasesQuery(client: ApiClient, clusterId: string) {
       client.operation('listClusterDatabases', { params: { clusterId }, signal }),
     enabled: isClusterId(clusterId),
     refetchInterval: poll(INFRA_POLL_MS),
+  })
+}
+
+/** The servers of the cluster side by side; read as often as nodes, so an answer shows soon. */
+export function clusterReplicationQuery(client: ApiClient, clusterId: string) {
+  return queryOptions({
+    queryKey: infraKeys.replication(clusterId),
+    queryFn: ({ signal }) =>
+      client.operation('getClusterReplication', { params: { clusterId }, signal }),
+    enabled: isClusterId(clusterId),
+    refetchInterval: poll(NODE_POLL_MS),
   })
 }
 

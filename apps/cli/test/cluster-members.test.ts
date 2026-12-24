@@ -76,3 +76,86 @@ describe('cluster members', () => {
     expect((await api.cli(['cluster', 'member-add', CLS])).code).toBe(2)
   })
 })
+
+describe('cluster replication', () => {
+  const side = (over: object) => ({
+    serverId: SRV,
+    readable: true,
+    serverName: 'first host',
+    heldAs: 'primary',
+    nodeId: ulid('nod', 4),
+    state: 'not_checked',
+    observation: null,
+    ...over,
+  })
+  const said = (over: object) => ({
+    observedAt: T,
+    role: 'standby',
+    timeline: 3,
+    positionLsn: '0/5000000',
+    replayPaused: false,
+    lagBytes: null,
+    lagMilliseconds: null,
+    ...over,
+  })
+  const show = async (servers: object[]) => {
+    api.on(
+      'GET',
+      `/clusters/${CLS}/replication`,
+      ok('getClusterReplication', { clusterId: CLS, servers, truncated: false } as never),
+    )
+    const r = await api.cli(['cluster', 'replication', CLS])
+    expect(r.code, r.stderr).toBe(0)
+    return r.stdout
+  }
+  const row = (text: string, name: string) =>
+    text.split('\n').find((line) => line.includes(name)) ?? ''
+
+  it('shows both servers, and an unknown lag never as 0', async () => {
+    const text = await show([
+      side({ state: 'primary', observation: said({ role: 'primary' }) }),
+      side({
+        serverName: 'second host',
+        heldAs: 'member',
+        state: 'streaming',
+        observation: said({ lagBytes: 2048, lagMilliseconds: 1500 }),
+      }),
+      side({
+        serverName: 'third host',
+        heldAs: 'member',
+        state: 'not_streaming',
+        observation: said({}),
+      }),
+    ])
+    expect(row(text, 'second host')).toMatch(
+      /standby\s+streaming\s+2\.0 KiB, 1\.5s\s+3\s+0\/5000000/,
+    )
+    expect(row(text, 'third host')).toMatch(/not_streaming\s+unknown\s+3/)
+    expect(text).toContain('--capability replication.inspect@1')
+  })
+
+  it('shows a paused replay, another timeline, and a server the caller may not read', async () => {
+    const text = await show([
+      side({ state: 'primary', observation: said({ role: 'primary' }) }),
+      side({
+        readable: false,
+        serverName: null,
+        nodeId: null,
+        heldAs: 'member',
+        state: 'other_timeline',
+        observation: said({ timeline: 2, replayPaused: true }),
+      }),
+    ])
+    expect(row(text, '(not visible)')).toMatch(/other_timeline, replay paused\s+unknown\s+2/)
+    expect(text).not.toContain('no node agent')
+  })
+
+  it('says it when a standby on record calls itself a primary', async () => {
+    const text = await show([
+      side({ heldAs: 'member', state: 'unexpected_role', observation: said({ role: 'primary' }) }),
+      side({ serverName: 'silent host', nodeId: null }),
+    ])
+    expect(row(text, 'first host')).toContain('unexpected_role: says primary')
+    expect(row(text, 'silent host')).toContain('no node agent')
+  })
+})

@@ -27,7 +27,8 @@ import { ServerFacts } from './servers-page.tsx'
 
 /**
  * `/infrastructure/servers/<srv_…>`: how the server is doing
- * (`server-answer.tsx`), then the clusters and nodes registered on it (from
+ * (`server-answer.tsx`), then the clusters it holds, as their server or with a
+ * standby (`memberOf`), and the nodes registered on it (from
  * the node and cluster lists), its facts (`GET /servers/{id}`) and its
  * enrollment: "Plan enrollment" and the tokens the person may reveal.
  * An id outside the grammar, or a server the person cannot see, is "page not
@@ -94,7 +95,9 @@ function ServerDetail({ serverId }: { readonly serverId: string }): ReactNode {
           busy={clusters.isFetching}
           headingLevel={3}
           empty={{
-            isEmpty: (v) => v.items.every((cluster) => cluster.serverId !== serverId),
+            isEmpty: (v) =>
+              v.items.every((cluster) => cluster.serverId !== serverId) &&
+              (value?.memberOf ?? []).length === 0,
             content: (
               <p className="text-sm text-foreground-light">{t('infra.server.clusters.none')}</p>
             ),
@@ -114,6 +117,18 @@ function ServerDetail({ serverId }: { readonly serverId: string }): ReactNode {
                     {cluster.derivedTier === null ? null : <TierChip tier={cluster.derivedTier} />}
                   </li>
                 ))}
+              {(value?.memberOf ?? []).map((id) => (
+                <li key={id} className="flex flex-wrap items-center gap-3 text-sm">
+                  <ClusterLink
+                    cluster={
+                      v.items.find((cluster) => cluster.id === id) ?? { id, displayName: id }
+                    }
+                  />
+                  <span className="text-foreground-light">
+                    {t('infra.server.clusters.standby')}
+                  </span>
+                </li>
+              ))}
             </ul>
           )}
         />

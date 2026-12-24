@@ -77,6 +77,7 @@ exit codes are in [`README.md`](./README.md).
 | [`cluster declare-tier`](#cluster-declare-tier) | remote | plan | Plan declaring the tier a cluster is meant for (OD-22): prod makes every database registered on it need production authority; nonprod leaves it to the environment. |
 | [`cluster adopt-agent`](#cluster-adopt-agent) | remote | plan | Plan handing an external cluster to the node agent of its server (one way). |
 | [`cluster members`](#cluster-members) | remote | read | List the servers that hold a standby of a cluster. |
+| [`cluster replication`](#cluster-replication) | remote | read | Show the servers of a cluster side by side: the primary and the standbys. |
 | [`cluster member-add`](#cluster-member-add) | remote | plan | Plan making a server that holds a standby a member of a cluster. |
 | [`cluster member-remove`](#cluster-member-remove) | remote | plan | Plan removing a member of a cluster. |
 | [`cluster declare-memory-limit`](#cluster-declare-memory-limit) | remote | plan | Plan declaring whether a cluster’s PostgreSQL runs under a memory limit (OD-68): without cgroup or overcommit, agents read no rows of its targets and people are warned. |
@@ -1360,6 +1361,22 @@ exponetdb cluster members <cluster>
 ```
 
 Runs: against the server; effect: read; action: `cluster.member.list`; scopes: `registry.manage`; output: `ClusterMemberList`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `cluster` (required) | A cluster id. |
+
+### cluster replication
+
+Show the servers of a cluster side by side: the primary and the standbys.
+
+ROLE is what ExponetDB has on record; ANSWER, BEHIND, TIMELINE and POSITION are what the node of the server said at the time in CHECKED (replication.inspect@1), not what is true now. BEHIND is measured against the server the standby receives from. streaming does not prove that this is the primary; other_timeline: it is on another timeline than the primary last named, so one answer is old or it follows another server. unexpected_role: the server said it is a primary where a standby is on record, or the other way round. The command asks no server; ask one with exponetdb node inspect.
+
+```text
+exponetdb cluster replication <cluster>
+```
+
+Runs: against the server; effect: read; action: `cluster.replication.get`; scopes: `nodes.read`; output: `ClusterReplication`.
 
 | Argument or flag | Meaning |
 |---|---|

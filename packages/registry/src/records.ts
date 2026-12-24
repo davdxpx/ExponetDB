@@ -136,6 +136,8 @@ export interface ServerRecord {
   /** `retired`: the record left the registry by an operation (final, registry.md §4.4). */
   readonly state: 'active' | 'retired'
   readonly retiredAt: string | null
+  /** The clusters of which it is a live member (ADR-0043 §1). */
+  readonly memberOf: readonly string[]
 }
 
 export function serverFrom(row: Row): ServerRecord {
@@ -147,6 +149,7 @@ export function serverFrom(row: Row): ServerRecord {
     derivedTier: tierOf(row.textOrNull('derived_tier')),
     state: oneOf(['active', 'retired'] as const, row.text('state')),
     retiredAt: row.textOrNull('retired_at'),
+    memberOf: row.textArray('member_of'),
   }
 }
 

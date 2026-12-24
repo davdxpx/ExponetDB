@@ -200,6 +200,7 @@ import {
   ClusterMemberViewSchema,
   ClusterMemoryLimitRequestSchema,
   ClusterRegisterRequestSchema,
+  ClusterReplicationSchema,
   ClusterRetireRequestSchema,
   CredentialHandOverSchema,
   CredentialSubmissionSchema,
@@ -2455,6 +2456,17 @@ export const REGISTRY_ROUTES = [
       status: 200,
       schema: z.object({ items: z.array(ClusterMemberViewSchema), truncated: z.boolean() }),
     },
+    errors: ['NOT_FOUND'],
+  },
+  {
+    operationId: 'getClusterReplication',
+    method: 'get',
+    path: '/clusters/{clusterId}/replication',
+    summary:
+      "The servers of the cluster side by side (ADR-0043): the primary and the members, with each one's last answer to replication.inspect@1 and its time. POST /nodes/{nodeId}/inspections asks a node again.",
+    action: 'cluster.replication.get',
+    pathParams: z.strictObject({ clusterId: ClusterIdSchema }),
+    response: { status: 200, schema: ClusterReplicationSchema },
     errors: ['NOT_FOUND'],
   },
   {

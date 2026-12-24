@@ -1285,6 +1285,39 @@
       "wave": "4"
     },
     {
+      "basis": "ADR-0043 §1 (registry.md §4.6): the tier of a second server follows the data it holds",
+      "class": {
+        "class": "read",
+        "kind": "fixed"
+      },
+      "clientKinds": [
+        "web",
+        "cli",
+        "mcp",
+        "ci"
+      ],
+      "effect": "read",
+      "exclusivity": [],
+      "humanOnly": false,
+      "id": "cluster.replication.get",
+      "mechanism": "none",
+      "operationKind": false,
+      "permission": {
+        "kind": "fixed",
+        "permission": "nodes.read"
+      },
+      "reauthentication": false,
+      "scope": {
+        "kind": "fixed",
+        "scope": "nodes.read"
+      },
+      "subject": "cluster",
+      "tierSemantics": "none",
+      "title": "Get what the servers of a cluster last said of their replication",
+      "verification": "none",
+      "wave": "9"
+    },
+    {
       "basis": "registry.md §4.4",
       "class": {
         "class": "read",
