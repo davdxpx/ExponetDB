@@ -302,7 +302,7 @@ a guard changed by a function noticed, forged statements refused).
 | `pg_trgm` | REOSA search indexes | trusted extension |
 | `pg_stat_statements` | performance views | requires `shared_preload_libraries` → configuration change + **restart**; enabling it on `db-01` is a planned node operation. **[OBSERVED]** REOSA's migrations never create it, but the hosted provider has it enabled: REOSA's performance measurements read it on `reosa-production`, cumulative since 2026-07-02 (`REOSA/reosa-docs/09-operations/build-performance.md`). A move to `db-01` must enable it there to keep that visibility. |
 | `amcheck` | restore drills (index/heap checks) | installed in drill clusters only |
-| `dblink`, `postgres_fdw` | a security concern for read paths (a separate read-write session or a remote call) | presence checked; reader and verifier must not have `EXECUTE` |
+| `dblink`, `postgres_fdw` | a security concern for read paths (a separate read-write session or a remote call) | a data read may not call them (function allowlist); a verification run is refused while the verifier may execute one |
 
 ## 9. Testing support
 
