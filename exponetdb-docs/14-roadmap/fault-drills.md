@@ -15,9 +15,9 @@ All drills run in throwaway containers or on throwaway test runners, never on a 
 
 ## 1. How the drills work
 
-- **The program is real.** The drills of the Control Plane start the worker as an operating-system
-  process of its own, so it can be killed, frozen or given a wrong clock. What is shown comes from the
-  REST API with the real authorization.
+- **The program is real.** The drills of the Control Plane start the worker, and one file `serve`, as an
+  operating-system process of its own, so it can be killed, frozen or given a wrong clock. What is
+  shown comes from the REST API with the real authorization.
 - **The databases are real** (PostgreSQL 17). A crash kills the server process, a full disk is a small
   file system filled to the last byte.
 - **The network is a proxy** in front of the database. It can cut, silence or refuse a connection,
@@ -241,12 +241,27 @@ work, and has forgotten no job, no nonce and no effect.
 | 67 | An update with a report that was never sent | `the new agent takes over a statement the released one stored and did not send` |
 | 68 | The way back after the change, before its report | `the released agent takes over a change the new one made and did not report` |
 
+### The part of ExponetDB that takes the requests
+
+File: `apps/server/test/drills/requests.drill.test.ts`
+
+`serve` dies or is replaced while it answers a person, who then does not know whether the request
+counted. The next `serve` must show what is true, and the same request sent again must do no harm.
+
+| No. | Fault | Drill |
+|---|---|---|
+| 69 | It dies before a change is accepted | `dies before a change is accepted: nothing runs, and the same request starts it once` |
+| 70 | It dies after a change was accepted, the answer is lost | `dies after a change was accepted, before it said so: the change runs once, and the same request finds it` |
+| 71 | It dies before a cancellation counts | `dies before a cancellation counts: the change is still waiting, and runs` |
+| 72 | It dies after a cancellation counted, the answer is lost | `dies after a cancellation counted, before it said so: nothing runs, and it shows as canceled` |
+| 73 | It is stopped for an update in the middle of a request | `is stopped for an update while it accepts a change: the request still gets its answer` |
+
 ## 3. Running them
 
 ```bash
 # The servers of the integration tests first (local-development.md). The server drills crash and fill
 # their containers, so nothing else may use them meanwhile.
-bun run --cwd apps/server test:drills                  # all, about 17 minutes
+bun run --cwd apps/server test:drills                  # all, about 20 minutes
 bun run --cwd apps/server test:drills connection       # one file
 
 # Backup storage: root, PostgreSQL 17, pgBackRest 2.59.3 or newer.
