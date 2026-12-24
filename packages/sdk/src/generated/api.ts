@@ -2295,6 +2295,7 @@ export type MigrationStream = {
   readonly bundles: ReadonlyArray<{
     readonly checksum: string
     readonly dependsOn: readonly string[]
+    readonly discardedAt?: string
     readonly migrationId: string
     readonly name: string
     readonly revision: number
@@ -2349,6 +2350,7 @@ export type MigrationStreamCell = {
   readonly verification: ({
     readonly status: VerificationStatus
     readonly verifiedAt: string | null
+    readonly via?: string
   }) | null
 }
 

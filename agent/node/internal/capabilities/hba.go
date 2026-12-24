@@ -379,6 +379,22 @@ func prolonged(ctx context.Context, more time.Duration) (context.Context, func()
 	return out, func() { stop(); cancel() }
 }
 
+// reloadHba has PostgreSQL load a pg_hba.conf that nothing has checked. One with
+// errors or without any rule it refuses, and keeps the rules it had.
+func reloadHba(ctx context.Context, c *pgwire.Conn) error {
+	if err := reload(ctx, c); err != nil {
+		return err
+	}
+	rows, err := c.Query(ctx, `SELECT count(*) > 0 AND count(error) = 0 AS taken FROM pg_catalog.pg_hba_file_rules`)
+	if err != nil {
+		return err
+	}
+	if !rows.Each()[0].Bool("taken") {
+		return errors.New("it has errors or no rules")
+	}
+	return nil
+}
+
 // Run writes the managed block through the helper, checks the written file
 // before PostgreSQL loads it (parse errors, ExponetDB's own access still
 // accepted with its method), puts the previous file back and fails when
@@ -412,18 +428,18 @@ func (p hbaApply) Run(ctx context.Context, job *verify.Job, run *agent.Run) (can
 		return nil, err
 	}
 	defer loader.Close()
-	load := func(ctx context.Context) error {
-		err := reload(ctx, loader)
+	onLoader := func(ctx context.Context, do func(context.Context, *pgwire.Conn) error) error {
+		err := do(ctx, loader)
 		if err == nil || errors.Is(err, errNotLoaded) || ctx.Err() != nil {
 			return err
 		}
-		// The session broke.
+		// The session may have broken.
 		fresh, ferr := p.env.connect(ctx, in, "")
 		if ferr != nil {
 			return err
 		}
 		defer fresh.Close()
-		return reload(ctx, fresh)
+		return do(ctx, fresh)
 	}
 	if err := p.env.beginWithHelper(ctx, run); err != nil {
 		return nil, err
@@ -431,6 +447,8 @@ func (p hbaApply) Run(ctx context.Context, job *verify.Job, run *agent.Run) (can
 	// undo puts the previous file back and says so after reason. inEffect:
 	// PostgreSQL may work with the new rules already, so it loads the file again.
 	undo := func(reason error, inEffect bool) (canon.Object, error) {
+		// Without its end in the statement the file may be back or not.
+		_ = run.Step("restore", "running", nil)
 		_, err := p.env.Helper.Call(longer, helperproto.OpHbaRestore, job.Envelope)
 		said := "; the previous pg_hba.conf was restored"
 		var refusal *helperproto.ErrorBody
@@ -443,10 +461,14 @@ func (p hbaApply) Run(ctx context.Context, job *verify.Job, run *agent.Run) (can
 			}
 			said = "; and the previous pg_hba.conf could not be restored: " + err.Error()
 		}
-		// It may be back although the helper failed or did not answer.
+		// It may be back although the helper failed or did not answer. Only a
+		// reload journaled after the restore tells the Control Plane that
+		// PostgreSQL works with the previous rules (HbaApplyKind.hostState).
 		if inEffect {
-			if err := load(longer); err != nil {
+			if err := onLoader(longer, reloadHba); err != nil {
 				said += "; it is not confirmed that PostgreSQL loaded pg_hba.conf again: " + err.Error()
+			} else {
+				_ = step(run, StepReload)
 			}
 		}
 		return nil, fmt.Errorf("%w%s", reason, said)
@@ -495,7 +517,7 @@ func (p hbaApply) Run(ctx context.Context, job *verify.Job, run *agent.Run) (can
 	if err := step(run, "check_rules"); err != nil {
 		return restore(err)
 	}
-	if err := load(loading); err != nil {
+	if err := onLoader(loading, reload); err != nil {
 		return undo(err, true)
 	}
 	if err := step(run, "reload"); err != nil {

@@ -637,6 +637,23 @@ func TestHbaIsTakenBackWhenTheJobIsCutOff(t *testing.T) {
 				t.Fatalf("%s: %v", name, err)
 			}
 		}
+		// What the Control Plane reads: once PostgreSQL may have loaded the rules,
+		// only a reload after the restore says that it has the previous ones.
+		journaled := func() string {
+			names := ""
+			for _, s := range h.steps {
+				if s.State == "succeeded" {
+					names += " " + s.Name
+				}
+			}
+			return strings.TrimPrefix(names, " check")
+		}
+		mustJournal := func(name, want string) {
+			t.Helper()
+			if got := journaled(); got != want {
+				t.Fatalf("%s: journaled%s, want%s", name, got, want)
+			}
+		}
 		for _, at := range []string{"write_file", "check_rules", "reload"} {
 			mustBeBack("cut off at "+at, apply("", func(name, state string, cutOff func()) error {
 				if name == at && state == "succeeded" {
@@ -644,6 +661,12 @@ func TestHbaIsTakenBackWhenTheJobIsCutOff(t *testing.T) {
 				}
 				return nil
 			}))
+			// Loading has its own little time, so it still happens after check_rules.
+			want := " write_file check_rules reload restore reload"
+			if at == "write_file" {
+				want = " write_file restore"
+			}
+			mustJournal("cut off at "+at, want)
 		}
 		for _, at := range []string{"write_file", "check_rules", "reload"} {
 			full := errors.New("the journal is full")
@@ -658,6 +681,7 @@ func TestHbaIsTakenBackWhenTheJobIsCutOff(t *testing.T) {
 			}
 		}
 		lost := apply(helperproto.OpHbaWrite, nil)
+		mustJournal("the answer was lost", " restore")
 		if mustBeBack("the answer was lost", lost); !strings.HasPrefix(lost.Error(), "helper unavailable") {
 			t.Fatal(lost)
 		}
@@ -671,6 +695,9 @@ func TestHbaIsTakenBackWhenTheJobIsCutOff(t *testing.T) {
 			})
 			if err != nil {
 				mustBeBack("cut off in between", err)
+				if got := journaled(); strings.Contains(got, " check_rules") && !strings.HasSuffix(got, " restore reload") {
+					t.Fatalf("cut off in between: journaled%s", got)
+				}
 				continue
 			}
 			writeFileAs(h, h.in.HbaFile, original) // it was faster
@@ -691,6 +718,18 @@ func TestHbaIsTakenBackWhenTheJobIsCutOff(t *testing.T) {
 			!strings.Contains(err.Error(), "the previous pg_hba.conf was restored; it is not confirmed") {
 			t.Fatalf("not confirmed: %v", err)
 		}
+		mustJournal("not confirmed", " write_file check_rules restore")
+		// The answer to the restore is lost: the reload does not follow a known restore.
+		err = apply(helperproto.OpHbaRestore, func(name, _ string, cutOff func()) error {
+			if name == "check_rules" {
+				cutOff()
+			}
+			return nil
+		})
+		if now, _, _ := readFileAs(h, h.in.HbaFile); !bytes.Equal(now, original) || loaded() || err == nil {
+			t.Fatalf("the restore was not heard: %v", err)
+		}
+		mustJournal("the restore was not heard", " write_file check_rules reload reload")
 		// The sessions break before the reload: the checked rules are still loaded.
 		if err := apply("", func(name, _ string, _ func()) error {
 			if name == "check_rules" {
@@ -708,6 +747,63 @@ func TestHbaIsTakenBackWhenTheJobIsCutOff(t *testing.T) {
 		if !loaded() {
 			t.Fatal("the rule is not in effect")
 		}
+		// The previous file has an error, for example a block edited by hand: PostgreSQL
+		// refuses it and keeps the new rules, so nothing says that they are gone.
+		broken, _, _ := readFileAs(h, h.in.HbaFile)
+		block, err := pgfiles.FindBlock(broken)
+		if err != nil {
+			t.Fatal(err)
+		}
+		edited := bytes.Replace(broken[block.Start:block.End], []byte("scram-sha-256"), []byte("no-such-method"), 1)
+		broken = append(append(append([]byte{}, broken[:block.Start]...), edited...), broken[block.End:]...)
+		writeFileAs(h, h.in.HbaFile, broken)
+		var fresh canon.Object
+		for _, m := range args {
+			if m.Name == "expectedFileDigest" {
+				m.Value = canon.String(text(h.must("postgres.hba.inspect@2", obj("cluster", cl)), "fileDigest"))
+			}
+			fresh = append(fresh, m)
+		}
+		args = fresh
+		err = apply("", func(name, _ string, cutOff func()) error {
+			if name == "reload" {
+				cutOff()
+			}
+			return nil
+		})
+		if now, _, _ := readFileAs(h, h.in.HbaFile); !bytes.Equal(now, broken) || !loaded() || err == nil ||
+			!strings.Contains(err.Error(), "it is not confirmed that PostgreSQL loaded pg_hba.conf again: it has errors or no rules") {
+			t.Fatalf("a previous file with an error: %v", err)
+		}
+		mustJournal("a previous file with an error", " write_file check_rules reload restore")
+		// The same with a file of comments only.
+		writeFileAs(h, h.in.HbaFile, original)
+		h.sql(`SELECT pg_catalog.pg_reload_conf()`)
+		for i, m := range args {
+			if m.Name == "managedRules" {
+				rules := m.Value.(canon.Array)
+				own := obj("type", "local", "database", canon.Array{canon.String("all")}, "user", canon.Array{canon.String("exponetdb_node")},
+					"address", nil, "method", "peer", "map", "exponetdb")
+				args[i].Value = append(append(canon.Array{}, rules...), own)
+			}
+		}
+		noRules := []byte("# none\n")
+		writeFileAs(h, h.in.HbaFile, noRules)
+		for i, m := range args {
+			if m.Name == "expectedFileDigest" {
+				args[i].Value = canon.String(text(h.must("postgres.hba.inspect@2", obj("cluster", cl)), "fileDigest"))
+			}
+		}
+		err = apply("", func(name, _ string, cutOff func()) error {
+			if name == "reload" {
+				cutOff()
+			}
+			return nil
+		})
+		if now, _, _ := readFileAs(h, h.in.HbaFile); !bytes.Equal(now, noRules) || !loaded() || err == nil {
+			t.Fatalf("a previous file without rules: %v", err)
+		}
+		mustJournal("a previous file without rules", " write_file check_rules reload restore")
 	})
 }
 

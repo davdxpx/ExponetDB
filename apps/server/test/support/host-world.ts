@@ -609,9 +609,16 @@ export class HostWorld {
   }
 
   /** Arms the helper's failure seam once (root-owned). */
-  async injectHelper(op: string, point: string, action: 'crash' | 'hold') {
+  async injectHelper(
+    op: string,
+    point: string,
+    action: 'crash' | 'hold',
+    then?: { op: string; point: string },
+  ) {
     const node = this.requireNode()
-    await writeFile(node.helperFaults, `${op} ${point} ${action}\n`, { mode: 0o600 })
+    // `then`: a second crash, once the first one happened.
+    const next = then === undefined ? '' : `${then.op} ${then.point} crash\n`
+    await writeFile(node.helperFaults, `${op} ${point} ${action}\n${next}`, { mode: 0o600 })
   }
 
   /** A point in the logs: `logs(mark)` returns only what was written after it. */

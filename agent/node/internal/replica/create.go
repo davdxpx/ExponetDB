@@ -618,7 +618,7 @@ func (m *Member) DropSlot(ctx context.Context, epoch int64, slot string) error {
 		return ErrSuperseded
 	}
 	// From here on an order to create a slot that is still on its way is late.
-	if err := m.closeSlots(epoch); err != nil {
+	if err := m.close(slotsSuffix, epoch); err != nil {
 		return err
 	}
 	c, err := m.standing(ctx)
@@ -634,10 +634,17 @@ func (m *Member) DropSlot(ctx context.Context, epoch int64, slot string) error {
 	return dropSlots(ctx, c, slot)
 }
 
-// The epoch of the last DropSlot lies beside the epoch file: building a standby
-// is no step of the primary's own, so its record does not know of it.
-func (m *Member) slotsClosed() (int64, error) {
-	dir, name, err := m.slotsFile()
+// Beside the epoch file lie two numbers that only grow, for what is no step of the
+// member's own, so that its record does not know of it: the epoch of the last
+// DropSlot, and the newest copy that was removed (Major.Discard). An order that is
+// not later than the number comes too late.
+const (
+	slotsSuffix  = ".slots"
+	copiesSuffix = ".copies"
+)
+
+func (m *Member) closed(suffix string) (int64, error) {
+	dir, name, err := m.beside(suffix)
 	if err != nil {
 		return 0, err
 	}
@@ -651,17 +658,17 @@ func (m *Member) slotsClosed() (int64, error) {
 	}
 	epoch, err := strconv.ParseInt(string(content), 10, 64)
 	if err != nil {
-		return 0, errors.New("replica: the slot file is damaged")
+		return 0, fmt.Errorf("replica: the file %s is damaged", name)
 	}
 	return epoch, nil
 }
 
-func (m *Member) closeSlots(epoch int64) error {
-	last, err := m.slotsClosed()
+func (m *Member) close(suffix string, epoch int64) error {
+	last, err := m.closed(suffix)
 	if err != nil || last >= epoch {
 		return err
 	}
-	dir, name, err := m.slotsFile()
+	dir, name, err := m.beside(suffix)
 	if err != nil {
 		return err
 	}
@@ -669,13 +676,11 @@ func (m *Member) closeSlots(epoch int64) error {
 	return dir.Install(name, []byte(strconv.FormatInt(epoch, 10)), fsafe.Owner{UID: os.Geteuid(), GID: os.Getegid(), Mode: 0o600})
 }
 
-const slotsSuffix = ".slots"
-
-func (m *Member) slotsFile() (*fsafe.Dir, string, error) {
+func (m *Member) beside(suffix string) (*fsafe.Dir, string, error) {
 	path, name, err := fsafe.Split(m.EpochFile)
 	if err != nil {
 		return nil, "", err
 	}
 	dir, err := fsafe.OpenDir(path)
-	return dir, name + slotsSuffix, err
+	return dir, name + suffix, err
 }
