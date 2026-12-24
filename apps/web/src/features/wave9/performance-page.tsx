@@ -16,6 +16,8 @@ import { t } from '../../lib/i18n/i18n.ts'
 import { toReadable } from '../../lib/query/readable.ts'
 import { LiveReadView, Observation } from '../connections/live-read.tsx'
 import { DiagnosticsFrame } from '../connections/page-frame.tsx'
+import { rowsListHref } from '../schema/search.ts'
+import { TableLink } from '../schema/table-link.tsx'
 import { nounPhrase } from '../target/phrases.ts'
 import { useTargetScope } from '../target/scope.tsx'
 import { useTargetHref } from '../target-ops/links.ts'
@@ -480,6 +482,17 @@ function TablesView({ stats }: { readonly stats: TableStats }): ReactNode {
   )
 }
 
+/** The answer does not say whether the name is a table or a materialized view, so the link narrows the list. */
+function StatsTable(props: { readonly schema: string; readonly table: string }): ReactNode {
+  const { target } = useTargetScope()
+  return (
+    <TableLink
+      name={`${props.schema}.${props.table}`}
+      href={rowsListHref(target, props.schema, props.table)}
+    />
+  )
+}
+
 function TableList({ stats }: { readonly stats: TableStats }): ReactNode {
   return (
     <div className="flex min-w-0 flex-col gap-2">
@@ -520,7 +533,7 @@ function TableList({ stats }: { readonly stats: TableStats }): ReactNode {
               { name: t('wave9.tables.column.xid'), value: formatCount(table.xidAge) },
             ]}
           >
-            <TableName schema={table.schema} name={table.name} />
+            <StatsTable schema={table.schema} table={table.name} />
             <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-foreground-light">
               <Maintained
                 label={t('wave9.tables.vacuum')}
@@ -538,16 +551,6 @@ function TableList({ stats }: { readonly stats: TableStats }): ReactNode {
         <p className="m-0 text-xs text-foreground-light">{t('wave9.tables.bloat.method')}</p>
       )}
     </div>
-  )
-}
-
-function TableName(props: { readonly schema: string; readonly name: string }): ReactNode {
-  return (
-    <span>
-      <UntrustedName name={props.schema} mono />
-      <span className="text-foreground-lighter">.</span>
-      <UntrustedName name={props.name} mono />
-    </span>
   )
 }
 
@@ -598,7 +601,7 @@ function IndexList({
           >
             <UntrustedName name={index.name} mono />
             <span className="text-xs text-foreground-light">
-              {t('wave9.tables.on')} <TableName schema={index.schema} name={index.table} />
+              {t('wave9.tables.on')} <StatsTable schema={index.schema} table={index.table} />
             </span>
             <IndexMarkers index={index} statsSince={statsSince} />
           </StatRow>
