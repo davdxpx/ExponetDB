@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom/vitest'
-import { cleanup, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { axeViolations } from '../../../../packages/ui/test/support/axe.ts'
@@ -10,6 +10,7 @@ import {
   DiagnosticsWorld,
   lockGraph,
   mountDiagnostics,
+  openRow,
   project,
   SECRET_TEXT,
   session,
@@ -82,16 +83,24 @@ describe('the sessions', () => {
     expect(roleGroups[0]).toHaveTextContent('app_rw')
     expect(roleGroups[1]).toHaveTextContent('reporting')
     expect(document.querySelectorAll('[data-application-group]')).toHaveLength(3)
-    const state = (pid: number) => document.querySelector(`tr[data-pid="${pid}"]`)
+    const state = (pid: number) =>
+      document.querySelector(`li[id^="session-row"][data-pid="${pid}"]`)
     expect(state(11)).toHaveAttribute('data-state-kind', 'active')
     expect(state(12)).toHaveAttribute('data-state-kind', 'idle')
     expect(state(13)).toHaveAttribute('data-state-kind', 'idle_in_transaction')
     expect(state(14)).toHaveAttribute('data-state-kind', 'waiting')
     expect(state(15)).toHaveAttribute('data-state-kind', 'other')
     // The duration of an idle-in-transaction session and of its transaction.
+    expect(state(13)).toHaveTextContent('Idle in transaction for 2 min 5 s')
+    const user = userEvent.setup()
+    await openRow(user, 13)
     expect(state(13)).toHaveTextContent('In this state for 2 min 5 s')
     expect(state(13)).toHaveTextContent('Transaction open for 1 h 2 min')
+    // One row is open at a time.
+    await openRow(user, 11)
+    expect(state(13)).not.toHaveTextContent('Transaction open')
     expect(state(11)).toHaveTextContent('Query running for 4 s')
+    await openRow(user, 14)
     expect(state(14)).toHaveTextContent('Lock: transactionid')
     expect(roleGroups[1]).toHaveTextContent('No application name')
     // A state the page does not know is shown by its own word, never as idle.
@@ -121,12 +130,12 @@ describe('the sessions', () => {
     mountDiagnostics(PATH, w)
     await sessionsSection()
     await waitFor(() =>
-      expect(document.querySelector('tr[data-pid="202"]')).toHaveTextContent(
+      expect(document.querySelector('li[id^="session-row"][data-pid="202"]')).toHaveTextContent(
         'Blocked by process 101',
       ),
     )
-    expect(document.querySelector('tr[data-pid="101"]')).toHaveTextContent(
-      'Blocks 1 other sessions',
+    expect(document.querySelector('li[id^="session-row"][data-pid="101"]')).toHaveTextContent(
+      'Blocks 1 other session',
     )
   })
 
@@ -164,10 +173,92 @@ describe('the sessions', () => {
     ])
     mountDiagnostics(PATH, w)
     await sessionsSection()
+    await openRow(userEvent.setup())
     expect(
       await screen.findByRole('button', { name: /Show all \(2,007 characters\)/ }),
     ).toBeInTheDocument()
     expect(screen.getByText('The server cut this statement.')).toBeInTheDocument()
+  })
+})
+
+describe('a pool of idle sessions', () => {
+  const pids = () =>
+    [...document.querySelectorAll('li[id^="session-row"]')].map((row) =>
+      row.getAttribute('data-pid'),
+    )
+  function pool(): DiagnosticsWorld {
+    const w = world()
+    w.sessions = sessionList([
+      session({ pid: 1, state: 'active' }),
+      ...[2, 3, 4, 5].map((pid) => session({ pid, state: 'idle' })),
+    ])
+    return w
+  }
+
+  it('stands behind one line that says how many they are', async () => {
+    mountDiagnostics(PATH, pool())
+    const line = await screen.findByText('4 idle sessions')
+    expect(line).toHaveAttribute('aria-expanded', 'false')
+    expect(pids()).toEqual(['1'])
+    await userEvent.click(line)
+    expect(line).toHaveAttribute('aria-expanded', 'true')
+    expect(pids()).toEqual(['1', '2', '3', '4', '5'])
+    expect(await axeViolations(document.body)).toEqual([])
+  })
+
+  it('never hides an idle session that others wait for', async () => {
+    const w = pool()
+    w.sessions = sessionList([...(w.sessions?.sessions ?? []), session({ pid: 6, state: 'idle' })])
+    w.locks = lockGraph([wait({ waitingPid: 1, blockingPids: [6] })])
+    mountDiagnostics(PATH, w)
+    await screen.findByText('4 idle sessions')
+    await waitFor(() => expect(pids()).toEqual(['1', '6']))
+  })
+
+  it('keeps an open row and the focus in it when its session turns idle, and when it is closed', async () => {
+    const w = pool()
+    mountDiagnostics(PATH, w)
+    await screen.findByText('4 idle sessions')
+    const button = screen.getByRole('button', { name: /Details of process 1$/ })
+    await userEvent.click(button)
+    w.sessions = sessionList([1, 2, 3, 4, 5].map((pid) => session({ pid, state: 'idle' })))
+    fireEvent.click(screen.getByText('Refresh'))
+    await screen.findByText('5 idle sessions')
+    expect(pids()).toEqual(['1'])
+    expect(button).toHaveAttribute('aria-expanded', 'true')
+    await userEvent.click(button)
+    expect(button).toHaveAttribute('aria-expanded', 'false')
+    expect(button).toHaveFocus()
+  })
+
+  it.each([
+    [
+      'failed',
+      (w: DiagnosticsWorld) => {
+        w.failures.set('/locks', { status: 500, code: 'INTERNAL_ERROR', message: 'No locks.' })
+      },
+    ],
+    [
+      'was cut',
+      (w: DiagnosticsWorld) => {
+        w.locks = lockGraph([], { truncated: true })
+      },
+    ],
+  ] as const)(
+    'is listed row by row when the lock graph %s: one may hold up others',
+    async (_, set) => {
+      const w = pool()
+      set(w)
+      mountDiagnostics(PATH, w)
+      await waitFor(() => expect(pids()).toHaveLength(5))
+      expect(document.querySelector('[data-idle-sessions]')).toBeNull()
+    },
+  )
+
+  it('is listed row by row when a filter asks for it', async () => {
+    mountDiagnostics(`${PATH}?state=idle`, pool())
+    await waitFor(() => expect(document.querySelectorAll('li[data-pid]')).toHaveLength(4))
+    expect(document.querySelector('[data-idle-sessions]')).toBeNull()
   })
 })
 
@@ -254,7 +345,7 @@ describe('every read state of the sessions', () => {
 })
 
 describe('cancel and terminate', () => {
-  it('are offered for a picked session, and nothing is sent before a confirmation', async () => {
+  it('are offered in the details of a session, and nothing is sent before a confirmation', async () => {
     const w = world()
     w.sessions = sessionList([
       session({
@@ -266,6 +357,8 @@ describe('cancel and terminate', () => {
     ])
     mountDiagnostics(PATH, w)
     await screen.findAllByText('shop-api')
+    expect(screen.queryByRole('button', { name: 'Terminate session' })).toBeNull()
+    await openRow(userEvent.setup(), 7)
     expect(await screen.findByRole('button', { name: 'Cancel query' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Terminate session' })).toBeInTheDocument()
     expect(screen.queryByText(/not available yet/)).toBeNull()
@@ -506,6 +599,7 @@ describe('the raw statement view', () => {
     const user = userEvent.setup()
     const w = rawWorld()
     const { router, queryClient } = mountDiagnostics(PATH, w)
+    await openRow(user)
     await user.click(await screen.findByRole('button', { name: 'View raw statement' }))
     const dialog = await screen.findByRole('dialog', { name: 'Raw statement' })
     expect(await within(dialog).findByText(SECRET_TEXT)).toBeInTheDocument()
@@ -546,6 +640,7 @@ describe('the raw statement view', () => {
   it('has no accessibility violations while the statement is shown', async () => {
     const user = userEvent.setup()
     mountDiagnostics(PATH, rawWorld())
+    await openRow(user)
     await user.click(await screen.findByRole('button', { name: 'View raw statement' }))
     const dialog = await screen.findByRole('dialog', { name: 'Raw statement' })
     await within(dialog).findByText(SECRET_TEXT)
@@ -558,6 +653,7 @@ describe('the raw statement view', () => {
     if (w.raw === undefined) throw new Error('raw')
     w.raw = { ...w.raw, text: `select '<script>x</script>'${BIDI}${ZWSP}${TAG}` }
     mountDiagnostics(PATH, w)
+    await openRow(user)
     await user.click(await screen.findByRole('button', { name: 'View raw statement' }))
     const dialog = await screen.findByRole('dialog', { name: 'Raw statement' })
     await within(dialog).findByText(/⟨U\+202E⟩/)
@@ -571,6 +667,7 @@ describe('the raw statement view', () => {
     const w = rawWorld()
     w.reauthNeeded = true
     mountDiagnostics(PATH, w)
+    await openRow(user)
     await user.click(await screen.findByRole('button', { name: 'View raw statement' }))
     const reauth = await screen.findByRole('dialog', { name: 'Confirm it is you' })
     expect(screen.queryByText(SECRET_TEXT)).toBeNull()
@@ -588,6 +685,7 @@ describe('the raw statement view', () => {
     const w = rawWorld()
     w.reauthNeeded = true
     mountDiagnostics(PATH, w)
+    await openRow(user)
     await user.click(await screen.findByRole('button', { name: 'View raw statement' }))
     const reauth = await screen.findByRole('dialog', { name: 'Confirm it is you' })
     await user.click(within(reauth).getByRole('button', { name: 'Cancel' }))
@@ -619,6 +717,7 @@ describe('the raw statement view', () => {
     const w = rawWorld()
     w.rawError = { status: 404, code: 'STATEMENT_NOT_AVAILABLE', details: { reason } }
     mountDiagnostics(PATH, w)
+    await openRow(user)
     await user.click(await screen.findByRole('button', { name: 'View raw statement' }))
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent('Statement not available')
@@ -636,6 +735,7 @@ describe('the raw statement view', () => {
     const w = rawWorld()
     w.rawError = { status: 404, code: 'STATEMENT_NOT_AVAILABLE', details: { reason: 'brand_new' } }
     mountDiagnostics(PATH, w)
+    await openRow(user)
     await user.click(await screen.findByRole('button', { name: 'View raw statement' }))
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'The statement is not available (reason STATEMENT_NOT_AVAILABLE).',
@@ -651,6 +751,7 @@ describe('the raw statement view', () => {
       message: 'Only people read raw statements.',
     }
     mountDiagnostics(PATH, w)
+    await openRow(user)
     await user.click(await screen.findByRole('button', { name: 'View raw statement' }))
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Could not read the raw statement: Only people read raw statements. (PERMISSION_DENIED)',
@@ -685,10 +786,8 @@ describe('accessibility', () => {
     ])
     w.locks = lockGraph([wait()])
     mountDiagnostics(PATH, w)
-    await screen.findByRole('table', {
-      name: /Sessions of the application shop-api Running as app_rw/,
-    })
-    await screen.findByText('Blocking tree')
+    await openRow(userEvent.setup(), 202)
+    await screen.findByRole('list', { name: 'Who blocks whom' })
     expect(await axeViolations(document.body)).toEqual([])
   })
 

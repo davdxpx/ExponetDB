@@ -31,14 +31,14 @@ import type { LockGraph, Sessions } from './queries.ts'
 /**
  * The strip above the sessions: what needs a person's attention first.
  *
- * Two groups, each card with its own truthful state (C-28) and its own
- * source and time:
+ * Two groups, each figure with its own truthful state (C-28):
  *
  * - **From the sessions and locks read now.** Computed here from the two
  *   live reads the page already makes: blocked sessions, the top blocker,
  *   the longest active query and the longest idle-in-transaction session.
  *   They are neutral numbers: the page has no limit of its own, so none of
  *   them is colored. A figure over a cut read is a lower bound and says so.
+ *   The live controls name the age of the older of the two reads.
  * - **From the latest health sample.** The conditions about connections as
  *   the server reported them, with the values it sent (slots in use,
  *   counts, the oldest age) and its severity. Only the server judges.
@@ -101,7 +101,8 @@ interface Observation {
 function ReadValue(props: {
   readonly main: Cell
   readonly note?: Cell
-  readonly meta: Observation
+  /** Left out for the live reads: the controls above the strip say when they were made. */
+  readonly meta?: Observation
 }): ReactNode {
   return (
     <>
@@ -111,15 +112,18 @@ function ReadValue(props: {
           {props.note}
         </span>
       )}
-      <span
-        className="mt-1 flex flex-wrap items-center gap-1.5 text-xs font-normal text-foreground-light"
-        data-slot="read"
-      >
-        {props.meta.source === undefined ? null : <SourceLabel source={props.meta.source} />}
-        <span>
-          {t('connections.observation')} <ObservedTime observedAt={props.meta.observedAt} seconds />
+      {props.meta === undefined ? null : (
+        <span
+          className="mt-1 flex flex-wrap items-center gap-1.5 text-xs font-normal text-foreground-light"
+          data-slot="read"
+        >
+          {props.meta.source === undefined ? null : <SourceLabel source={props.meta.source} />}
+          <span>
+            {t('connections.observation')}{' '}
+            <ObservedTime observedAt={props.meta.observedAt} seconds />
+          </span>
         </span>
-      </span>
+      )}
     </>
   )
 }
@@ -154,6 +158,18 @@ export interface AttentionStripProps {
   readonly onJump: (pid: number) => void
 }
 
+/** Figures side by side in one frame, two in a row on a phone. */
+function Figures({ children }: { readonly children: ReactNode }): ReactNode {
+  return (
+    <div className="overflow-hidden rounded-lg border border-default bg-surface-100">
+      <div className="-mr-px -mb-px grid grid-cols-2 lg:grid-cols-4">{children}</div>
+    </div>
+  )
+}
+
+/** A figure of the strip: the shared card without a frame of its own. */
+const FIGURE = 'rounded-none border-0 border-r border-b border-default bg-transparent shadow-none'
+
 export function AttentionStrip(props: AttentionStripProps): ReactNode {
   return (
     <div className="flex flex-col gap-4" data-section="attention-strip">
@@ -161,20 +177,20 @@ export function AttentionStrip(props: AttentionStripProps): ReactNode {
         <h3 className="text-xs font-medium text-foreground-light">
           {t('connections.attention.read.title')}
         </h3>
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <Figures>
           <BlockedCard locks={props.locks} />
           <TopBlockerCard locks={props.locks} listed={props.listed} onJump={props.onJump} />
           <LongestQueryCard sessions={props.sessions} listed={props.listed} onJump={props.onJump} />
           <LongestIdleCard sessions={props.sessions} listed={props.listed} onJump={props.onJump} />
-        </div>
+        </Figures>
       </div>
       <div className="flex flex-col gap-2">
         <h3 className="text-xs font-medium text-foreground-light">
           {t('connections.attention.health.title')}
         </h3>
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <Figures>
           <HealthCards health={props.health} />
-        </div>
+        </Figures>
         <p className="text-xs text-foreground-light">{t('connections.attention.health.note')}</p>
       </div>
     </div>
@@ -184,11 +200,10 @@ export function AttentionStrip(props: AttentionStripProps): ReactNode {
 // ----- from the live reads -----
 
 function BlockedCard({ locks }: { readonly locks: Readable<LockGraph> }): ReactNode {
-  const state = cardState(locks, (graph, meta) => {
+  const state = cardState(locks, (graph) => {
     const count = blockedSessionCount(graph.waits)
     return (
       <ReadValue
-        meta={meta}
         main={graph.truncated ? t('connections.card.atLeast', { value: count }) : count}
         {...(graph.truncated ? { note: t('connections.card.cutLocks') } : {})}
       />
@@ -196,6 +211,7 @@ function BlockedCard({ locks }: { readonly locks: Readable<LockGraph> }): ReactN
   })
   return (
     <MetricCard
+      className={FIGURE}
       {...state}
       label={t('connections.card.blocked')}
       help={t('connections.card.blocked.help')}
@@ -208,12 +224,11 @@ function TopBlockerCard(props: {
   readonly listed: ReadonlySet<number>
   readonly onJump: (pid: number) => void
 }): ReactNode {
-  const state = cardState(props.locks, (graph, meta) => {
+  const state = cardState(props.locks, (graph) => {
     const cut = graph.truncated ? t('connections.card.cutLocks') : undefined
     if (graph.waits.length === 0) {
       return (
         <ReadValue
-          meta={meta}
           main={t('connections.card.topBlocker.none')}
           note={t('connections.card.topBlocker.noneNote')}
         />
@@ -223,7 +238,6 @@ function TopBlockerCard(props: {
     if (summary.top === undefined) {
       return (
         <ReadValue
-          meta={meta}
           main={t('connections.card.topBlocker.cycle')}
           note={[t('connections.card.topBlocker.cycleNote'), cut].filter(Boolean).join(' ')}
         />
@@ -232,7 +246,6 @@ function TopBlockerCard(props: {
     const { pid, blocked } = summary.top
     return (
       <ReadValue
-        meta={meta}
         main={t('connections.card.process', { pid })}
         note={
           <>
@@ -247,6 +260,7 @@ function TopBlockerCard(props: {
   })
   return (
     <MetricCard
+      className={FIGURE}
       {...state}
       label={t('connections.card.topBlocker')}
       help={t('connections.card.topBlocker.help')}
@@ -264,13 +278,12 @@ function LongestCard(props: {
   readonly listed: ReadonlySet<number>
   readonly onJump: (pid: number) => void
 }): ReactNode {
-  const state = cardState(props.sessions, (list, meta) => {
+  const state = cardState(props.sessions, (list) => {
     const { count, longest } = longestInStates(list.sessions, props.kinds)
     const cut = list.truncated ? t('connections.card.cutSessions', { cap: list.cap }) : undefined
     if (count === 0) {
       return (
         <ReadValue
-          meta={meta}
           main={list.truncated ? t('connections.card.noneInSample', { cap: list.cap }) : props.none}
           {...(cut === undefined ? {} : { note: cut })}
         />
@@ -279,7 +292,6 @@ function LongestCard(props: {
     if (longest === undefined) {
       return (
         <ReadValue
-          meta={meta}
           main={t('connections.card.ageUnknown')}
           {...(cut === undefined ? {} : { note: cut })}
         />
@@ -289,7 +301,6 @@ function LongestCard(props: {
     const pid = longest.session.pid
     return (
       <ReadValue
-        meta={meta}
         main={list.truncated ? t('connections.card.atLeast', { value: duration }) : duration}
         note={
           <>
@@ -301,7 +312,7 @@ function LongestCard(props: {
       />
     )
   })
-  return <MetricCard {...state} label={props.label} help={props.help} />
+  return <MetricCard className={FIGURE} {...state} label={props.label} help={props.help} />
 }
 
 function LongestQueryCard(props: {
@@ -373,6 +384,7 @@ function HealthCards({ health }: { readonly health: Readable<Health> }): ReactNo
     // Without a sample there is no condition to list: one card says why.
     return (
       <MetricCard
+        className={FIGURE}
         {...cardState(health, () => null)}
         label={t('connections.card.conditions')}
         help={t('connections.card.slots.help')}
@@ -468,6 +480,7 @@ function SlotsCard({ health }: { readonly health: Readable<Health> }): ReactNode
   })
   return (
     <MetricCard
+      className={FIGURE}
       {...state}
       label={t('connections.card.slots')}
       help={t('connections.card.slots.help')}
@@ -526,5 +539,5 @@ function ConditionCard(props: {
       />
     )
   })
-  return <MetricCard {...state} label={t(words.label)} help={t(words.help)} />
+  return <MetricCard className={FIGURE} {...state} label={t(words.label)} help={t(words.help)} />
 }

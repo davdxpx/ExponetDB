@@ -61,6 +61,8 @@ export function LockGraphView(props: {
   readonly graph: LockGraph
   readonly headingLevel: 3 | 4
   readonly sessions: Readable<SessionList>
+  /** Only the tree: the page around it names the read and leads to the whole graph. */
+  readonly treeOnly?: boolean
 }): ReactNode {
   const { graph } = props
   const tree = buildBlockingTree(graph.waits)
@@ -71,6 +73,14 @@ export function LockGraphView(props: {
     [list],
   )
   const join: Join = { byPid }
+  if (props.treeOnly === true) {
+    return (
+      <div className="flex flex-col gap-2" data-lock-graph="">
+        <SessionJoinNote sessions={props.sessions} graphObservedAt={graph.observedAt} />
+        <TreeView tree={tree} observedAt={graph.observedAt} join={join} />
+      </div>
+    )
+  }
   return (
     <div className="flex flex-col gap-4" data-lock-graph="">
       <Observation source={graph.source} observedAt={graph.observedAt} />
@@ -248,6 +258,16 @@ function TreeItem(props: {
             </>
           )}
           )
+        </span>
+      )}
+      {wait === undefined || wait.exponetdbOperationId === null ? null : (
+        <span className="block text-xs text-foreground-light">
+          {t('locks.column.operation')}:{' '}
+          <UntrustedName
+            name={wait.exponetdbOperationId}
+            mono
+            label={t('locks.column.operation')}
+          />
         </span>
       )}
       {node.alsoBlockedBy.length === 0 ? null : (

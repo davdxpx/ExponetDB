@@ -1,12 +1,20 @@
 import type { Operation } from '@exponetdb/sdk/operations'
 import { Label, Textarea } from '@exponetdb/ui'
-import { ConfirmDialog, UntrustedName } from '@exponetdb/ui-patterns'
+import { ConfirmDialog } from '@exponetdb/ui-patterns'
 import { useQueryClient } from '@tanstack/react-query'
-import { type ReactNode, useId, useState } from 'react'
+import {
+  createContext,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import type { ResponseOf } from '../../lib/api/client.ts'
 import { useApi } from '../../lib/api/context.tsx'
 import { t } from '../../lib/i18n/i18n.ts'
-import { nounPhrase } from '../target/phrases.ts'
 import { useGuardedPlan } from '../targets/plan-request.ts'
 import { FormDialog } from './form-dialog.tsx'
 import { ActionButton, SelectField, StartedNotice, useHolds, useInlineOperation } from './parts.tsx'
@@ -21,25 +29,31 @@ const CONDITION_KEYS = {
   long_running: 'wave9.session.condition.long',
   any: 'wave9.session.condition.any',
 } as const
-const KNOWN_STATES = new Set([
-  'active',
-  'idle',
-  'idle in transaction',
-  'idle in transaction (aborted)',
-  'fastpath function call',
-  'disabled',
-])
-
 function defaultCondition(session: Session): Condition {
   if (session.state.startsWith('idle in transaction')) return 'idle_in_transaction'
   if (session.state === 'active') return 'long_running'
   return 'any'
 }
 
+/** What tells one session from another: a process number can be used again. */
+const keyOf = (session: Session): string => `${session.pid}:${session.backendStart}`
+
+interface Actions {
+  /** Opens the dialog for the session exactly as the person sees it now. */
+  readonly ask: (kind: 'cancel' | 'terminate', session: Session) => void
+  readonly started: { readonly session: Session; readonly operation: Operation } | undefined
+  /** The session whose details are on the page: they carry its notice. */
+  readonly setVisible: (key: string | undefined) => void
+}
+
+const ActionsContext = createContext<Actions | undefined>(undefined)
+
 /**
- * Cancel and terminate on the Connections page (performance.md §5). One
- * session of the list the page shows is picked (by its process id, never by
- * text), then:
+ * The dialogs behind cancel and terminate of the Connections page
+ * (performance.md §5). They live around the list, not in a row: the page reads
+ * every 15 s, and a row moves, folds or leaves a filter when its session
+ * changes. A dialog keeps the session it was opened for, with what the person
+ * saw and typed, and never moves on to another session or query:
  *
  * - "Cancel query" is an inline operation bound to the process, its backend
  *   start and the start of the query the person saw: it acts only while that
@@ -48,161 +62,190 @@ function defaultCondition(session: Session): Condition {
  *   with the condition that must still hold, re-checked in the terminating
  *   statement; its review page shows who must approve it.
  *
- * ExponetDB's own sessions, replication and backup sessions are refused by
- * the server; the page offers neither action for a session ExponetDB marks
- * as its own. Both need `connections.operate`.
+ * The notice of a cancel stands in the details of its session, or above the
+ * list when these are no longer shown.
  */
-export function SessionActions(props: {
-  readonly sessions: readonly Session[]
+export function SessionActionsHost(props: {
   readonly targetPath: string
   readonly tier: 'prod' | 'nonprod'
+  readonly children: ReactNode
 }): ReactNode {
   const { client } = useApi()
-  const holds = useHolds()
   const start = useInlineOperation()
   const createPlan = useGuardedPlan()
   const queryClient = useQueryClient()
   const id = useId()
-  const [pid, setPid] = useState<string>('')
-  const [cancelOpen, setCancelOpen] = useState(false)
-  const [terminateOpen, setTerminateOpen] = useState(false)
-  const [condition, setCondition] = useState<Condition | undefined>(undefined)
+  const [dialog, setDialog] = useState<'cancel' | 'terminate' | undefined>(undefined)
+  const [session, setSession] = useState<Session | undefined>(undefined)
+  const [condition, setCondition] = useState<Condition>('any')
   const [reason, setReason] = useState('')
-  const [started, setStarted] = useState<Operation | undefined>(undefined)
-  const session = props.sessions.find((s) => String(s.pid) === pid) ?? props.sessions[0]
-  const permitted = holds('connections.operate')
-  if (session === undefined) {
-    return (
-      <p className="m-0 text-sm text-foreground-light" data-slot="session-actions">
-        {t('wave9.session.none')}
-      </p>
-    )
-  }
+  const [started, setStarted] = useState<Actions['started']>(undefined)
+  const [visible, setVisible] = useState<string | undefined>(undefined)
+  // Where the focus returns to: the button that asked, or the list when its row is gone.
+  const opener = useRef<HTMLElement | null>(null)
+  const list = useRef<HTMLDivElement>(null)
+  const actions = useMemo<Actions>(
+    () => ({
+      ask: (kind, asked) => {
+        opener.current =
+          document.activeElement instanceof HTMLElement ? document.activeElement : null
+        setSession(asked)
+        setCondition(defaultCondition(asked))
+        setReason('')
+        setDialog(kind)
+      },
+      started,
+      setVisible,
+    }),
+    [started],
+  )
+  return (
+    <ActionsContext.Provider value={actions}>
+      {started === undefined || keyOf(started.session) === visible ? null : (
+        <CancelNotice started={started} />
+      )}
+      <div ref={list} tabIndex={-1} className="flex flex-col gap-3 outline-hidden">
+        {props.children}
+      </div>
+      {session === undefined ? null : (
+        <>
+          <ConfirmDialog
+            open={dialog === 'cancel'}
+            onOpenChange={(open) => setDialog(open ? 'cancel' : undefined)}
+            title={t('wave9.session.cancel.title', { pid: session.pid })}
+            description={t('wave9.session.cancel.body')}
+            actionLabel={t('wave9.session.cancel.action')}
+            tier={props.tier}
+            onCloseAutoFocus={(event) => {
+              event.preventDefault()
+              const target = opener.current?.isConnected ? opener.current : list.current
+              target?.focus({ preventScroll: true })
+            }}
+            onConfirm={async () => {
+              // The action is offered only for a session that runs a query.
+              const { queryStart } = session
+              if (queryStart === null) return
+              const operation = await start(() =>
+                client.operation('cancelSessionQuery', {
+                  params: { target: props.targetPath, pid: session.pid },
+                  body: { backendStart: session.backendStart, queryStart },
+                }),
+              )
+              setStarted({ session, operation })
+              void queryClient.invalidateQueries({
+                queryKey: ['diagnostics', 'sessions', props.targetPath],
+              })
+            }}
+          />
+          <FormDialog
+            open={dialog === 'terminate'}
+            onOpenChange={(open) => setDialog(open ? 'terminate' : undefined)}
+            title={t('wave9.session.terminate.title', { pid: session.pid })}
+            description={t('wave9.session.terminate.body')}
+            submitLabel={t('wave9.session.terminate.submit')}
+            destructive
+            returnFocusTo={list}
+            onSubmit={() =>
+              createPlan(() =>
+                client.operation('planSessionTermination', {
+                  params: { target: props.targetPath, pid: session.pid },
+                  body: {
+                    backendStart: session.backendStart,
+                    condition,
+                    ...(reason.trim() === '' ? {} : { reason: reason.trim() }),
+                  },
+                }),
+              )
+            }
+          >
+            <SelectField
+              label={t('wave9.session.condition')}
+              value={condition}
+              options={CONDITIONS.map((value) => ({ value, label: t(CONDITION_KEYS[value]) }))}
+              onChange={setCondition}
+            />
+            <div className="flex flex-col gap-1">
+              <Label htmlFor={`${id}-reason`}>{t('wave9.session.reason')}</Label>
+              <Textarea
+                id={`${id}-reason`}
+                rows={2}
+                maxLength={500}
+                value={reason}
+                onChange={(event) => setReason(event.target.value)}
+              />
+              <p className="m-0 text-xs text-foreground-lighter">{t('audit.reason.warning')}</p>
+            </div>
+          </FormDialog>
+        </>
+      )}
+    </ActionsContext.Provider>
+  )
+}
+
+function CancelNotice({
+  started,
+}: {
+  readonly started: NonNullable<Actions['started']>
+}): ReactNode {
+  return (
+    <StartedNotice
+      key={started.operation.id}
+      operation={started.operation}
+      message={t('wave9.session.cancelStarted', { pid: started.session.pid })}
+    />
+  )
+}
+
+/**
+ * Cancel and terminate for one session, in the details of its row, inside a
+ * `SessionActionsHost`. ExponetDB's own sessions, replication and backup
+ * sessions are refused by the server; the page offers neither action for a
+ * session ExponetDB marks as its own. Both need `connections.operate`.
+ */
+export function SessionActions({ session }: { readonly session: Session }): ReactNode {
+  const holds = useHolds()
+  const actions = useContext(ActionsContext)
+  if (actions === undefined) throw new Error('SessionActions needs a SessionActionsHost')
+  const { ask, started, setVisible } = actions
+  const key = keyOf(session)
+  useEffect(() => {
+    setVisible(key)
+    return () => setVisible(undefined)
+  }, [key, setVisible])
   const own = session.exponetdbOperationId !== null
-  const notPermitted = permitted
-    ? undefined
-    : t('wave9.action.notPermitted', { permission: 'connections.operate' })
-  const cancelReason =
-    notPermitted ??
-    (own
+  const refused = holds('connections.operate')
+    ? own
       ? t('wave9.session.own')
-      : session.state !== 'active' || session.queryStart === null
-        ? t('wave9.session.noQuery')
-        : undefined)
-  const terminateReason = notPermitted ?? (own ? t('wave9.session.own') : undefined)
-  const chosen = condition ?? defaultCondition(session)
-  const stateWord = KNOWN_STATES.has(session.state)
-    ? session.state
-    : nounPhrase('wave9.session.otherState')
-  const refreshSessions = () =>
-    void queryClient.invalidateQueries({ queryKey: ['diagnostics', 'sessions', props.targetPath] })
+      : undefined
+    : t('wave9.action.notPermitted', { permission: 'connections.operate' })
+  const noQuery =
+    session.state !== 'active' || session.queryStart === null
+      ? t('wave9.session.noQuery')
+      : undefined
   return (
     <section
-      aria-labelledby={`${id}-title`}
-      className="flex flex-col gap-3 rounded-lg border border-default p-4"
+      aria-label={t('wave9.session.title')}
+      className="flex flex-col gap-2"
       data-slot="session-actions"
     >
-      <h3 id={`${id}-title`} className="m-0 text-sm font-medium">
-        {t('wave9.session.title')}
-      </h3>
-      <p className="m-0 text-xs text-foreground-light">{t('wave9.session.description')}</p>
-      <div className="flex flex-wrap items-end gap-4">
-        <SelectField
-          label={t('wave9.session.pick')}
-          value={String(session.pid)}
-          options={props.sessions.map((s) => ({
-            value: String(s.pid),
-            label: t('wave9.session.option', {
-              pid: s.pid,
-              state: KNOWN_STATES.has(s.state) ? s.state : nounPhrase('wave9.session.otherState'),
-            }),
-          }))}
-          onChange={(value) => {
-            setPid(value)
-            setCondition(undefined)
-            setStarted(undefined)
-          }}
-        />
-        <p className="m-0 text-xs text-foreground-light" data-picked={String(session.pid)}>
-          {t('wave9.session.picked', { pid: session.pid, state: stateWord })}{' '}
-          <UntrustedName name={session.role} mono label={t('connections.group.role')} />{' '}
-          <UntrustedName name={session.applicationName} mono />
-        </p>
-      </div>
       <div className="flex flex-wrap items-start gap-4">
         <ActionButton
           label={t('wave9.session.cancel')}
-          disabledReason={cancelReason}
-          onClick={() => setCancelOpen(true)}
+          disabledReason={refused ?? noQuery}
+          onClick={() => ask('cancel', session)}
           data-action="cancel-query"
         />
         <ActionButton
           label={t('wave9.session.terminate')}
-          disabledReason={terminateReason}
-          onClick={() => setTerminateOpen(true)}
+          disabledReason={refused}
+          onClick={() => ask('terminate', session)}
           destructive
           data-action="terminate-session"
         />
       </div>
-      <StartedNotice operation={started} message={t('wave9.session.cancelStarted')} />
-      <ConfirmDialog
-        open={cancelOpen}
-        onOpenChange={setCancelOpen}
-        title={t('wave9.session.cancel.title', { pid: session.pid })}
-        description={t('wave9.session.cancel.body')}
-        actionLabel={t('wave9.session.cancel.action')}
-        tier={props.tier}
-        onConfirm={async () => {
-          if (session.queryStart === null) return
-          const queryStart = session.queryStart
-          const operation = await start(() =>
-            client.operation('cancelSessionQuery', {
-              params: { target: props.targetPath, pid: session.pid },
-              body: { backendStart: session.backendStart, queryStart },
-            }),
-          )
-          setStarted(operation)
-          refreshSessions()
-        }}
-      />
-      <FormDialog
-        open={terminateOpen}
-        onOpenChange={setTerminateOpen}
-        title={t('wave9.session.terminate.title', { pid: session.pid })}
-        description={t('wave9.session.terminate.body')}
-        submitLabel={t('wave9.session.terminate.submit')}
-        destructive
-        onSubmit={() =>
-          createPlan(() =>
-            client.operation('planSessionTermination', {
-              params: { target: props.targetPath, pid: session.pid },
-              body: {
-                backendStart: session.backendStart,
-                condition: chosen,
-                ...(reason.trim() === '' ? {} : { reason: reason.trim() }),
-              },
-            }),
-          )
-        }
-      >
-        <SelectField
-          label={t('wave9.session.condition')}
-          value={chosen}
-          options={CONDITIONS.map((value) => ({ value, label: t(CONDITION_KEYS[value]) }))}
-          onChange={setCondition}
-        />
-        <div className="flex flex-col gap-1">
-          <Label htmlFor={`${id}-reason`}>{t('wave9.session.reason')}</Label>
-          <Textarea
-            id={`${id}-reason`}
-            rows={2}
-            maxLength={500}
-            value={reason}
-            onChange={(event) => setReason(event.target.value)}
-          />
-          <p className="m-0 text-xs text-foreground-lighter">{t('audit.reason.warning')}</p>
-        </div>
-      </FormDialog>
+      {started === undefined || keyOf(started.session) !== key ? null : (
+        <CancelNotice started={started} />
+      )}
     </section>
   )
 }
