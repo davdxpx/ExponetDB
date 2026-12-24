@@ -104,6 +104,8 @@ type Gateway struct {
 	// an ExponetDB that does not know it yet does. Set it before the agent runs.
 	NoJournalFill bool
 	refusedFill   int
+	// silent: completions get no answer until the client gives up (Silence).
+	silent bool
 }
 
 // DrainClaims retires every connection open now and waits until every
@@ -408,6 +410,13 @@ func (g *Gateway) job(w http.ResponseWriter, r *http.Request) {
 	if action == "complete" || action == "package" {
 		data, _ = io.ReadAll(r.Body)
 	}
+	g.mu.Lock()
+	silent := g.silent && action == "complete"
+	g.mu.Unlock()
+	if silent {
+		<-r.Context().Done()
+		return
+	}
 	answer := httptest.NewRecorder()
 	arrived := g.decide(answer, jobID, action, data)
 	for k, v := range answer.Header() {
@@ -679,6 +688,13 @@ func (g *Gateway) RefuseStart(jobID string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.refuseStart[jobID] = true
+}
+
+// Silence makes the gateway take completions and never answer them.
+func (g *Gateway) Silence(silent bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.silent = silent
 }
 
 // FailCompletions makes the next n completions fail with a retryable error.

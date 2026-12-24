@@ -17,6 +17,9 @@ import (
 // before its effect step; the job completes canceled.
 var ErrCanceled = errors.New("canceled before the effect point")
 
+// errStopped refuses an effect once the agent is asked to stop.
+var errStopped = errors.New("the agent stopped before the effect point")
+
 // Capability is one typed, versioned operation of the catalog. It receives
 // arguments that already passed the verification pipeline.
 type Capability interface {
@@ -100,6 +103,9 @@ type Run struct {
 	passed   bool
 	begun    bool
 	canceled bool
+	halted   bool
+	// stopping says that the agent is asked to stop (nil: never).
+	stopping func() bool
 	steps    []protocol.JobStep
 	now      func() time.Time
 	onStep   func(index int, name, state string) error
@@ -150,6 +156,9 @@ func (r *Run) BeginEffect() error {
 	if r.canceled {
 		return ErrCanceled
 	}
+	if r.halted || r.stopping != nil && r.stopping() {
+		return errStopped
+	}
 	if r.effect != "" && !r.begun {
 		index := len(r.steps)
 		if r.onStep != nil {
@@ -174,6 +183,15 @@ func (r *Run) Cancel() {
 	if !r.passed {
 		r.canceled = true
 	}
+}
+
+// halt keeps the job from changing the host, because the agent stops. It
+// reports false when the effect already began: that job has to end.
+func (r *Run) halt() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.halted = !r.passed
+	return r.halted
 }
 
 // Canceled reports a pending cancel request (before the effect point).
