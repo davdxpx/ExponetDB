@@ -44,7 +44,7 @@ const LEVEL_WORD: Readonly<Record<Level, MessageKey>> = {
   ok: 'verdict.level.ok',
 }
 
-const INK: Readonly<Record<Level, string>> = {
+export const INK: Readonly<Record<Level, string>> = {
   problem: 'text-destructive',
   attention: 'text-warning-600',
   unknown: 'text-foreground-light',

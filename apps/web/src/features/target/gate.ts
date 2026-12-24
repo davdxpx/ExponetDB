@@ -186,7 +186,13 @@ export function gateFor(input: GateInput): Gate {
 
   if (needsNode) {
     const node = value.node
-    if (node === null) return { kind: 'no_node' }
+    if (node === null) {
+      // Only an external cluster is known to have none; the rest is not shown, not read or not set up.
+      const why = value.missing?.node
+      return why === undefined || why === 'external'
+        ? { kind: 'no_node' }
+        : { kind: 'node_cannot_tell', cause: { kind: 'missing' } }
+    }
     if (node.state === 'unknown') {
       return {
         kind: 'node_cannot_tell',

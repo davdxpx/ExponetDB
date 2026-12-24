@@ -531,9 +531,12 @@ else on this page still holds.
   with no health question that has a problem and no open finding above "info".
   A critical finding is a problem beside a healthy or a limited sample; a read that failed, is old or unknown, and a
   database that was never sampled, say so. When the sample names causes, the two
-  worst stand below it. Then the
+  worst stand below it. The backups are not part of the sentence: unless their
+  protection was read and is `protected`, a line below says so (at risk, not
+  protected, not proven, not known, none set up, not shown to the person), weighs what the
+  start page gives the same state and leads to the backups. Then the
   first facts (PostgreSQL version, migrations applied and the last one, open
-  findings, backups not observed yet) and a card drawing the recorded
+  findings, the cluster's backup protection) and a card drawing the recorded
   placement (server, cluster with its management mode, this database) that
   is a link to the cluster; below the large width the card is one line with the
   names of the cluster and the server. The count of open findings comes from the same read as the

@@ -192,6 +192,7 @@ import {
   targetSummaryView,
   targetView,
 } from '@exponetdb/registry'
+import { healthCompanions } from './health-companions.ts'
 
 /**
  * The Wave 4 use cases: registry management, target reads, health,
@@ -518,7 +519,11 @@ export class RegistryUseCases {
   async targetHealth(caller: CallerLike, ref: string): Promise<TargetHealthView> {
     const target = await this.#authorizedTarget('target.health.get', caller, ref)
     const statuses = await readStatuses(this.#h.store, [target.targetId])
-    return targetHealthView(target, statuses.get(target.targetId))
+    return targetHealthView(
+      target,
+      statuses.get(target.targetId),
+      await healthCompanions(this.#h, caller, target.placement),
+    )
   }
 
   /**

@@ -106,6 +106,10 @@ export const targetMessages = {
     'The node agent is not online either. ExponetDB cannot tell whether the network or the host failed.',
   'target.state.unreachable.noNode':
     'The cluster has no node agent, so ExponetDB cannot see its host.',
+  'target.state.unreachable.nodeNotShown':
+    'The node agent on its host is not shown to you, so this page cannot say whether the host is up.',
+  'target.state.unreachable.nodeNotKnown':
+    'What a node agent sees of its host is not known, so ExponetDB cannot say whether the host is up.',
   'target.state.cannotTell.title': 'Cannot tell whether the target is reachable',
   'target.state.cannotTell.failed':
     'Could not read the health of this target: {reason} This does not mean it is unreachable.',

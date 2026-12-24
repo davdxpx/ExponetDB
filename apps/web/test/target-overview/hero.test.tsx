@@ -377,6 +377,53 @@ describe('the top of a target overview', () => {
     expect(within(block).getByRole('link', { name: '1 open' })).toBeInTheDocument()
   })
 
+  it('says beside a healthy database that its backups are not good, and leads to them', async () => {
+    const world = new World()
+    project(world)
+    world.sample(STAGING, {
+      ...PASSED,
+      backups: { state: 'unprotected', source: 'inferred', observedAt: new Date().toISOString() },
+    })
+    mountApp(OVERVIEW, world)
+    const block = await hero()
+    expect(await within(block).findByText('This database is healthy')).toBeInTheDocument()
+    const link = within(block).getByRole('link', { name: 'Not protected by a backup' })
+    expect(link).toHaveAttribute('href', '/t/shop/platform/staging/backups')
+    expect(link.closest('[data-slot="backup-note"]')).toHaveAttribute('data-level', 'problem')
+    expect(document.querySelector('p[data-slot="backups"]')).toHaveTextContent(
+      'Backup protection: unprotected, source inferred, observed',
+    )
+  })
+
+  it('says why the agent and the backups are not in the answer, and nothing when they are good', async () => {
+    const world = new World()
+    project(world)
+    world.sample(STAGING, {
+      ...PASSED,
+      missing: { node: 'not_permitted', backups: 'not_permitted' },
+    })
+    mountApp(OVERVIEW, world)
+    const note = await within(await hero()).findByText('Backup protection is not shown to you')
+    expect(note.closest('a')).toBeNull()
+    const health = document.querySelector('[data-block="health"]') as HTMLElement
+    expect(health).toHaveTextContent('The agent on its server is not shown to you.')
+    expect(health).toHaveTextContent('Backup protection is not shown to you.')
+    cleanup()
+
+    world.sample(STAGING, {
+      ...PASSED,
+      missing: { node: 'no_node' },
+      backups: { state: 'protected', source: 'inferred', observedAt: new Date().toISOString() },
+    })
+    mountApp(OVERVIEW, world)
+    const block = await hero()
+    await within(block).findByText('This database is healthy')
+    expect(block.querySelector('[data-slot="backup-note"]')).toBeNull()
+    expect(document.querySelector('[data-block="health"]')).toHaveTextContent(
+      'No agent was enrolled for its cluster.',
+    )
+  })
+
   it('draws where it runs as the recorded layers and links the cluster, nothing invented', async () => {
     const world = new World()
     project(world)

@@ -107,6 +107,22 @@ describe('the host row of an agent-managed placement', () => {
     expect(nodeReads(world)).toBe(0)
   })
 
+  it('tells an agent that was never enrolled from one the person may not see', async () => {
+    for (const [why, text] of [
+      ['no_node', 'Not reported. No node agent was enrolled for this cluster.'],
+      ['read_failed', 'Not known. The agent of this cluster could not be read.'],
+      ['not_permitted', 'Not shown to you (needs nodes.read)'],
+    ] as const) {
+      const world = agentWorld()
+      world.sample(STAGING, { node: null, missing: { node: why } })
+      mountApp(OVERVIEW, world)
+      const row = await host()
+      await waitFor(() => expect(row).toHaveTextContent(text))
+      expect(nodeReads(world)).toBe(0)
+      cleanup()
+    }
+  })
+
   it('says the node is not located, and that the host may be fine or not, when the health read failed', async () => {
     const world = agentWorld()
     world.failuresExact.set('/api/v1/targets/shop%2Fplatform%2Fstaging/health', {
