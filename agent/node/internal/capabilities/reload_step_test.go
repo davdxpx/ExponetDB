@@ -1,6 +1,8 @@
 package capabilities
 
 import (
+	"os"
+	"strings"
 	"testing"
 
 	"github.com/davdxpx/ExponetDB/agent/node/internal/schema"
@@ -37,5 +39,23 @@ func TestReloadStepIsTheContracts(t *testing.T) {
 	}
 	if v.ReloadStep("postgres.config.inspect@2") != "" || v.ReloadStep("postgres.hba.apply@2") != "" {
 		t.Fatal("only capabilities whose statement proves a reload carry a reload step")
+	}
+}
+
+// The Control Plane reads the same proof for the access rules from the names
+// of these steps (HbaApplyKind.verify): renamed ones would prove nothing. What
+// takes the change back is written before the steps that need it.
+func TestTheStepsOfTheAccessRulesKeepTheirNames(t *testing.T) {
+	source, err := os.ReadFile("hba.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := 0
+	for _, name := range []string{"restore", "write_file", "reload"} {
+		i := strings.Index(string(source[at:]), `step(run, "`+name+`")`)
+		if i < 0 {
+			t.Fatalf("hba.go journals no step %q after the ones before it", name)
+		}
+		at += i
 	}
 }

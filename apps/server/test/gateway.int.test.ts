@@ -1,15 +1,20 @@
-import { randomBytes } from 'node:crypto'
+import { generateKeyPairSync, randomBytes } from 'node:crypto'
 import { mkdtemp, rm, stat } from 'node:fs/promises'
-import { connect as http2Connect } from 'node:http2'
+import { type ClientHttp2Session, connect as http2Connect } from 'node:http2'
 import { request as httpsRequest } from 'node:https'
-import { createServer } from 'node:net'
+import { createServer, connect as netConnect, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { connect as tlsConnect } from 'node:tls'
 import type { AgentApi } from '@exponetdb/application'
 import { type MigratedTestDatabase, migratedTestDatabase } from '@exponetdb/control-store/testing'
 import { newId, systemClock } from '@exponetdb/kernel'
-import { certificatePem, loadGatewayPki, mintGatewayIdentity } from '@exponetdb/nodes'
+import {
+  certificatePem,
+  issueCertificate,
+  loadGatewayPki,
+  mintGatewayIdentity,
+} from '@exponetdb/nodes'
 import { createLogger } from '@exponetdb/observability'
 import { generateKeyringText, parseKeyring } from '@exponetdb/secrets'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -125,6 +130,31 @@ function agentRequest(
 const PROTOCOL = {
   'x-exponetdb-protocol': 'exponetdb.node/v1',
   'x-exponetdb-agent-version': '1.0.0',
+}
+
+/** A well-formed enrollment; its proofs are noise. */
+function enrollBody(tokenId: string, redeemKey: string): string {
+  const b = (n: number) => randomBytes(n).toString('base64url')
+  return JSON.stringify({
+    tokenId,
+    redeemKey,
+    tlsKey: b(32),
+    tlsKeyProof: b(64),
+    nodeSigningKey: b(32),
+    nodeSigningKeyProof: b(64),
+    nodeEncryptionKey: b(32),
+    bindProof: b(32),
+    agentVersion: '1.0.0',
+    protocolMajors: [1],
+    host: {
+      hostname: 'db-host-01',
+      os: 'ubuntu 24.04',
+      kernel: '6.8.0',
+      cpus: 8,
+      memoryBytes: 1 << 30,
+      machineIdHash: `sha256:${'3'.repeat(64)}`,
+    },
+  })
 }
 
 describe('node-pki init and the gateway agent listener', () => {
@@ -422,33 +452,13 @@ describe('node-pki init and the gateway agent listener', () => {
       })
       expect(outcome).toBe('reset 8')
 
-      // A refused enrollment is logged at info with its token id; the
+      // A refused enrollment is logged as a warning with its token id; the
       // redeem key never appears.
-      const b = (n: number) => randomBytes(n).toString('base64url')
       const tokenId = 'ent_01JB2Z6G8M4Q7R9T1V3W5X7Y9Z'
-      const redeemKey = b(32)
+      const redeemKey = randomBytes(32).toString('base64url')
       const refused = await agentRequest(listener.port, rootPem, '/agent/v1/enroll', {
         headers: PROTOCOL,
-        body: JSON.stringify({
-          tokenId,
-          redeemKey,
-          tlsKey: b(32),
-          tlsKeyProof: b(64),
-          nodeSigningKey: b(32),
-          nodeSigningKeyProof: b(64),
-          nodeEncryptionKey: b(32),
-          bindProof: b(32),
-          agentVersion: '1.0.0',
-          protocolMajors: [1],
-          host: {
-            hostname: 'db-host-01',
-            os: 'ubuntu 24.04',
-            kernel: '6.8.0',
-            cpus: 8,
-            memoryBytes: 1 << 30,
-            machineIdHash: `sha256:${'3'.repeat(64)}`,
-          },
-        }),
+        body: enrollBody(tokenId, redeemKey),
       })
       expect(refused).toMatchObject({ status: 401, body: { code: 'NODE_ENROLLMENT_REFUSED' } })
       const line = logs.find((l) => l.includes('agent.refused'))
@@ -456,6 +466,221 @@ describe('node-pki init and the gateway agent listener', () => {
       expect(line).toContain('NODE_ENROLLMENT_REFUSED')
       expect(logs.join('\n')).not.toContain(redeemKey)
     } finally {
+      await listener.close(1000)
+    }
+  }, 30_000)
+
+  it('closes connections without a certificate by count and age, never one that enrolls or is of a node', async () => {
+    const parsed = parseKeyring(keyring)
+    if (!parsed.ok) throw new Error('keyring')
+    const pki = await loadGatewayPki(db.store('exdb_gateway'), parsed.value)
+    if (pki === undefined) throw new Error('no PKI')
+    const logs: string[] = []
+    let enrollments = 0
+    const api = {
+      enroll: async () => {
+        enrollments += 1
+        await new Promise((r) => setTimeout(r, 1000))
+        throw Object.assign(new Error('refused'), { code: 'NODE_ENROLLMENT_REFUSED' })
+      },
+    } as unknown as AgentApi
+    const rootPem = certificatePem(pki.rootCertificate)
+    const listener = await listenAgentApi({
+      host: '127.0.0.1',
+      port: 0,
+      identity: mintGatewayIdentity(pki, systemClock),
+      clientRootPem: rootPem,
+      api,
+      logger: createLogger({ role: 'gateway', level: 'info', write: (l) => logs.push(l) }),
+      limits: {
+        unknown: 6,
+        unknownPerAddress: 4,
+        unknownMs: 2500,
+        enrolling: 1,
+        answerMs: 500,
+        perNode: 2,
+      },
+      closedReportMs: 500,
+    })
+    const open: Socket[] = []
+    const alive = () => open.filter((s) => !s.closed).length
+    /** Says nothing after the TCP connection is there. */
+    const silent = (localAddress: string) =>
+      new Promise<void>((resolve) => {
+        const socket = netConnect({ host: '127.0.0.1', port: listener.port, localAddress })
+        socket.on('error', () => undefined)
+        socket.once('connect', resolve)
+        socket.resume()
+        open.push(socket)
+      })
+    const agent = (nodeId: string, hours: number) => {
+      const key = generateKeyPairSync('ed25519')
+      const der = issueCertificate(
+        {
+          profile: 'node',
+          serial: new Uint8Array(randomBytes(16)),
+          commonName: nodeId,
+          publicKey: {
+            algorithm: 'ed25519',
+            raw: new Uint8Array(
+              Buffer.from(key.publicKey.export({ format: 'jwk' }).x ?? '', 'base64url'),
+            ),
+          },
+          notBefore: new Date(Date.now() - 60_000),
+          notAfter: new Date(Date.now() + hours * 3_600_000),
+          uri: `urn:exponet:exponetdb:node:${db.installationId}:${nodeId}`,
+        },
+        pki.issuing,
+      )
+      const identity = {
+        cert: certificatePem(der) + certificatePem(pki.issuingCaCertificate),
+        key: key.privateKey.export({ format: 'pem', type: 'pkcs8' }).toString(),
+      }
+      return () => {
+        const session = http2Connect(`https://127.0.0.1:${listener.port}`, {
+          ca: rootPem,
+          servername: SERVER_NAME,
+          ...identity,
+        })
+        session.on('error', () => undefined)
+        return session
+      }
+    }
+    const heartbeat = (session: ClientHttp2Session) =>
+      new Promise<number>((resolve, reject) => {
+        const req = session.request({
+          ':method': 'POST',
+          ':path': '/agent/v1/heartbeat',
+          'content-type': 'application/json',
+          ...PROTOCOL,
+        })
+        req.on('response', (h) => resolve(Number(h[':status'])))
+        req.on('error', reject)
+        req.resume()
+        req.end('{}')
+      })
+    try {
+      // One address holds four at most, all of them together six, and the new one stays.
+      for (let i = 0; i < 6; i += 1) await silent('127.0.0.2')
+      expect(
+        await eventually(
+          async () => alive(),
+          (n) => n === 4,
+        ),
+      ).toBe(4)
+      expect(open.at(-1)?.closed).toBe(false)
+      for (let i = 0; i < 4; i += 1) await silent('127.0.0.3')
+      expect(
+        await eventually(
+          async () => alive(),
+          (n) => n === 6,
+        ),
+      ).toBe(6)
+
+      // A node gets in while the share is full, and stays when the rest is closed for its age.
+      const connectNode = agent('nod_01J00000000000000000000001', 2)
+      const first = connectNode()
+      expect(await heartbeat(first)).toBe(422)
+      expect(
+        await eventually(
+          async () => alive(),
+          (n) => n === 0,
+          5_000,
+        ),
+      ).toBe(0)
+      expect(await heartbeat(first)).toBe(422)
+
+      // A TLS session without a certificate that never asks for anything ends as well.
+      const idle = http2Connect(`https://127.0.0.1:${listener.port}`, {
+        ca: rootPem,
+        servername: SERVER_NAME,
+      })
+      idle.on('error', () => undefined)
+      await new Promise((r) => idle.once('connect', r))
+      // The same node with the certificate it had before.
+      const replaced = agent('nod_01J00000000000000000000001', 1)
+      const other = replaced()
+      expect(await heartbeat(other)).toBe(422)
+      expect(
+        await eventually(
+          async () => idle.destroyed,
+          (d) => d,
+          5_000,
+        ),
+      ).toBe(true)
+
+      // The third connection of a node ends the oldest one with its oldest certificate.
+      const second = connectNode()
+      expect(await heartbeat(second)).toBe(422)
+      expect(
+        await eventually(
+          async () => other.destroyed,
+          (d) => d,
+          5_000,
+        ),
+      ).toBe(true)
+      const again = replaced()
+      await new Promise((r) => again.once('close', r))
+      expect([first.destroyed, second.destroyed]).toEqual([false, false])
+
+      // An enrollment at work is not among those a rush closes, and only so many run at once.
+      const enroll = () =>
+        agentRequest(listener.port, rootPem, '/agent/v1/enroll', {
+          headers: PROTOCOL,
+          body: enrollBody('ent_01JB2Z6G8M4Q7R9T1V3W5X7Y9Z', randomBytes(32).toString('base64url')),
+        })
+      const running = enroll()
+      await eventually(
+        async () => enrollments,
+        (n) => n === 1,
+      )
+      expect(await enroll()).toMatchObject({ status: 429, body: { code: 'RATE_LIMITED' } })
+      for (let i = 0; i < 20; i += 1) await silent('127.0.0.1')
+      expect(await running).toMatchObject({ status: 401 })
+      expect(enrollments).toBe(1)
+
+      // Neither a client that never takes its answer nor one that hangs up keeps the place: the
+      // first gives it back with the answer, the second only when its enrollment is done.
+      const enrollThen = (settings: { initialWindowSize?: number }, hangUp: boolean) => {
+        const session = http2Connect(`https://127.0.0.1:${listener.port}`, {
+          ca: rootPem,
+          servername: SERVER_NAME,
+          settings,
+        })
+        session.on('error', () => undefined)
+        const req = session.request({
+          ':method': 'POST',
+          ':path': '/agent/v1/enroll',
+          'content-type': 'application/json',
+          ...PROTOCOL,
+        })
+        req.on('error', () => undefined)
+        req.end(enrollBody('ent_01JB2Z6G8M4Q7R9T1V3W5X7Y9Z', randomBytes(32).toString('base64url')))
+        if (hangUp) setTimeout(() => session.destroy(), 300)
+        return session
+      }
+      const deaf = enrollThen({ initialWindowSize: 0 }, false)
+      const deafClosed = new Promise((r) => deaf.once('close', r))
+      await new Promise((r) => setTimeout(r, 1200))
+      enrollThen({}, true)
+      await new Promise((r) => setTimeout(r, 600))
+      expect(enrollments).toBe(3)
+      expect(await enroll()).toMatchObject({ status: 429 })
+      await deafClosed
+      await new Promise((r) => setTimeout(r, 700))
+      expect(await enroll()).toMatchObject({ status: 401 })
+
+      const lines = await eventually(
+        async () => logs.filter((l) => l.includes('agent.connections_closed')),
+        (l) =>
+          ['share', 'age', 'node'].every((reason) => l.join().includes(`"reason":"${reason}"`)),
+      )
+      expect(lines.join()).toMatch(/"count":[1-9][0-9]*,"reason":"node"/)
+      expect(lines.join()).toMatch(/"count":[1-9][0-9]*,"reason":"age"/)
+      expect(lines.join()).toMatch(/"count":[1-9][0-9]*,"reason":"share"/)
+      for (const s of [first, second]) s.destroy()
+    } finally {
+      for (const s of open) s.destroy()
       await listener.close(1000)
     }
   }, 30_000)

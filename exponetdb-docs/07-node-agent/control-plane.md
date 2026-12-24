@@ -132,8 +132,23 @@ endpoint but `enroll`. Per request:
   deadline has its stream reset, which the agent retries); a session without
   a verified client certificate gets one stream and is closed after its
   request, and each address gets 20 such requests a minute
-  (`RATE_LIMITED`); one long poll per node at a time (`RATE_LIMITED`);
-  refusals of enrollment, proofs and certificates are logged at `info` with
+  (`RATE_LIMITED`); **[DECIDED]** (2026-12-24) a handshake may take 10 s;
+  connections without a verified client certificate, those in their
+  handshake included, are at most 256, at most 128 from one address, and
+  end after 30 s. When this share is full one of them is closed at random,
+  never the new one. An enrollment whose request is complete leaves the
+  share, because its token is spent while it runs: at most 64 run at once
+  (`RATE_LIMITED` before the token is looked at). Its connection waits at most
+  60 s for the answer and has 5 s to receive it. A node has
+  at most 16 connections; the next one ends the oldest with its oldest
+  certificate. `agent.connections_closed` is a warning, at most one a minute
+  for each limit (`reason` is `share`, `age` or `node`), with the number of
+  connections it ended (`apps/server/src/interfaces/gateway/connections.ts`). Connected nodes are
+  never touched by a flood; a node that connects during one competes with the
+  new connections that arrive during its handshake, so a limit on new
+  connections in the firewall stays useful;
+  one long poll per node at a time (`RATE_LIMITED`);
+  refusals of enrollment, proofs and certificates are logged as warnings with
   the token or node id;
 - `enroll`: no client certificate; proofs of possession, then the token
   (`NODE_ENROLLMENT_REFUSED`, one code for every token failure), then I-6
@@ -594,7 +609,7 @@ valid wherever that CA is trusted).
 | `postgres.reload` | the instance running and accepting connections, and the reload reported no file errors |
 | `postgres.restart` | running and accepting connections, with a postmaster start time later than the status read right before the restart job (the host's clock against itself); when the job stated its result, its before and after times agree with them |
 | `postgres.config.apply` | `postgres.config.plan` with the same changes reports, compared on the host, every planned parameter in the fragment with exactly its value (`managed.state: requested`) and no error, and running: a restart-only parameter (context `postmaster`) when it waits for the restart (`managed.pendingRestart`) or the server already runs its value (`managed.loaded`); any other line must be the effective one (`managed.applied`), and with a reload the job's signed statement proves the reload (the job reloads after its write and waits until the server has loaded the files): a succeeded statement that reports `reloaded`, or any statement of the job that lists the effect step and then the catalog's reload step as `succeeded`, as the statement the agent recovers after a crash does ([ADR-0025](../01-architecture/adr/0025-reload-proof-by-journaled-steps.md)) and `pg_settings` names no other source (`managed.loaded` not `false`: another line, or the command line or `ALTER ROLE ALL` outranks every file; `null`, a custom parameter `pg_settings` does not show or a source the agent's session hides, leaves the proven reload and the effective line to decide); neither `pg_file_settings` nor the line `pg_settings` names proves a reload by itself, so without that proof a change that needs a reload is `error`, never `passed` (correction review, rounds 4 to 7); a reported conflict (a later file, `postgresql.auto.conf`, or `source_overrides`: the command line or `ALTER ROLE ALL`) never verifies, reload or not; removed ones `absent`, with a reload also only with the statement; when the job stated its result, the fragment's keyed digest is the one it wrote. A value the node withholds is never compared (`held`) and counts only with that digest; without the statement it is not proven, and reconciliation reads such a change as unknown, never as not applied (the job may have written the value the fragment already held). A plan names each parameter once. No value is read back ([capabilities.md §6](./capabilities.md#6-confidentiality-of-node-exports-wave-5-correction-f1)) |
-| `postgres.hba.apply` | the managed block holds exactly the planned rules, field by field and in order (type, databases, users, address and mask, method, map), and no rule has an error; when the job stated its result, the file digest is the one it wrote |
+| `postgres.hba.apply` | the managed block holds exactly the planned rules, field by field and in order (type, databases, users, address and mask, method, map), and no rule has an error; when the job stated its result, the file digest is the one it wrote. That is the file; that PostgreSQL loaded it is proven only by the job's signed statement: a succeeded one that reports `reloaded`, or one that lists `write_file` and then `reload` as `succeeded` ([ADR-0025](../01-architecture/adr/0025-reload-proof-by-journaled-steps.md)). Without that proof the change is `error`, never `passed`, also when the file held the rules before |
 | `postgres.roles.apply` | every step visible in `postgres.roles.inspect` (roles and attributes, memberships); settings by the host's own comparison of the expected values (`expectSettings`, each `holds`) |
 | `postgres.extensions.apply` | every step's extension installed at its version |
 | `postgres.tls.rotate` | the certificate's fingerprint is the issued one, and the cluster presents it to the Control Plane itself (a TLS session to its first direct endpoint, verified against its CA bundle and registered server name); when the job stated its result, its `fingerprint` and `presentedFingerprint` are the issued one too |
