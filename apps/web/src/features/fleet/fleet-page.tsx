@@ -5,6 +5,7 @@ import { useIsFetching, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import { useApi } from '../../lib/api/context.tsx'
 import { t } from '../../lib/i18n/i18n.ts'
+import { useMe } from '../../lib/session/guard.tsx'
 import { targetListKeys } from '../targets/keys.ts'
 import { wave9Keys } from '../wave9/keys.ts'
 import { ControlPlane } from './control-plane.tsx'
@@ -12,6 +13,7 @@ import { CriticalFindings } from './critical-findings.tsx'
 import { Databases } from './databases.tsx'
 import { FirstDatabase } from './first-database.tsx'
 import { fleetQuery } from './keys.ts'
+import { NoRole } from './no-role.tsx'
 import { RecentChanges } from './recent-changes.tsx'
 import { OpenPoints, VerdictCard } from './verdict-card.tsx'
 import { WorkQueue } from './work-queue.tsx'
@@ -21,9 +23,14 @@ import { WorkQueue } from './work-queue.tsx'
  * everything all right?", in one sentence with the five areas it rests on (`VerdictCard`); then
  * what stopped or is critical, only while there is such a thing; then the databases, what
  * happened lately and how ExponetDB itself is doing. While no database is connected the steps to
- * the first one take the place of the answer: there is nothing to be all right yet. No read grows with the number of databases (C-28).
+ * the first one take the place of the answer: there is nothing to be all right yet.
+ * Somebody without any role is told so and nothing is read (`NoRole`). No read grows with the number of databases (C-28).
  */
 export function FleetPage(): ReactNode {
+  return useMe().effectivePermissions.length === 0 ? <NoRole /> : <Overview />
+}
+
+function Overview(): ReactNode {
   const { client } = useApi()
   const queryClient = useQueryClient()
   const targets = useQuery(fleetQuery(client)).data?.targets

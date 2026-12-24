@@ -31,7 +31,10 @@ if [ "${1:-}" != --one ]; then
   }
   trap cleanup EXIT
   image="${LAB_IMAGE:-exponetdb-setup-lab}"
-  if [ -z "${LAB_IMAGE:-}" ]; then docker build -q --build-arg "PG=$pg" -t "$image" packaging/setup-lab > /dev/null; fi
+  if [ -z "${LAB_IMAGE:-}" ]; then
+    bash ../../tooling/ci/pull-images.sh packaging/setup-lab/Dockerfile
+    docker build -q --build-arg "PG=$pg" -t "$image" packaging/setup-lab > /dev/null
+  fi
   version=1.0.0-e2e
   release="$work/lab/exponetdb-node-$version-linux-amd64"
   mkdir -p "$release/doc"

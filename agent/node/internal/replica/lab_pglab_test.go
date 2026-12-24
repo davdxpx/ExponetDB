@@ -1274,8 +1274,19 @@ func (n *node) exec(ctx context.Context, sql string) error {
 	return c.Exec(ctx, sql)
 }
 
+// forLateServers is the limit d of a whole test that starts servers many times,
+// longer when tooling/dev/slow-postgres.sh makes each start take longer. The
+// limits of the single steps stay as they are.
+func forLateServers(d time.Duration) time.Duration {
+	late, err := strconv.ParseFloat(os.Getenv("EXDB_SLOW_PG_SECONDS"), 64)
+	if err != nil {
+		return d
+	}
+	return time.Duration(float64(d) * (1 + late))
+}
+
 func labContext(t *testing.T) context.Context {
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), forLateServers(time.Minute))
 	t.Cleanup(cancel)
 	return ctx
 }

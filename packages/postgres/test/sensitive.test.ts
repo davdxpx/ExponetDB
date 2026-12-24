@@ -20,6 +20,11 @@ const ALLOWED: readonly string[] = [
   'SELECT a.password FROM public.accounts a WHERE a.id > 3',
   'SELECT count(*) FROM public.accounts WHERE id > 1',
   'SELECT upper(note) FROM public.accounts',
+  'SELECT a.concat, a AS x FROM public.accounts a ORDER BY id',
+  'SELECT id, count(*) FROM public.accounts GROUP BY ROLLUP (id)',
+  // A row of a subquery or a CTE holds only what was selected into it.
+  'SELECT s.count FROM (SELECT count(*) FROM public.accounts) s ORDER BY s.count',
+  'WITH m AS (SELECT max(id) FROM public.accounts) SELECT id FROM public.accounts, m WHERE id = m.max',
   'SHOW search_path',
 ]
 
@@ -53,6 +58,24 @@ const REFUSED: readonly (readonly [string, string])[] = [
   ],
   ['SELECT * FROM (SELECT * FROM public.accounts) s', '*'],
   ["EXPLAIN ANALYZE SELECT id FROM public.accounts WHERE password = 'x'", 'password'],
+  // A whole row holds the masked column: `t.f` is the call `f(t)`, and an output name refers to it.
+  ["SELECT id FROM public.accounts a WHERE a.concat LIKE '%x%'", 'concat'],
+  ["SELECT id FROM public.accounts WHERE public.accounts.to_jsonb ->> 'x' = 'y'", 'to_jsonb'],
+  // The name of a subquery that is also the name of a table stays a table's.
+  [
+    'SELECT s.id FROM public.accounts s WHERE s.concat = (SELECT s.n FROM (SELECT 1 AS n) s)',
+    'concat',
+  ],
+  ['SELECT id, a AS x FROM public.accounts a ORDER BY x', 'x'],
+  ['SELECT id, a.concat FROM public.accounts a ORDER BY concat', 'concat'],
+  ['SELECT id, a.row_to_json AS x FROM public.accounts a GROUP BY id, x', 'x'],
+  ['SELECT row_to_json(j) FROM public.accounts a JOIN public.other o USING (id) AS j', 'j'],
+  ['SELECT password FROM public.accounts GROUP BY GROUPING SETS ((1))', 'position'],
+  [
+    'SELECT password, id FROM public.accounts GROUP BY GROUPING SETS (ROLLUP (id, (1, 2)))',
+    'position',
+  ],
+  ['SELECT password FROM public.accounts GROUP BY CUBE (1)', 'position'],
   // A column alias list renames a masked column by position (REV-SEC R-01).
   ["SELECT id FROM public.accounts AS a(id, e) WHERE e LIKE 'a%'", 'column alias list'],
   ['SELECT e FROM public.accounts AS a(i, e) ORDER BY e', 'column alias list'],
