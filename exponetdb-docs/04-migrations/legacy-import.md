@@ -964,14 +964,23 @@ When a database moves (for REOSA: from the hosted provider to `db-01`), the
 **[DECIDED]** (verification campaign VC-075, 2026-11-02) Nothing re-stamps the
 identity marker of a database that was dumped and restored by hand: the copy
 carries the old marker and database object id, and it is refused
-(`TARGET_IDENTITY_MISMATCH`, in every environment). A moved database is
-therefore **imported after the move**: register the new database as a new target
-and import its history (`legacy import`), then accept the baseline; the old
-target is decommissioned. The ledger inside a dump is data of the copy; it is
-not adopted. Only ExponetDB's own restore operation
+(`TARGET_IDENTITY_MISMATCH`, in every environment). What happens to
+a moved database depends on whether the dump contains the `exponetdb` schema.
+**[OBSERVED]** (2026-12-24, read in the code; corrects what this section said):
+
+- **Without it** (`pg_dump --exclude-schema=exponetdb`) the copy has no marker and
+  can be registered as a new target, whose history is imported (`legacy import`)
+  before the baseline is accepted. The old target is decommissioned. It keeps its
+  path for good, so the new target needs another one.
+- **With it** the copy cannot be registered at all: `target.register` refuses the
+  marker of another target (`other_target`) or of another installation
+  (`foreign_installation`), and nothing takes the marker over. A command for that is
+  **[OPEN: OD-104]**.
+
+Only ExponetDB's own restore operation
 ([ADR-0038](../01-architecture/adr/0038-restore-plans-drills-and-offline-runbooks.md))
-stamps a target it creates. A `target.rehome` kind is not built (it needs the
-generation bump of the ledger mirror, see [`ledger.md`](./ledger.md) §5). See
+stamps a target it creates. A `target.rehome` kind is not built
+(it needs the generation bump of the ledger mirror, see [`ledger.md`](./ledger.md) §5). See
 [`../13-integrations/reosa-integration.md`](../13-integrations/reosa-integration.md).
 
 ## 6. Edge cases

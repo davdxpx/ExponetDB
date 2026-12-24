@@ -116,6 +116,7 @@ to **[DECIDED]** with a link to the resolved entry.
 | OD-98 | Lock risk of a metadata-only `ADD COLUMN` on production | **decided** 2026-12-07 by the orchestrating session under the owner's delegation ([D-30](../14-roadmap/maturation/decisions.md)): (a), as built (raised 2026-12-06, maturation round 2, UXT-5 N8; D-MIG-7) | (a) keep `high` and the approval (default, built); (b) `medium` when the column is metadata-only and the bundle's `lockTimeout` is short; (c) `medium` for every metadata-only `ADD COLUMN` | nothing | yes |
 | OD-101 | Scope of the session conditions of target health (maturation CI-ROOT) | **decided** 2026-12-07 by the orchestrating session under the owner's delegation ([D-32](../14-roadmap/maturation/decisions.md)): (b); implementation is a follow-up | conditions from the sessions of the whole server, as built; recommendation (b): judge `idle_in_transaction`, `long_running`, `stalled_sessions` and `lock_waits` on the target's own database and keep the server-wide ones (connections, a transaction that holds back the server's horizon) as their own conditions; `xid_age_high` is already per database | nothing | yes |
 | OD-103 | An old primary that comes back after a forced takeover | open | (a) ask the other server first, start anyway after one minute without an answer, and stop as soon as the takeover is known | the forced takeover (ADR-0043 piece 7); not the switchover by hand | yes |
+| OD-104 | Handing a marked database to a new installation | open (2026-12-24); nothing is built | (a) an operation of its own: the old installation is locked out of the cluster first, ExponetDB checks what it can see, a person answers for the rest | taking databases over after a lost keyring or a lost Control Store; registration stays refused until then | yes |
 
 ---
 
@@ -2937,4 +2938,34 @@ owner's words in the initiative's `status.md`): option (a), as built. Every
   and no connection between the two. Under (b) every reboot of the primary
   while the second server is away stops all writes, which is far more likely.
 - **Blocks.** The forced takeover only.
+- **Owner decision needed.** Yes.
+
+## OD-104. Handing a marked database to a new installation
+
+- **Added.** 2026-12-24.
+- **Question.** The keyring or every dump of the Control Store is lost, so a new
+  installation takes the place of the old one. The databases carry the identity
+  marker of the old one, and `target.register` refuses them
+  (`foreign_installation`). What has to be proven before the new installation may
+  replace the marker?
+- **Why it matters.** The refusal keeps two installations off one database (T34).
+  Without a way over, a lost keyring leaves every database unmanaged for good,
+  although it lost nothing. The marker stops the old installation inside the
+  database as soon as it is replaced, but not on the cluster and the host: there
+  only its logins and its agent count.
+- **Options.** (a) An operation of its own, for people only, `critical`, with an
+  approval on production. The old installation is locked out first: new passwords
+  for all ExponetDB logins, and an agent enrolled with the new installation. ExponetDB checks the
+  owner and the shape of the marker and the ledger, the id of the old installation
+  that the person names, and that no foreign ExponetDB session is open. The person
+  states that the old installation is off. The ledger is then adopted by a second
+  plan (`ledger.reconcile`). (b) The same, but only with a release signed by the old
+  installation; it cannot give one when it is lost, which is the case at hand.
+  (c) No operation: a superuser removes the marker by hand, unchecked and without
+  an audit event.
+- **Recommendation.** (a).
+- **Related, not decided here.** A database of this installation that was restored
+  from a logical backup into another cluster (`other_target`) stays the same target and moves: the
+  placement move of [`registry.md` §3](../02-control-plane/registry.md#3-changing-where-a-target-lives).
+- **Blocks.** Taking databases over after such a loss. Nothing else.
 - **Owner decision needed.** Yes.
