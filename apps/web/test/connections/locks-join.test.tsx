@@ -101,6 +101,26 @@ describe('the blockers with their sessions', () => {
     expect(item(list, 303).querySelector('[data-slot="blocker-details"]')).toBeNull()
   })
 
+  it('does not believe the operation an application name claims when the role is another', async () => {
+    const OP = 'op_01M4S9000000000000000000P2'
+    const w = world()
+    w.locks = lockGraph([
+      wait({ waitingPid: 202, blockingPids: [101], exponetdbOperationId: OP }),
+      wait({ waitingPid: 303, blockingPids: [202], exponetdbOperationId: OP }),
+    ])
+    const named = { applicationName: `exponetdb/${OP}`, exponetdbOperationId: OP }
+    w.sessions = sessionList([
+      session({ pid: 202, role: 'reporting', ...named }),
+      session({ pid: 303, role: 'exponetdb_migrator', ...named }),
+    ])
+    mountDiagnostics(PATH, w)
+    await tree()
+    const row = (pid: number) => document.querySelector(`tr[data-wait-pid="${pid}"]`) as HTMLElement
+    await waitFor(() => expect(row(202)).toHaveTextContent('Not confirmed'))
+    expect(row(202)).not.toHaveTextContent(OP)
+    expect(row(303)).toHaveTextContent(OP)
+  })
+
   it('says the details are as of the sessions read, matched by process number, and how far apart the reads are', async () => {
     const w = world()
     const graphAt = '2026-10-20T10:00:00.000Z'

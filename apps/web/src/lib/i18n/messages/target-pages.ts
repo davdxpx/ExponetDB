@@ -423,15 +423,17 @@ const configurationMessages = {
   'configuration.postgres.caption': 'PostgreSQL settings of this database',
   'configuration.postgres.column.name': 'Setting',
   'configuration.postgres.column.value': 'Value',
-  'configuration.postgres.column.source': 'Set by',
-  'configuration.postgres.column.applies': 'A change applies',
   'configuration.postgres.category': 'Category',
   'configuration.postgres.withheld': 'Withheld (can carry a secret)',
   'configuration.postgres.noValue': 'No value',
   'configuration.postgres.pendingRestart': 'Changed; waits for a restart',
-  'configuration.postgres.sourceSession': "ExponetDB's read session",
+  'configuration.postgres.emptyValue': 'Empty',
+  'configuration.postgres.setBy': 'Set by {source}',
+  'configuration.postgres.applies': 'A change applies:',
+  'configuration.postgres.waiting': 'Changed, waiting for a restart:',
+  'configuration.noMatch': 'No match in this read.',
   'configuration.postgres.readSession':
-    "Not visible: ExponetDB's read session sets this itself, so the cluster's value cannot be read from it",
+    "Not visible, because ExponetDB's read session sets its own value:",
   'configuration.postgres.context.internal': 'Never (fixed when built)',
   'configuration.postgres.context.postmaster': 'After a restart',
   'configuration.postgres.context.sighup': 'After a reload',
@@ -446,9 +448,7 @@ const configurationMessages = {
   'configuration.pgRoles.more': 'More roles exist than one read returns.',
   'configuration.pgRoles.caption': 'Roles of the cluster of this database',
   'configuration.pgRoles.column.name': 'Role',
-  'configuration.pgRoles.column.attributes': 'Attributes',
   'configuration.pgRoles.column.memberOf': 'Member of',
-  'configuration.pgRoles.column.limits': 'Limits',
   'configuration.pgRoles.none': 'None',
   'configuration.pgRoles.admin': '(with admin option)',
   'configuration.pgRoles.noLimit': 'No connection limit',
@@ -511,7 +511,7 @@ const configurationMessages = {
   'configuration.connect.notPermitted.title':
     'Only registry administrators can see endpoint addresses',
   'configuration.connect.notPermitted.body':
-    'Endpoint addresses need the registry.manage permission. ExponetDB did not ask for them.',
+    'Endpoint addresses need the registry.manage permission for the whole installation. ExponetDB did not ask for them.',
   'configuration.connect.noPlacement':
     'This target is not placed on a cluster, so there is no endpoint to connect to.',
   'configuration.connect.empty':

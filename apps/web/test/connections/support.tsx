@@ -1,5 +1,5 @@
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { configure, render } from '@testing-library/react'
+import { configure, render, screen } from '@testing-library/react'
 import { vi } from 'vitest'
 import { AppProviders } from '../../src/app/providers.tsx'
 import { createAppRouter } from '../../src/app/router.ts'
@@ -206,4 +206,16 @@ export function mountDiagnostics(initialPath: string, world: DiagnosticsWorld) {
     </AppProviders>,
   )
   return { router, queryClient, fetchFn }
+}
+
+/** Opens the row of a process in the sessions list (the first row without one). */
+export async function openRow(
+  user: { readonly click: (element: Element) => Promise<void> },
+  pid?: number,
+): Promise<HTMLElement> {
+  const name =
+    pid === undefined ? /, Details of process/ : new RegExp(`, Details of process ${pid}$`)
+  const [button] = await screen.findAllByRole('button', { name })
+  await user.click(button as HTMLElement)
+  return (button as HTMLElement).closest('li') as HTMLElement
 }

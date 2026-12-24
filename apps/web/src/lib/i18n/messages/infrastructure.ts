@@ -19,7 +19,7 @@ export const infrastructureMessages = {
     'Does not drop, stop or change the PostgreSQL cluster, any database on it, any backup or any secret.',
   'infra.retire.notPermitted.title': 'Removal needs registry administration',
   'infra.retire.notPermitted.body':
-    'Removing this record needs the registry.manage permission. Blocking resources may exist; ExponetDB did not read them for you.',
+    'Removing this record needs the registry.manage permission for the whole installation. Blocking resources may exist; ExponetDB did not read them for you.',
   'infra.retire.retired.server': 'This server was removed from ExponetDB',
   'infra.retire.retired.cluster': 'This cluster was removed from ExponetDB',
   'infra.retire.blockers.title': 'Before it can be removed',
@@ -113,11 +113,6 @@ export const infrastructureMessages = {
   'infra.tier.noneDerived': 'No database yet',
   'infra.source.agent': 'Reported by the agent',
   'infra.source.store': 'Read from the Control Store',
-  'infra.expiry.expired': 'Expired {time}',
-  'infra.expiry.soon': 'Expires soon: {time}',
-  'infra.expiry.valid': 'Valid until {time}',
-  'infra.expiry.not_yet': 'Not valid yet; valid until {time}',
-  'infra.expiry.unknown': 'Validity not known',
 
   // Servers.
   'infra.servers.title': 'Servers',
@@ -177,10 +172,50 @@ export const infrastructureMessages = {
   'infra.server.title': 'Server',
   'infra.server.description': 'One server, the nodes and clusters on it, and its enrollment.',
   'infra.server.what': 'Server',
+  'infra.server.answer.title': 'State of this server',
+  'infra.server.answer.loading': 'Checking this server.',
+  'infra.server.answer.ok': 'The agent reports, and the disks it watches have room.',
+  'infra.server.answer.okLimits':
+    'This report does not say whether the databases run. The page of each database does.',
+  'infra.server.answer.attention': 'Something on this server needs a look.',
+  'infra.server.answer.problem': 'This server needs help now.',
+  'infra.server.answer.offline':
+    'The agent on this server is silent. How the server is doing is not known.',
+  'infra.server.answer.noAgent':
+    'No agent is connected for this server, so ExponetDB cannot see how it is doing.',
+  'infra.server.answer.pending': 'The agent is enrolled but not connected yet.',
+  'infra.server.answer.unknown': 'How this server is doing is not known.',
+  'infra.server.answer.stale': 'The last report is too old to say how this server is doing.',
+  'infra.server.answer.noDisk': 'The agent reports, but not how full the disks are.',
+  'infra.server.answer.clustersUnread':
+    'The agent reports, but the clusters registered on this server could not all be read.',
+  'infra.server.answer.failed':
+    'How this server is doing could not be read. This does not mean that it is fine.',
+  'infra.server.answer.causes': 'What needs a look',
+  'infra.server.answer.openAgent': 'Open the agent',
+  'infra.server.cause.diskCritical': 'A disk is almost full. PostgreSQL can stop when it is full.',
+  'infra.server.cause.diskHigh': 'A disk is filling up.',
+  'infra.server.cause.clusterNotReached':
+    'A registered PostgreSQL cluster did not answer the agent when it last connected. The agent looks again when it reconnects, for example after its restart.',
+  'infra.server.cause.degraded': 'The agent works with limits.',
+  'infra.server.cause.clock': 'The clock of this server is off by more than 30 seconds.',
+  'infra.server.cause.certificate':
+    "The agent's certificate was not renewed in time. When it expires, the agent goes silent.",
+  'infra.server.cause.certificateExpired': "The agent's certificate has expired.",
+  'infra.server.host.load': 'Load',
+  'infra.server.host.cpus': '({count} CPUs)',
+  'infra.server.host.memory': 'Memory used',
+  'infra.server.host.gib': '{gib} GiB',
+  'infra.server.host.ofTotal': '(of {total} GiB)',
+  'infra.server.host.disk': 'Fullest disk the agent watches',
+  'infra.server.host.percent': '{percent} % full',
+  'infra.server.host.reported': 'Reported by the agent',
+  'infra.server.host.lastReported': 'Last reported by the agent',
   'infra.server.facts.title': 'Server',
   'infra.server.nodes.title': 'Nodes on this server',
   'infra.server.nodes.none': 'No node agent is enrolled on this server.',
   'infra.server.clusters.title': 'Clusters on this server',
+  'infra.server.clusters.version': 'PostgreSQL {version}',
   'infra.server.clusters.none': 'No cluster is registered on this server.',
 
   // Enrollment.
@@ -313,7 +348,6 @@ export const infrastructureMessages = {
   'infra.cluster.endpoints.what': 'Endpoints',
   'infra.cluster.endpoints.none': 'This cluster has no endpoint.',
   'infra.cluster.endpoints.truncated': 'Endpoints beyond the first page',
-  'infra.cluster.endpoints.label': 'Label',
   'infra.cluster.endpoints.kind': 'Kind',
   'infra.cluster.endpoints.address': 'Address',
   'infra.cluster.endpoints.tls': 'TLS server name',
@@ -380,7 +414,7 @@ export const infrastructureMessages = {
   'infra.endpoint.add.submit': 'Create endpoint plan',
   'infra.endpoint.add.pending': 'This cluster is retired, so it takes no new endpoint.',
   'infra.endpoint.manage.notPermitted':
-    'Adding or retiring an endpoint needs the permission registry.manage. Every change is a plan.',
+    'Adding or retiring an endpoint needs the permission registry.manage for the whole installation. Every change is a plan.',
   'infra.endpoint.actions': 'Actions',
   'infra.endpoint.retire': 'Retire',
   'infra.endpoint.retire.label': 'Retire the endpoint {endpoint}',
@@ -406,7 +440,7 @@ export const infrastructureMessages = {
     'Confirm the cluster first: a database is registered on a confirmed cluster.',
   'infra.database.register.retired': 'This cluster is retired, so no database is registered on it.',
   'infra.database.register.notPermitted':
-    'Registering a database needs the permission registry.manage. Every change is a plan.',
+    'Registering a database needs the permission registry.manage for the whole installation. Every change is a plan.',
   'infra.bootstrap.title': 'Role bootstrap SQL',
   'infra.bootstrap.description':
     "A person runs this once on the external cluster with the provider's administrative tools. It creates ExponetDB's roles and contains no password.",
@@ -510,19 +544,8 @@ export const infrastructureMessages = {
   'infra.nodes.column.heartbeat': 'Last heartbeat',
   'infra.nodes.column.skew': 'Clock skew',
   'infra.nodes.column.capabilities': 'Capabilities',
-  'infra.node.state.active': 'Active',
-  'infra.node.state.degraded': 'Degraded',
-  'infra.node.state.offline': 'Offline: no heartbeat within 60 s',
-  'infra.node.state.revoked': 'Revoked',
-  'infra.node.state.unknown': 'State not known',
-  'infra.node.state.pending_enrollment': 'Enrolled, not bound yet',
-  'infra.node.state.decommissioned': 'Decommissioned',
-  'infra.node.state.binding_failed': 'Binding failed',
   'infra.node.version.none': 'Not reported',
   'infra.node.heartbeat.none': 'No heartbeat received',
-  'infra.node.skew.notReported': 'Not reported',
-  'infra.node.skew.value': '{ms} ms',
-  'infra.node.skew.beyond': '(beyond the 30 s jobs tolerate)',
   'infra.node.capabilities.count': '{count} capabilities',
 
   // Node detail.

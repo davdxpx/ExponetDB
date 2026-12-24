@@ -16,7 +16,7 @@ import { useApi } from '../../lib/api/context.tsx'
 import { t } from '../../lib/i18n/i18n.ts'
 import { toReadable } from '../../lib/query/readable.ts'
 import { useMe } from '../../lib/session/guard.tsx'
-import { holds } from './fields.tsx'
+import { holdsForAll } from '../../lib/session/holds-at.ts'
 import { ACCESS_PAGE_LIMIT } from './keys.ts'
 import { ListView } from './list-view.tsx'
 import { bindingsQuery, identitiesQuery, rolesQuery } from './people-keys.ts'
@@ -40,7 +40,7 @@ import { type StatusLine, StatusLines, useStatusLine } from './status.tsx'
 export function RolesPage(): ReactNode {
   const { client } = useApi()
   const me = useMe()
-  const canManage = holds(me, 'access.manage')
+  const canManage = holdsForAll(me, 'access.manage')
   const line = useStatusLine()
   const Link = useLinkComponent()
   const roles = useQuery(rolesQuery(client))
