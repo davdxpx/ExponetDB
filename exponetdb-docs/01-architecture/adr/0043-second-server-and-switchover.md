@@ -44,6 +44,37 @@ which the plan states in bytes and seconds. A switchover by hand loses
 nothing, except the content of **unlogged** tables: a standby has none of it,
 and the fence empties them on the old primary too. The pre-check names them.
 
+**Members in the Control Store** (piece 3, **[PLANNED]**).
+
+- **The primary is the cluster's server.** `registry.clusters.server_id` names it
+  as today. The new table `registry.cluster_members` holds the other servers
+  only. So there is exactly one primary by construction, every existing cluster is
+  valid without a change, and every existing job goes to the primary as before. A
+  switchover (piece 5) exchanges the two in one transaction.
+- **A row** is the cluster, the server, when and by which operation it was added
+  and removed, and nothing observed. Role, lag and slot are read, not stored
+  here: a stored copy would be believed after it stopped being true. A removed
+  row stays as history. A server is a member of a cluster at most once at a time.
+- **Added by a plan** (`registry.cluster.member.add`) on an active cluster that the
+  node agent manages. The other server is active, has a live node of its own, and
+  that node reports the cluster's system identifier exactly once. The database
+  checks this again when the row is written, with the server and node locked, as
+  an adoption does. The same identifier proves a common origin, not that the
+  server follows: a copied data directory passes too. So the member is shown as
+  "not checked" until its own node said that it streams from the primary.
+- **The tier of a member's server is at least that of the cluster.** It holds the
+  same data. Without this rule, a server with a copy of production data and no
+  cluster of its own would count as nonprod for every node operation. Adding a
+  member to a production cluster needs production authority and a person's
+  approval, as every production change does.
+- **Only reads go to a member.** The node mapping takes a member's node for
+  `replication.inspect@1` and nothing else, until pieces 4b and 5 add their own
+  steps. Today it refuses every node but the primary's, so a standby can only be
+  inspected once it is a member.
+- **Removing** (`registry.cluster.member.remove`) changes the record, not the
+  server. A server with a live membership cannot be retired, and a cluster
+  with one cannot either.
+
 ### 2. The fence is PostgreSQL's own: `standby.signal`
 
 A server whose data directory holds `standby.signal` starts as a standby and
