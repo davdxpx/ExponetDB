@@ -249,7 +249,7 @@ func slowLine(t *testing.T, port int) int {
 				buf := make([]byte, 1<<16)
 				for {
 					n, err := to.Read(buf)
-					time.Sleep(200 * time.Millisecond)
+					time.Sleep(time.Second) // several readings fit in, also on a busy machine
 					if _, werr := from.Write(buf[:n]); err != nil || werr != nil {
 						return
 					}

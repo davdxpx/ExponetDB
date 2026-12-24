@@ -127,10 +127,12 @@ open:
 - **An unknown lag is `null`, never 0.** A standby knows its lag only while its
   receiver streams and has heard from the server it streams from (its upstream)
   on this connection. PostgreSQL shows a receiver as streaming before that, with
-  the position of the connection before.
+  the position of the connection before. A standby that is fine can therefore
+  read `null` for some seconds after it connected, until something is written.
 - **`lagMilliseconds` of a standby is an estimate.** Once everything reported is
-  replayed it is the time since the last message, so an idle pair that is fine
-  shows up to half of `wal_sender_timeout` (30 s by default). While it is behind
+  replayed it is the time since the last message. An idle pair that is fine
+  shows up to half of `wal_receiver_timeout` (30 s by default), less with a short
+  `wal_sender_timeout`, and any age when `wal_receiver_timeout` is 0. While it is behind
   it is the age of the last commit it replayed, so the first record after a
   quiet night can show hours for a moment. That age compares the primary's clock
   with the standby's and is wrong by their difference; a negative age is `null`.
