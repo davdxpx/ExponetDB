@@ -305,6 +305,33 @@ describe('the SQL workspace', () => {
     expect(screen.getByText('The server canceled the query.')).toBeInTheDocument()
   })
 
+  it('offers the cancel beside Run and in the result while an explain with actual times runs', async () => {
+    const w = world()
+    let release: (value: unknown) => void = () => {}
+    w.holds.set(
+      'POST /api/v1/targets/shop%2Fplatform%2Fstaging/explain',
+      new Promise((resolve) => {
+        release = resolve
+      }),
+    )
+    mountSql(SQL, w)
+    type(await editor(), 'SELECT 1')
+    expect(screen.queryByRole('button', { name: 'Cancel the query' })).toBeNull()
+    await userEvent.click(screen.getByLabelText('Explain with actual times (runs the query)'))
+    await userEvent.click(screen.getByRole('button', { name: 'Explain' }))
+    await waitFor(() => expect(w.calls('POST', '/explain')).toHaveLength(1))
+    const sent = w.calls('POST', '/explain')[0]?.body as { queryId: string; analyze?: boolean }
+    expect(sent.analyze).toBe(true)
+    expect(await screen.findAllByRole('button', { name: 'Cancel the query' })).toHaveLength(2)
+    const bar = document.querySelector('[data-block="sql-toolbar"]') as HTMLElement
+    await userEvent.click(within(bar).getByRole('button', { name: 'Cancel the query' }))
+    await waitFor(() => expect(w.calls('POST', `/queries/${sent.queryId}/cancel`)).toHaveLength(1))
+    await act(async () => release(undefined))
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Cancel the query' })).toBeNull(),
+    )
+  })
+
   it('shows EXPLAIN through the explain endpoint with its summary', async () => {
     const w = world()
     mountSql(SQL, w)

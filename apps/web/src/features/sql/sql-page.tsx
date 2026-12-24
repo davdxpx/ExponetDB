@@ -686,6 +686,17 @@ export function SqlBody(props: {
                   </label>
                 </div>
                 <div className="flex flex-wrap items-center gap-2 max-sm:w-full max-sm:*:flex-1">
+                  {/* Beside Run as well as in the result: a long text puts the result out of sight. */}
+                  {run.kind === 'running' ? (
+                    <Button
+                      variant="outline"
+                      size="tiny"
+                      onClick={() => void cancelRun()}
+                      disabled={run.cancel.kind === 'requested'}
+                    >
+                      {t('sql.run.cancel')}
+                    </Button>
+                  ) : null}
                   <Button
                     variant="outline"
                     size="tiny"
