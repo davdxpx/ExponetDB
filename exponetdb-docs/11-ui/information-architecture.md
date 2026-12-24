@@ -319,7 +319,25 @@ Logs are part of Connections and Performance (redacted PostgreSQL log lines via
 the node capability), not a separate section, because they are only useful in
 context.
 
-### 2.3 Cluster and node level
+### 2.3 Server, cluster and node level
+
+`/infrastructure/servers/<id>`: first how the server is doing, in one
+sentence with its causes, and under it the load, the memory and the fullest
+disk its agent watches, with the time of the report. **[DECIDED]** The answer is
+good only when the agent was read now, is active and reported a disk below
+80 %, and the clusters registered on the server were read in full; from 80 % it asks for a look, from 90 % for help (`disk_high`,
+[`health.md` §3](../10-observability/health.md#3-named-conditions)). A silent
+agent is a problem and leaves the server's state unknown: its values stay as the
+last ones, without a color. A server without an agent, a read that failed or
+does not hold every node, and a value that was not reported (the node read
+answers 0) are said as such, never as fine. The good sentence speaks
+of the agent and the disks it watches only: whether PostgreSQL runs is not in
+the report, and the page says so. A registered cluster managed through the agent
+that did not answer when it last connected, a limited agent, a clock off by more than
+30 s and a certificate that missed its renewal ask for a look. Then come the
+clusters and nodes on the server, its facts, enrollment and removal.
+"Register cluster on this server" and the enrollment of a node appear only with
+`registry.manage` for the whole installation, on a server that is not retired.
 
 `/infrastructure/clusters/<id>`: placements (which targets live here), PostgreSQL
 version and settings, roles (cluster-wide desired state), extensions available,
@@ -363,8 +381,8 @@ else on this page still holds.
   and when a session ends, like the SQL drafts). The shell draws the trail
   of a detail page from the matched route, from validated ids only: in the
   header, and for a schema kind of a database in a row above the page. The
-  pages of a database have `D` sequences (`D` then `S` schema, `D` then `B`
-  backups; `TARGET_SHORTCUTS` in `navigation.ts`), listed by `?` and in the
+  pages of a database have `D` sequences (`D` then `S` schema, `D` then `T`
+  data, only for a person who may read data there, `D` then `B` backups; `TARGET_SHORTCUTS` in `navigation.ts`), listed by `?` and in the
   tooltips of the target's rail. The target header carries a
   health chip (state, source and age; "not read", "out of date" and "no
   sample" are never green) and the Findings tab an open-findings badge after
@@ -431,6 +449,19 @@ else on this page still holds.
   A person with `audit.read` gets a link to the reads of
   this database in the audit. A schema change shows in the list after at most
   30 seconds (the reuse of a schema read).
+  Pages that name a table lead there, for a person who may read data in that
+  database and for nobody else: the search (§3.1), "See its rows" of a table on
+  the schema page, the tables and indexes of the performance page, and the
+  proposals for a slow statement. The table statistics do not say whether a name
+  is a table or a materialized view, so their link narrows the list to the name
+  instead of choosing an object. Statistics and proposals can name a table the
+  schema snapshot leaves out (one of an extension, or in a schema the project does
+  not manage); where the list then finds nothing, or a named object is gone, the
+  data page says why a table can be missing. Where the
+  rows may not be read, the page still leads to the structure of the table a
+  link named. The links follow the permission only: the data-read setting of a
+  database is not readable for everyone, so where it switches reads off, a link
+  still opens the data page, which says so and leads to the structure.
 - **What a read costs.** **[DECIDED]** (2026-12-23) "What does this read
   cost?" on the row browser sends the same statement with the same values to
   `/explain` (a plain `EXPLAIN`, never `ANALYZE`, so no row is read; an audited
@@ -503,6 +534,9 @@ else on this page still holds.
     its protection.
   - Two settings are needed for "all right": the size of ExponetDB's own volume
     (`EXPONETDB_CONTROL_STORE_VOLUME_BYTES`) and a second place for the audit log.
+  - Somebody who holds no permission at all, usually right after the invitation,
+    sees one sentence, whom to ask and "Check again" in place of everything
+    below it; nothing else is read.
   - While no database is connected the first steps take the place of the answer;
     areas with a problem or something worth a look are listed below them.
   - Below it, unless the counts say there is none: the changes that stopped
@@ -685,11 +719,20 @@ else on this page still holds.
   can use: a fleet page whose `permission:` requirements the person holds at
   no scope (`Me.effectivePermissions`) is left out of the section menu, the
   phone sheet and the command menu, and a section without such a page is left
-  out of the rail (Infrastructure needs `nodes.read`; Audit needs `audit.read`; the Access pages other than the
-  person's own clients and "Connect a client" need `access.read`; Policies
+  out of the rail (Projects, Databases and the settings of products, projects and environments need
+  `targets.read`; Findings `diagnostics.read`; Promotion `migrations.read`; Approvals
+  `plans.approve`; Backups `backups.read`; Infrastructure needs `nodes.read`; Audit needs `audit.read`; the Access pages other than
+  "Connect a client" need `access.read`, also Connected apps, which lists the
+  clients of everybody, while a person's own are on the account page; Policies
   `access.read`; Notifications `policy.manage`; Break-glass `policy.manage` or
   `breakglass.activate`, since it also lists the person's own grants). A
-  section whose first page is left out goes to its first page that is not. It
+  section whose first page is left out goes to its first page that is not.
+  `access.read`, `nodes.read` and `policy.manage` count here only when they are
+  held for the whole installation, because people, servers and policies belong
+  to it (the page Installation goes with `nodes.read`); `audit.read` and the others count at any scope. Buttons follow the
+  same line: a new product, server, cluster or person needs the permission for
+  the installation, a project or an environment for its product, the state of
+  a database for that database (`apps/web/src/lib/session/holds-at.ts`). It
   is a reading aid: a page reached by its address still shows the server's
   refusal. On the SQL page a person without `data.read` for the target gets
   Run and Explain disabled with a note naming the permission and the tier, and
@@ -711,7 +754,7 @@ else on this page still holds.
   links to add servers, register clusters or enroll nodes (which are small
   outline buttons for those who may). Without `nodes.read` the overview says
   in one quiet line that the Control Plane's health is for people who may
-  read the infrastructure, and reads nothing; without `backups.read` the
+  read the servers of the whole installation, and reads nothing; without `backups.read` the
   target overview's Backups fact says it is not shown to the person, never
   "Could not read (PERMISSION_DENIED)".
 
@@ -786,6 +829,9 @@ above the commands in the same list, so arrow keys and Enter work alike.
   everything sees "Nothing matches in what you may read."; otherwise it says
   "Nothing found so far." Schemas outside the managed scope of a database are
   not part of its snapshot and are never found.
+- A table or a materialized view opens on the data page for a person who may read
+  data in that database, and on its schema page for anyone else. A plain view and
+  every other object opens on its schema page: the server reads no rows of a view.
 - Names come from databases and people: they are shown as text with hidden
   characters marked, and travel to a page only as an encoded query value or a
   validated id.

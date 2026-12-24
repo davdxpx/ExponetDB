@@ -154,7 +154,7 @@ describe('the path of a fleet page', () => {
     const id = `idn_${ULID}`
     const trail = breadcrumbTrail('/_app/access/people/$identityId', { identityId: id })
     expect(fleetPath(`/access/people/${id}`, trail, NONE)).toEqual([
-      { label: 'Access', href: '/access/connected-apps' },
+      { label: 'Access', href: '/connect' },
       { label: 'People' },
       { label: id },
     ])
@@ -184,7 +184,7 @@ describe('the path of a fleet page', () => {
 
   it('leads a section to the first page the person is offered, as the rail does', () => {
     expect(fleetPath('/access/roles', undefined, NONE)).toEqual([
-      { label: 'Access', href: '/access/connected-apps' },
+      { label: 'Access', href: '/connect' },
       { label: 'Roles' },
     ])
   })
