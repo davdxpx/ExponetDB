@@ -1,6 +1,7 @@
 import type {
   BackupPolicyBody,
   BackupRepositoryAdoptRequest,
+  BackupRepositoryCheckRequest,
   DrillPlanRequest,
   NodeCapabilityKey,
   RestorePlanRequest,
@@ -32,7 +33,7 @@ import {
   type RepositoryRecord,
 } from './records.ts'
 import { RUN_OPEN } from './released.ts'
-import { previewRestore } from './restore-preview.ts'
+import { previewRestore, refusedSelection } from './restore-preview.ts'
 import { selectable } from './selectable.ts'
 import { type SourceRequest, selectSource } from './selection.ts'
 
@@ -317,6 +318,70 @@ export async function planOfflineKeyAttestation(
   })
 }
 
+/** pgBackRest 2.59.3 published the check of the sub-keys on this day. */
+const SUBKEY_CHECK_PUBLISHED_MS = Date.UTC(2026, 9, 4)
+
+/**
+ * `backup.repository.record_check` (ADR-0036 §2 and §5): a person records what they checked by hand.
+ * The newest record of a subject counts; a failed one is recorded like a passed one.
+ */
+export async function planRepositoryCheck(
+  tx: Tx,
+  context: BackupPlanContext,
+  actor: RegistryActor,
+  repositoryId: string,
+  check: BackupRepositoryCheckRequest,
+): Promise<PlanRecord> {
+  const r = await getRepository(tx, repositoryId)
+  if (r === undefined) throw new BackupError('NOT_FOUND')
+  if (r.state === 'retired') throw conflict('repository_retired')
+  if (check.subject === 'deletion_lock') {
+    if (r.provider === 'posix') throw conflict('check_not_applicable')
+    if (
+      check.outcome === 'passed' &&
+      r.lockMode === 'none' &&
+      Date.parse(check.checkedAt) < r.createdAt.getTime()
+    ) {
+      throw conflict('check_before_adoption')
+    }
+  } else {
+    if (r.engine !== 'pgbackrest') throw conflict('check_not_applicable')
+    if ((r.observedCipher ?? r.cipher) === 'none') throw conflict('repository_unencrypted')
+    if (Date.parse(check.checkedAt) < SUBKEY_CHECK_PUBLISHED_MS) {
+      throw conflict('check_before_advisory')
+    }
+    // An engine below the floor can still write a weak sub-key: a passed check would not last.
+    if (check.outcome === 'passed') {
+      if (r.engineAdvisory === 'below_floor') throw conflict('repository_engine_below_floor')
+      if (r.engineAdvisory === 'unknown') throw conflict('repository_engine_unknown')
+    }
+  }
+  if (Date.parse(check.checkedAt) > nowOf(context)) throw conflict('check_in_future')
+  const cluster = await getCluster(tx, r.clusterId)
+  const tier = cluster === undefined ? undefined : clusterTier(cluster)
+  return storeRegistryPlan(tx, context, actor, {
+    kind: 'backup.repository.record_check',
+    actionClass: 'high',
+    subject: { clusterId: r.clusterId, ...(tier === undefined ? {} : { tier }) },
+    content: {
+      repositoryId,
+      clusterId: r.clusterId,
+      check: check.subject,
+      outcome: check.outcome,
+      checkedAt: check.checkedAt,
+      observed: check.observed,
+      recordedBy: actor.identityId,
+    },
+    expectedState: { cipher: r.observedCipher ?? r.cipher },
+    analysis: {
+      effect:
+        check.outcome === 'failed'
+          ? 'ExponetDB records that the check failed, with who, when and what was seen; the cluster shows as at risk until a later check passes.'
+          : "ExponetDB records the person's check, with who, when and what was seen; the protection state stops counting this proof as missing. It rests on the person's word: no key is read, and nothing in the bucket or on the host changes.",
+    },
+  })
+}
+
 // ----- policy -----
 
 export async function planPolicySet(
@@ -530,7 +595,7 @@ async function planRestoreLike(
   const backups = await selectable(tx, r.repositoryId)
   const coverage = await listCoverage(tx, d.clusterId)
   const selection = selectSource(backups, coverage, d.request, context.random)
-  if (!selection.ok) throw conflict(selection.reason)
+  if (!selection.ok) throw refusedSelection(selection.reason, backups, coverage)
   const s = selection.source
   // The node restores the label it is told; a label it cannot take never becomes "the engine's latest".
   if (!PGBACKREST_LABEL.test(s.label)) throw conflict('backup_not_found')

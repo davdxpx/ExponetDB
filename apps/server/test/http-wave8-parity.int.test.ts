@@ -968,12 +968,14 @@ describe('A3: capacity on GET /targets/{target}/health', () => {
     await storeSample(nonprod, sample())
     const r = await health()
     expect(r.body.capacity).toBeDefined()
+    expect(r.body.missing).toBeDefined()
     expect(tool).toBeDefined()
     const announced = tool?.output.parse(r.body) as Body
     expect(announced).not.toHaveProperty('capacity')
+    expect(announced).not.toHaveProperty('missing')
     expect(announced.state).toBe('healthy')
-    // The announced fields are the REST fields but for the capacity.
-    const { capacity: _capacity, ...rest } = r.body
+    // The announced fields are the REST fields but for the two REST-only ones.
+    const { capacity: _capacity, missing: _missing, ...rest } = r.body
     expect(announced).toEqual(rest)
   })
 

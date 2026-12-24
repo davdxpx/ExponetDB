@@ -3,6 +3,7 @@ import { configure, render } from '@testing-library/react'
 import { vi } from 'vitest'
 import { AppProviders } from '../../src/app/providers.tsx'
 import { createAppRouter } from '../../src/app/router.ts'
+import type { Responsibilities } from '../../src/features/access/leaving.ts'
 import type {
   ApiKey,
   MachineGrant,
@@ -213,6 +214,7 @@ export interface FailureSpec {
   readonly status: number
   readonly code: string
   readonly message?: string
+  readonly details?: unknown
 }
 
 export class World {
@@ -228,6 +230,8 @@ export class World {
   bindings: RoleBinding[] = []
   /** A cursor for the list read at this path (a list with more entries than one read). */
   readonly cursors = new Map<string, string>()
+  /** `GET /identities/{id}/responsibilities` by person; nothing is left behind by the others. */
+  readonly left = new Map<string, Pick<Responsibilities, 'serviceAccounts' | 'credentials'>>()
   permissions: Permission[] = ['access.read', 'access.manage']
   /** Changes answer REAUTH_REQUIRED until the authenticator code was sent. */
   needsProof = false
@@ -266,7 +270,8 @@ function json(status: number, body: unknown): Response {
   })
 }
 
-const problem = (status: number, code: string, message: string) => json(status, { code, message })
+const problem = (status: number, code: string, message: string, details?: unknown) =>
+  json(status, { code, message, ...(details === undefined ? {} : { details }) })
 
 function bodyOf(init: RequestInit | undefined): unknown {
   return typeof init?.body === 'string' ? JSON.parse(init.body) : undefined
@@ -285,7 +290,12 @@ export function answer(world: World, input: string | URL | Request, init?: Reque
   world.requests.push({ method, path: `${path}${url.search}`, body })
   for (const [part, failure] of world.failures) {
     if (`${method} ${path}${url.search}`.includes(part)) {
-      return problem(failure.status, failure.code, failure.message ?? `${failure.code} happened.`)
+      return problem(
+        failure.status,
+        failure.code,
+        failure.message ?? `${failure.code} happened.`,
+        failure.details,
+      )
     }
   }
   if (path === '/api/v1/me') return json(200, meWith(world.permissions))
@@ -302,6 +312,15 @@ export function answer(world: World, input: string | URL | Request, init?: Reque
     return json(200, { items, nextCursor: world.cursors.get(path) ?? world.nextCursor })
   }
   if (method === 'GET' && path === '/api/v1/service-accounts') {
+    if (url.searchParams.get('leftBehind') === 'only') {
+      const gone = world.accounts.filter(
+        (a) =>
+          a.state === 'active' &&
+          ((a.responsibleState ?? 'active') !== 'active' ||
+            (a.undecidedCredentialsOf ?? []).length > 0),
+      )
+      return json(200, { items: gone, nextCursor: null })
+    }
     return json(200, { items: world.accounts, nextCursor: world.nextCursor })
   }
   const one = /^\/api\/v1\/service-accounts\/([^/]+)$/.exec(path)
@@ -318,6 +337,14 @@ export function answer(world: World, input: string | URL | Request, init?: Reque
   if (method === 'GET' && identity !== null) {
     const found = world.identities.find((item) => item.id === identity[1])
     return found === undefined ? problem(404, 'NOT_FOUND', 'Not found.') : json(200, found)
+  }
+  const leaves = /^\/api\/v1\/identities\/([^/]+)\/responsibilities$/.exec(path)
+  if (method === 'GET' && leaves?.[1] !== undefined) {
+    return json(200, {
+      identityId: leaves[1],
+      ...(world.left.get(leaves[1]) ?? { serviceAccounts: [], credentials: [] }),
+      observedAt: T0,
+    })
   }
   if (method === 'GET' && path === '/api/v1/role-bindings') {
     const of = url.searchParams.get('identity')
@@ -486,12 +513,28 @@ function change(
       }
     }
   }
+  const responsible = /^\/api\/v1\/service-accounts\/([^/]+)\/responsible$/.exec(path)
+  if (responsible?.[1] !== undefined) {
+    const next: ServiceAccount = {
+      ...world.account(responsible[1]),
+      responsibleIdentityId: String(body['responsibleIdentityId']),
+      responsibleState: 'active',
+    }
+    world.replaceAccount(next)
+    return json(200, next)
+  }
   if (path === '/api/v1/role-bindings') {
     return json(201, { id: 'pln_01JZ0000000000000000000001' })
   }
   const identityChange =
     /^\/api\/v1\/identities\/([^/]+)\/(disable|enable-plans|erasure-plans)$/.exec(path)
   if (identityChange?.[1] !== undefined) {
+    const person = world.identities.find((entry) => entry.id === identityChange[1])
+    if (person !== undefined && identityChange[2] === 'disable') {
+      const next = { ...person, state: 'disabled' as const }
+      world.identities = world.identities.map((entry) => (entry === person ? next : entry))
+      return json(200, next)
+    }
     const account = world.accounts.find((entry) => entry.id === identityChange[1])
     if (account === undefined) return problem(404, 'NOT_FOUND', 'Not found.')
     if (identityChange[2] === 'disable') {

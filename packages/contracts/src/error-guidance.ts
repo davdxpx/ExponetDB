@@ -1,5 +1,5 @@
 import { ERRORS, type ErrorCode, type ErrorDefinition } from './errors.ts'
-import type { CatalogReadReason, NodeFailureReason } from './node-failures.ts'
+import type { AgentUpdateEndReason, CatalogReadReason, NodeFailureReason } from './node-failures.ts'
 import type { Resolution, ResolutionKind } from './resolution.ts'
 
 export interface ErrorGuidance {
@@ -40,7 +40,7 @@ const NODE_FAILURE_GUIDANCE = {
   journal_corrupt: {
     resolution: ADMIN,
     remediation:
-      'The node agent refuses every job because its journal is full or damaged. Run "exponetdb-node status" on the host: at about 64 MiB the journal is full, and updating the agent to the current release makes room by itself (node runbook, section 8.1). Otherwise follow section 8 there. Never edit or delete the journal by hand. Then start the operation again.',
+      'The node agent refuses every job because it cannot write its journal, or the journal is full or damaged. If the disk of its state directory is full, make room there; the agent goes on by itself (node runbook, section 8.2; an agent up to 0.9.0 needs a restart). Otherwise run "exponetdb-node status" on the host: at about 64 MiB the journal is full, and updating the agent to the current release makes room by itself (node runbook, section 8.1). Otherwise follow section 8 there. Never edit or delete the journal by hand. Then start the operation again.',
   },
   signature_invalid: {
     resolution: ADMIN,
@@ -109,7 +109,7 @@ const NODE_FAILURE_GUIDANCE = {
   capability_unsupported: {
     resolution: ADMIN,
     remediation:
-      'The installed node agent does not have this capability. Update the node agent, then start the operation again.',
+      'Nothing is broken and nothing was changed: the node agent on the database host does not offer this capability in the version ExponetDB needs. If the node page shows an older agent, install the current node agent on that host and restart both of its services (docs: node-runbook.md, section 11), then start again. If the agent is current, its operator turned the capability off (disabledCapabilities in the node configuration); turning it on again is their decision.',
   },
   capability_disabled: {
     resolution: ADMIN,
@@ -214,11 +214,53 @@ const UNSETTLED =
 const ENROLL_AGAIN =
   'If the node must be enrolled again, first look on the host whether the step ran and record it (exponetdb operation force-release), because the new node cannot be asked about it.'
 
+const AGENT_UPDATE_LOG =
+  'The node runs its earlier agent version. Read "journalctl -u exponetdb-node-update-guard -u exponetdb-node -u exponetdb-node-helper" on the host for the cause, correct it, then plan the update again.'
+
+const agentUpdate = (cause: string): ReasonGuidance => ({
+  resolution: ADMIN,
+  remediation: `${cause} ${AGENT_UPDATE_LOG}`,
+})
+
+/** The next step per reason a new agent version did not stay. */
+const AGENT_UPDATE_GUIDANCE = {
+  not_confirmed_in_time: {
+    resolution: ADMIN,
+    remediation:
+      'The new version was not confirmed within 15 minutes, usually because the connection between the host and the gateway, or the worker, was interrupted. The node runs its earlier agent version. Check that the node is active and the worker runs, then plan the update again.',
+  },
+  not_started_in_time: {
+    resolution: HUMAN,
+    remediation:
+      'The switch did not begin within 10 minutes, so it was given up; nothing on the host changed. Plan the update again.',
+  },
+  host_restarted: {
+    resolution: HUMAN,
+    remediation:
+      'The host was restarted before the new version ran. The node runs its earlier agent version. Plan the update again.',
+  },
+  run_active: {
+    resolution: 'replan',
+    remediation:
+      'A backup or a restore was running on the host, so the agent was not stopped; nothing on the host changed. Plan the update again once it has ended.',
+  },
+  agent_restarts: agentUpdate('The new agent ended and was started again three times.'),
+  helper_failed: agentUpdate('The root helper of the new version did not run.'),
+  watch_restarted: agentUpdate(
+    'The host or its update guard restarted repeatedly during the trial.',
+  ),
+  switch_failed: agentUpdate('The host could not switch to the new version.'),
+  guard_not_started: agentUpdate('The update guard could not be started, so nothing was switched.'),
+  guard_restarted: agentUpdate('The update guard ended while it switched.'),
+  link_changed: agentUpdate('Someone changed the installed version on the host during the trial.'),
+  record_lost: agentUpdate('The record of the update on the host was lost or damaged.'),
+} as const satisfies Record<AgentUpdateEndReason, ReasonGuidance>
+
 /** The same for an operation whose outcome nobody can tell yet: the node cannot even be asked. */
 const UNSETTLED_GUIDANCE = {
   journal_corrupt: {
     resolution: ADMIN,
-    remediation: `The node agent refuses every job because its journal is full or damaged, so it cannot say what ran either. Run "exponetdb-node status" on the host: at about 64 MiB the journal is full, and updating the agent makes room by itself (node runbook, section 8.1); otherwise follow section 8 there. ${UNSETTLED} ${ENROLL_AGAIN}`,
+    remediation: `The node agent refuses every job because it cannot write its journal, or the journal is full or damaged, so it cannot say what ran either. If the disk of its state directory is full, make room there; the agent goes on by itself (node runbook, section 8.2; an agent up to 0.9.0 needs a restart). Otherwise run "exponetdb-node status" on the host: at about 64 MiB the journal is full, and updating the agent makes room by itself (node runbook, section 8.1); otherwise follow section 8 there. ${UNSETTLED} ${ENROLL_AGAIN}`,
   },
   signature_invalid: {
     resolution: ADMIN,
@@ -455,7 +497,19 @@ export const ERROR_GUIDANCE = {
     pollAfterSeconds: 60,
     remediation:
       'Do not retry: the outcome is being reconciled. Stop polling in a tight loop and report the operation id to your human; a person resolves it if reconciliation does not.',
-    byReason: UNSETTLED_GUIDANCE,
+    byReason: {
+      ...UNSETTLED_GUIDANCE,
+      agent_return_failed: {
+        resolution: ADMIN,
+        remediation:
+          'The new agent version did not stay and the earlier one did not come up again, so the node may be out of reach; PostgreSQL is not affected. Both versions are still on the host. Bring the earlier version up as the node runbook says (section 8.3). ExponetDB asks the node again by itself, first after some minutes and then less often, and closes this operation once the earlier version answers; if the node cannot come back or runs another version, record what you found ("exponetdb operation force-release" with this operation, --outcome and --reason).',
+      },
+      agent_update_open: {
+        resolution: ADMIN,
+        remediation:
+          'The node answers, but the update neither finished nor went back within 30 minutes. Read "journalctl -u exponetdb-node-update-guard" on the host and start that unit if it does not run (node runbook, section 8.3). ExponetDB asks the node again by itself and closes this operation once the host names an end; until then the node and the backups and configuration of its clusters take no other change.',
+      },
+    },
   },
   PRECONDITION_FAILED: {
     resolution: 'fix_input',
@@ -780,6 +834,16 @@ export const ERROR_GUIDANCE = {
     resolution: ADMIN,
     remediation: 'Make another identity an active owner first.',
   },
+  RESPONSIBILITIES_OPEN: {
+    resolution: ADMIN,
+    remediation:
+      'Open the person in the Web App under Access and choose for each service account, key and client key: end it, keep the key on purpose, or give the account to somebody else. For a stolen account, disable the person and end everything in one step. A disabled client with a key of somebody who left gets new public keys on the page of its service account.',
+  },
+  RESPONSIBLE_NOT_ELIGIBLE: {
+    resolution: ADMIN,
+    remediation:
+      "Name another active person who holds every permission of the account's roles in the same scope, or end the account. A disabled account is enabled only after that.",
+  },
   // ----- Targets, clusters, nodes -----
   TARGET_NOT_FOUND: { resolution: 'fix_input' },
   TARGET_SUSPENDED: {
@@ -787,7 +851,16 @@ export const ERROR_GUIDANCE = {
     remediation:
       'An administrator must resolve the suspension (identity check, registry state) before writes resume; reads keep working.',
   },
-  TARGET_OBSERVED_ONLY: { resolution: 'none' },
+  TARGET_OBSERVED_ONLY: {
+    resolution: 'none',
+    byReason: {
+      recovery: {
+        resolution: HUMAN,
+        remediation:
+          'ExponetDB plans no recovery for a database it only observes. Do not register it as managed for this: that changes nothing about its backups. A copy can still be possible: backups_list for this target shows the backups ExponetDB knows of its cluster. If a repository is listed, a person restores from it with the offline script into a new directory (exponetdb restore runbook <cluster> --repository <id> --out recover.sh; run it with RESTORE_TYPE=time and RESTORE_TARGET set to a time just before the damage, because without them it brings the damage along). If none is listed, that proves nothing: whoever runs the backups of that server knows whether there are others. Tell your human the database, the table and the time just before the damage.',
+      },
+    },
+  },
   TARGET_UNAVAILABLE: {
     resolution: 'retry',
     pollAfterSeconds: 30,
@@ -818,6 +891,11 @@ export const ERROR_GUIDANCE = {
         remediation:
           "The ledger owner role may not create the exponetdb schema in this database: the cluster's bootstrap SQL grants that per registered database. Run the cluster's bootstrap SQL again as the cluster administrator (cluster page, Bootstrap SQL; it lists every registered database), then plan the registration again. Nothing was written to the database.",
       },
+      event_trigger_function_owner: {
+        resolution: ADMIN,
+        remediation:
+          'An enabled event trigger of this database calls a function that a role other than a superuser owns. ExponetDB creates its ledger only where such functions belong to a superuser: as a superuser, change the owner of the function (ALTER FUNCTION <name>() OWNER TO <superuser>) or disable the event trigger (its owner can do that too), then plan the registration again. Nothing was written to the database.',
+      },
       stamp_failed: {
         resolution: 'fix_input',
         remediation:
@@ -830,6 +908,16 @@ export const ERROR_GUIDANCE = {
     remediation:
       'Read the current registry state and choose another name, path or address, or change the object state first.',
     byReason: {
+      archive_time_unknown: {
+        resolution: 'fix_input',
+        remediation:
+          'The backup is there, but the time of the newest WAL is not known, so no time can be proven. Refresh the backup list (exponetdb backup refresh, or the button in the Web App), then plan again.',
+      },
+      point_in_time_outside_window: {
+        resolution: 'fix_input',
+        remediation:
+          'No copy can be proven to reach this time. The first and last time that can be reached in this repository stand beside this refusal (window; empty: none is proven). Choose a time inside them. The latest point is no way around it when something was damaged: it holds the damage too. The end is the last WAL copy the node reported: for a later time, a person refreshes the backup list first (exponetdb backup refresh).',
+      },
       // UXT-2 round 2 F-N8: the adoption's own reasons, not the naming advice.
       node_not_served: {
         resolution: ADMIN,
@@ -856,6 +944,21 @@ export const ERROR_GUIDANCE = {
         remediation:
           "The archive holds, or the server reports, a higher timeline than the backup's: a server was promoted, or somebody switched to a restored copy, after it was taken. Restored to the end, it can bring back rows that were given up and lack newer ones, without an error. Choose a verified backup taken after the change; if there is none, take a new full backup and verify it first. For a point before the change, when the running server is lost and no newer backup exists, or when the server never changed and somebody only opened a copy that archived into this repository, a person uses the repository's offline script, which asks which history is meant.",
       },
+      agent_release_missing: {
+        resolution: ADMIN,
+        remediation:
+          'The image of this Control Plane carries no agent release. Deploy a published release of ExponetDB (its image carries the signed agent package), then plan the update again.',
+      },
+      agent_release_not_newer: {
+        resolution: 'fix_input',
+        remediation:
+          'Nothing to do: the node already runs the agent release of this Control Plane, or a later one. An earlier version is only installed by hand on the host (upgrades.md, section 2).',
+      },
+      agent_release_incompatible: {
+        resolution: ADMIN,
+        remediation:
+          'The agent release of this image does not speak the protocol of this Control Plane, so a node would no longer be reachable. Deploy another release of ExponetDB, then plan the update again.',
+      },
     },
   },
   NODE_OFFLINE: {
@@ -870,6 +973,16 @@ export const ERROR_GUIDANCE = {
     byReason: {
       capability_unsupported: NODE_FAILURE_GUIDANCE.capability_unsupported,
       capability_disabled: NODE_FAILURE_GUIDANCE.capability_disabled,
+      capability_replaced: {
+        resolution: 'replan',
+        remediation:
+          'Nothing is broken and nothing was read: this inspection was accepted before the server was updated and asks for a version that is no longer used. Start the inspection again. An exponetdb CLI from before the update needs an update first.',
+      },
+      agent_update_by_hand: {
+        resolution: ADMIN,
+        remediation:
+          'The agent on this host cannot be updated through ExponetDB: it is older than this function, was installed by copying its files instead of with "exponetdb-node-helper install" or "setup", or the operator of the host turned it off. Install the current agent package once by hand on the host (upgrades.md, section 2); later updates then run from here.',
+      },
     },
   },
   JOB_EXPIRED: {
@@ -893,9 +1006,22 @@ export const ERROR_GUIDANCE = {
     resolution: HUMAN,
     remediation:
       'Look at the node (node_status) and at the log of its agent on the host, correct the cause, then start the operation again.',
-    byReason: NODE_FAILURE_GUIDANCE,
+    byReason: {
+      ...NODE_FAILURE_GUIDANCE,
+      agent_update_refused: {
+        resolution: ADMIN,
+        remediation:
+          'The host did not begin the update, and the installed version still runs: for example a backup or restore run is active, an earlier update is still open, the disk has no room, the download was interrupted, or the signature or format of the release does not fit this host. "journalctl -u exponetdb-node" on the host names the cause ("agent update not begun"); correct it, then plan the update again.',
+      },
+    },
+  },
+  NODE_AGENT_UPDATE_NOT_KEPT: {
+    resolution: ADMIN,
+    remediation: AGENT_UPDATE_LOG,
+    byReason: AGENT_UPDATE_GUIDANCE,
   },
   HBA_WOULD_LOCK_OUT: { resolution: 'fix_input' },
+  EVENT_TRIGGERS_ENABLED: { resolution: ADMIN },
   NODE_OBSERVATION_STALE: { resolution: 'replan' },
   // ----- Backup and restore -----
   BACKUP_FAILED: {

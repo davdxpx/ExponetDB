@@ -10,14 +10,16 @@ import {
   PageHeaderTitle,
   TimestampInfo,
   UntrustedName,
+  useLinkComponent,
 } from '@exponetdb/ui-patterns'
-import { infiniteQueryOptions, useInfiniteQuery } from '@tanstack/react-query'
+import { infiniteQueryOptions, useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { type ReactNode, useState } from 'react'
 import type { ApiClient, ResponseOf } from '../../lib/api/client.ts'
 import { useApi } from '../../lib/api/context.tsx'
-import { t } from '../../lib/i18n/i18n.ts'
+import { describeError, t } from '../../lib/i18n/i18n.ts'
 import { toReadable } from '../../lib/query/readable.ts'
 import { LoadMore } from '../target-ops/paged.tsx'
+import { accountsLeftBehindQuery } from './keys.ts'
 import { ListView } from './list-view.tsx'
 import { roleLabel } from './people-model.ts'
 
@@ -50,6 +52,7 @@ const FLAG_KEYS = {
   global_scope: 'access.review.flag.global_scope',
   owner_role: 'access.review.flag.owner_role',
   service_account: 'access.review.flag.service_account',
+  no_responsible_person: 'access.review.flag.no_responsible_person',
 } as const
 
 /**
@@ -97,6 +100,7 @@ export function AccessReviewPage(): ReactNode {
         </PageHeaderMeta>
       </PageHeader>
       <PageContainer>
+        <LeftBehind />
         <div className="flex flex-wrap items-center justify-between gap-2 pt-6">
           <p className="text-xs text-foreground-lighter">{t('access.review.lastUsed.hint')}</p>
           <Button
@@ -142,6 +146,67 @@ export function AccessReviewPage(): ReactNode {
         </section>
       </PageContainer>
     </>
+  )
+}
+
+/**
+ * The active service accounts somebody left behind, with or without a role: nobody answers for
+ * them, or a key of a person who left still works. They keep working until a person decides. A
+ * failed read is said, also above accounts that were read before; it is never an empty list.
+ */
+function LeftBehind(): ReactNode {
+  const { client } = useApi()
+  const Link = useLinkComponent()
+  const query = useQuery(accountsLeftBehindQuery(client))
+  const accounts = query.data?.items ?? []
+  if (query.isPending) {
+    return (
+      <p className="m-0 pt-6 text-sm text-foreground-lighter">
+        {t('access.review.without.loading')}
+      </p>
+    )
+  }
+  if (!query.isError && accounts.length === 0) return null
+  return (
+    <section
+      id="left-behind"
+      aria-labelledby="left-behind-title"
+      className="flex flex-col gap-3 pt-6"
+    >
+      <h2 id="left-behind-title" className="m-0 text-base font-medium text-foreground">
+        {t('access.review.without.title')}
+      </h2>
+      {query.isError ? (
+        <p role="alert" className="m-0 text-sm text-foreground-light">
+          {t('access.review.without.failed', { reason: describeError(query.error) })}
+        </p>
+      ) : null}
+      {accounts.length === 0 ? null : (
+        <>
+          <p className="m-0 text-sm text-foreground-light">{t('access.review.without.body')}</p>
+          <ul className="m-0 flex list-none flex-col gap-2 p-0 text-sm">
+            {accounts.map((account) => (
+              <li key={account.id}>
+                <Link
+                  href={`/access/service-accounts/${account.id}`}
+                  className="text-foreground underline focus-ring"
+                >
+                  <UntrustedName
+                    name={account.displayName ?? account.label}
+                    label={t('access.review.column.who')}
+                  />
+                </Link>
+              </li>
+            ))}
+          </ul>
+          {query.data?.nextCursor == null ? null : (
+            <p className="m-0 text-xs text-foreground-lighter">
+              {t('access.review.without.more', { count: accounts.length })}
+            </p>
+          )}
+        </>
+      )}
+    </section>
   )
 }
 
@@ -236,7 +301,11 @@ function ReviewCard({ item }: { readonly item: Item }): ReactNode {
         <ul className="flex flex-wrap gap-1.5" aria-label={t('access.review.list')}>
           {item.flags.map((flag) => (
             <li key={flag}>
-              <Badge variant={flag === 'no_end' ? 'warning' : 'default'}>
+              <Badge
+                variant={
+                  flag === 'no_end' || flag === 'no_responsible_person' ? 'warning' : 'default'
+                }
+              >
                 {t(FLAG_KEYS[flag])}
               </Badge>
             </li>

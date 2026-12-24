@@ -197,6 +197,7 @@ export function healthFixture(over: Partial<InstallationHealth> = {}): Installat
         observedAt: iso(),
       },
     ],
+    accountsLeftBehind: 0,
     ...over,
   }
 }

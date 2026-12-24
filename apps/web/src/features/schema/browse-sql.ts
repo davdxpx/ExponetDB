@@ -1,5 +1,13 @@
+import { type CellValue, columnKind } from '@exponetdb/ui-data'
 import { isQuotableIdentifier, quotedRelation, quoteIdent } from './identifiers.ts'
-import { FILTER_VALUE_MAX, type FilterOp, isFilterOp, isNullOp, MAX_FILTERS } from './search.ts'
+import {
+  FILTER_VALUE_MAX,
+  type FilterOp,
+  isFilterOp,
+  isNullOp,
+  MAX_FILTERS,
+  type RowFilter,
+} from './search.ts'
 
 /**
  * The one statement the row browser sends: a read-only `SELECT` per page that
@@ -318,6 +326,31 @@ export function editorSql(request: BrowseRequest): string | undefined {
 export function queryTableSql(schema: string, name: string): string | undefined {
   if (!isQuotableIdentifier(schema) || !isQuotableIdentifier(name)) return undefined
   return `SELECT * FROM ${quotedRelation(schema, name)} LIMIT ${String(PAGE_SIZE)}`
+}
+
+/** Types without a plain `=`, or whose text is not what a person would compare. */
+const NO_EQUALITY =
+  /^(xml|point|line|lseg|box|path|polygon|circle|vector|halfvec|sparsevec)(\(.*\))?$/i
+
+/**
+ * The filter "this column has this value" for one cell of a result, or
+ * `undefined` when the cell cannot stand for one: a value the server cut (the
+ * rest is unknown), a JSON, array or binary value, or one too long for a
+ * filter. NULL becomes `IS NULL`. The value is bound like any typed one.
+ */
+export function filterFromCell(
+  column: { readonly name: string; readonly type: string; readonly masked: boolean },
+  value: CellValue,
+): RowFilter | undefined {
+  if (column.masked) return undefined
+  if (value === null) return [column.name, 'IS NULL', '']
+  if (typeof value === 'object') return undefined
+  const kind = columnKind(column.type)
+  if (kind === 'json' || kind === 'array' || kind === 'bytea') return undefined
+  if (NO_EQUALITY.test(column.type.trim())) return undefined
+  const text = String(value)
+  if (text.length > FILTER_VALUE_MAX || text.includes('\u0000')) return undefined
+  return [column.name, '=', text]
 }
 
 export interface ResultColumn {

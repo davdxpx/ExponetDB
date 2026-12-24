@@ -1,6 +1,8 @@
 import * as z from 'zod'
 import type { ActionId } from '../actions.ts'
 import {
+  BackupIdSchema,
+  BackupRepositoryIdSchema,
   ClusterIdSchema,
   CursorSchema,
   GrantIdSchema,
@@ -26,6 +28,7 @@ import {
   MigrationValidationSchema,
   PlanExplanationSchema,
 } from '../rest/agent.ts'
+import { BackupProtectionSchema, ProtectionReasonSchema } from '../rest/backups.ts'
 import {
   BundleIngestResultSchema,
   MIGRATION_REQUEST_LIMITS,
@@ -36,6 +39,7 @@ import {
   AdvisorRunSchema,
   AuditEventSchema,
   BackupCatalogSchema,
+  BackupSchema,
   DriftCheckSchema,
   DriftCheckSummarySchema,
   ExplainResultSchema,
@@ -286,6 +290,31 @@ export const McpVerificationResultsSchema = z
  * agent would only see pseudonyms, and the tool list stays within its bound).
  */
 const McpOperationApprovalSchema = OperationApprovalSchema.omit({ decisions: true })
+
+/** Protection reasons the served list does not name; the answer still carries them (an open list). */
+const UNNAMED_REASONS = new Set(['subkey_check_missing', 'subkeys_weak', 'lock_ineffective'])
+const PROTECTION_REASONS = (ProtectionReasonSchema.meta()?.['x-extensible-enum'] ??
+  []) as readonly string[]
+
+/**
+ * The catalog without the check that waits or runs, and with fewer reasons named: the served list
+ * is close to its size limit.
+ */
+const McpBackupCatalogSchema = BackupCatalogSchema.extend({
+  backups: z.array(BackupSchema.omit({ latestCheck: true })),
+  protection: BackupProtectionSchema.extend({
+    reasons: z
+      .array(
+        ProtectionReasonSchema.meta({
+          'x-extensible-enum': PROTECTION_REASONS.filter((r) => !UNNAMED_REASONS.has(r)),
+        }),
+      )
+      .max(32)
+      .meta({ description: 'Empty only when protected.' }),
+  }).meta({
+    description: BackupCatalogSchema.shape.protection.description,
+  }),
+})
 
 const McpOperationSchema = OperationSchema.omit({ verifications: true })
   .extend({ approval: McpOperationApprovalSchema.optional() })
@@ -582,7 +611,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'migration_status',
-    toolVersion: 4,
+    toolVersion: 6,
     title: 'Migration status',
     description:
       'Applied and pending migrations of a target with their verification status, read live from the target ledger; applied and verified are separate.' +
@@ -895,7 +924,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'backups_list',
-    toolVersion: 8,
+    toolVersion: 9,
     title: 'List backups',
     description:
       'Backups of a cluster as its engine lists them, with file check, restore test, WAL coverage, measured RPO and RTO, the last drill and why it is not protected; no location, key or credential.' +
@@ -909,11 +938,67 @@ export const MCP_TOOLS = [
       }),
       limit: limit(200, 50),
     }),
-    output: BackupCatalogSchema,
+    output: McpBackupCatalogSchema,
     limits: { maxItems: 200, defaultItems: 50 },
     wave: '9',
     status: 'served',
     rateClass: 'read',
+  },
+  {
+    name: 'restore_plan',
+    toolVersion: 2,
+    title: 'Plan a restore',
+    description:
+      'Plans a recovery of a target into a new, stopped copy and says what it leaves out. Runs nothing: the stored plan is always denied, only a person can plan it again and apply it. Managed targets only. repositoryId: backups_list; nodeId: nodes_list, the node of its cluster. Without backupId or pointInTime: the latest.',
+    action: 'restore.plan',
+    restOperationId: 'planRestore',
+    annotations: RECORDS,
+    // Compact on purpose: the served list is close to its size limit. The whole preview is in the
+    // plan (plan_get).
+    input: z
+      .strictObject({
+        target,
+        repositoryId: BackupRepositoryIdSchema,
+        nodeId: NodeIdSchema,
+        backupId: BackupIdSchema.optional(),
+        pointInTime: z
+          .string()
+          .refine((at) => TimestampSchema.safeParse(at).success, { error: 'RFC 3339 in UTC (Z).' })
+          .optional()
+          .meta({ description: 'RFC 3339, UTC (Z).' }),
+        reason: z.string().min(1).max(1000),
+      })
+      .refine((a) => a.backupId === undefined || a.pointInTime === undefined, {
+        path: ['pointInTime'],
+        error: 'Give backupId or pointInTime, not both.',
+      }),
+    output: z.object({
+      planId: PlanIdSchema,
+      deniedBy: z.array(z.string()).meta({
+        description: 'Other rules than restore.human-only stop a person too.',
+      }),
+      activated: z.boolean(),
+      leavesOut: z
+        .object({
+          backupId: z.string(),
+          reachesAt: z.string(),
+          bound: z.string().meta({
+            description: 'exact; last_known bounds nothing; at_least: the backup end.',
+          }),
+          seconds: z.number().meta({ description: 'From reachesAt to now.' }),
+          recordedSince: z.string(),
+          recordedChanges: z.number().meta({
+            description:
+              'By ExponetDB after recordedSince, not rows; unless exact, the copy may hold some.',
+          }),
+          notKnown: z.array(z.string()),
+        })
+        .nullable(),
+    }),
+    limits: {},
+    wave: '9',
+    status: 'served',
+    rateClass: 'plan',
   },
   {
     name: 'nodes_list',
@@ -1120,10 +1205,10 @@ export const MCP_TOOLS = [
   },
   {
     name: 'migration_resume_plan',
-    toolVersion: 6,
+    toolVersion: 7,
     title: 'Plan resuming a migration',
     description:
-      'Plans continuing a non-transactional migration that stopped part-way, optionally cleaning an invalid concurrent index. Creates a plan; changes no database; apply with plan_apply.',
+      'Plans continuing a non-transactional migration that stopped part-way, or giving it up. Creates a plan; changes no database; apply with plan_apply.',
     action: 'migration.resume.plan',
     restOperationId: 'planMigrationResume',
     annotations: RECORDS,
@@ -1132,7 +1217,11 @@ export const MCP_TOOLS = [
       migrationId,
       cleanup: z.boolean().optional().meta({
         description:
-          'true: first remove the INVALID index a failed concurrent build left, then build it again.',
+          'true: first remove the INVALID index a failed concurrent build left, then build it again. false with giveUp: keep it.',
+      }),
+      giveUp: z.boolean().optional().meta({
+        description:
+          'true: end the migration instead; it stays not applied, what finished stays, the INVALID index goes.',
       }),
       idempotencyKey,
     }),

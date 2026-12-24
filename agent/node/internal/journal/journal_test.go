@@ -4,10 +4,14 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
+
+	"github.com/davdxpx/ExponetDB/agent/node/internal/fsutil"
 )
 
 type testClock struct{ t time.Time }
@@ -507,15 +511,14 @@ func TestFullJournalRefusesWithoutBreaking(t *testing.T) {
 	dir, c := t.TempDir(), newClock()
 	j := mustOpen(t, dir, c)
 	_ = j.Accept(accepted(job1, "n1"))
-	defer func(old int64) { maxFileBytes = old }(maxFileBytes)
-	maxFileBytes = j.Stats().Bytes + 10
+	defer LimitForTest(j.Stats().Bytes + 10)()
 	if err := j.Accept(accepted(job2, "n2")); !errors.Is(err, ErrFull) {
 		t.Fatalf("full journal: %v", err)
 	}
 	if j.Err() != nil || j.Known(job2) {
 		t.Fatal("a refused record broke the journal or was kept")
 	}
-	maxFileBytes = 1 << 20
+	maxFileBytes.Store(1 << 20)
 	if err := j.Accept(accepted(job2, "n2")); err != nil {
 		t.Fatal(err)
 	}
@@ -700,8 +703,7 @@ func TestFullJournalOfReadsFreesItself(t *testing.T) {
 		settle(a)
 	}
 	highest := c.t // frozen: nothing is accepted while the journal is full
-	defer func(old int64) { maxFileBytes = old }(maxFileBytes)
-	maxFileBytes = j.Stats().Bytes + 10
+	defer LimitForTest(j.Stats().Bytes + 10)()
 	if err := j.Accept(accepted(job2, "n2")); !errors.Is(err, ErrFull) {
 		t.Fatalf("full journal: %v", err)
 	}
@@ -735,4 +737,453 @@ func TestFullJournalOfReadsFreesItself(t *testing.T) {
 	if !j.Known(job1) || !j.Known(job2) || j.Known("job_read0000") {
 		t.Fatal("reopen after compaction")
 	}
+}
+
+// failWrites makes every write of a chain fail, as a full disk does.
+func failWrites(t *testing.T, c *chain) {
+	t.Helper()
+	f, err := os.Open(c.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = c.f.Close()
+	c.f = f
+}
+
+func TestReopenAfterAFailedWrite(t *testing.T) {
+	dir, now := t.TempDir(), newClock()
+	j := mustOpen(t, dir, now)
+	if err := j.Accept(accepted(job1, "n1")); err != nil {
+		t.Fatal(err)
+	}
+	failWrites(t, j.chain)
+	if err := j.Start(job1); !errors.Is(err, ErrUncertain) {
+		t.Fatalf("start: %v", err)
+	}
+	// Half a record is what a full disk leaves.
+	path := filepath.Join(dir, journalFile)
+	whole, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, append(whole, `{"at":"half`...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := j.Reopen(); err != nil || j.Err() != nil {
+		t.Fatalf("reopen: %v, %v", err, j.Err())
+	}
+	if got, _ := os.ReadFile(path); !bytes.Equal(got, whole) {
+		t.Fatal("the torn record was not cut off, or more was")
+	}
+	if j.State(job1) != KindAccepted {
+		t.Fatalf("state %q", j.State(job1))
+	}
+	if err := j.Start(job1); err != nil {
+		t.Fatal(err)
+	}
+	if got := mustOpen(t, dir, now).State(job1); got != KindStarted {
+		t.Fatalf("on disk: %q", got)
+	}
+}
+
+// A record that reached the disk although its sync failed is known afterwards,
+// and the file is written anew before anything is appended.
+func TestReopenAfterAFailedSync(t *testing.T) {
+	dir, now := t.TempDir(), newClock()
+	j := mustOpen(t, dir, now)
+	if err := j.Accept(accepted(job1, "n1")); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, journalFile)
+	before, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	failing(t, &syncRecord, func(*os.File) error { return syscall.EIO })
+	if err := j.Start(job1); !errors.Is(err, ErrUncertain) {
+		t.Fatalf("start: %v", err)
+	}
+	failing(t, &replaceFile, func(string, func(io.Writer) error, os.FileMode) error { return syscall.ENOSPC })
+	if err := j.Reopen(); !errors.Is(err, syscall.ENOSPC) || errors.Is(err, ErrCorrupt) || j.Err() == nil {
+		t.Fatalf("reopened without a synced copy: %v", err)
+	}
+	restoreSeams(t)
+	if err := j.Reopen(); err != nil {
+		t.Fatal(err)
+	}
+	if j.State(job1) != KindStarted {
+		t.Fatalf("state %q", j.State(job1))
+	}
+	after, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if os.SameFile(before, after) {
+		t.Fatal("the file was trusted after a failed sync")
+	}
+	if err := j.Step(job1, 0, "validate", "succeeded"); err != nil {
+		t.Fatal(err)
+	}
+	if got := mustOpen(t, dir, now).State(job1); got != KindStep {
+		t.Fatalf("on disk: %q", got)
+	}
+}
+
+// failing replaces a seam of the chain until restoreSeams or the test's end.
+func failing[F any](t *testing.T, seam *F, fail F) {
+	t.Helper()
+	t.Cleanup(func() { restoreSeams(t) })
+	*seam = fail
+}
+
+func restoreSeams(*testing.T) {
+	syncRecord, replaceFile = (*os.File).Sync, fsutil.WriteAtomicFrom
+}
+
+func TestReopenRefusesDamage(t *testing.T) {
+	for name, damage := range map[string]func(string) error{
+		"lost":    os.Remove,
+		"emptied": func(p string) error { return os.Truncate(p, 0) },
+		"changed": func(p string) error { return os.WriteFile(p, []byte("{}\n"), 0o600) },
+	} {
+		for _, unsynced := range []bool{false, true} {
+			dir := t.TempDir()
+			j := mustOpen(t, dir, newClock())
+			if err := j.Accept(accepted(job1, "n1")); err != nil {
+				t.Fatal(err)
+			}
+			failWrites(t, j.chain)
+			_ = j.Start(job1)
+			j.chain.unsynced = unsynced
+			if err := damage(filepath.Join(dir, journalFile)); err != nil {
+				t.Fatal(err)
+			}
+			if err := j.Reopen(); !errors.Is(err, ErrCorrupt) {
+				t.Errorf("%s: %v", name, err)
+			}
+			if j.Err() == nil || !j.Known(job1) {
+				t.Errorf("%s: the journal was taken back into use", name)
+			}
+		}
+	}
+}
+
+// A compaction that has no room for the new file leaves the journal in use.
+func TestACompactionWithoutRoomBreaksNothing(t *testing.T) {
+	dir, now := t.TempDir(), newClock()
+	j := mustOpen(t, dir, now)
+	if err := j.Accept(accepted(job1, "n1")); err != nil {
+		t.Fatal(err)
+	}
+	failing(t, &replaceFile, func(string, func(io.Writer) error, os.FileMode) error { return syscall.ENOSPC })
+	if err := j.Compact(every(Retention), now.t); !errors.Is(err, syscall.ENOSPC) || errors.Is(err, ErrCorrupt) {
+		t.Fatalf("compact: %v", err)
+	}
+	if err := j.Start(job1); err != nil {
+		t.Fatal(err)
+	}
+	if got := mustOpen(t, dir, now).State(job1); got != KindStarted {
+		t.Fatalf("on disk: %q", got)
+	}
+}
+
+// A compaction whose rename may not have reached the disk breaks the journal
+// until the file is written once more; no job is forgotten.
+func TestReopenAfterAFailedCompaction(t *testing.T) {
+	dir, now := t.TempDir(), newClock()
+	j := mustOpen(t, dir, now)
+	if err := errors.Join(j.Accept(accepted(job1, "n1")), j.Start(job1)); err != nil {
+		t.Fatal(err)
+	}
+	reject(t, j, job2, "expired", true)
+	now.t = now.t.Add(Retention + time.Hour)
+	failing(t, &replaceFile, func(path string, write func(io.Writer) error, perm os.FileMode) error {
+		return errors.Join(fsutil.WriteAtomicFrom(path, write, perm), syscall.EIO)
+	})
+	if err := j.Compact(every(Retention), now.t); !errors.Is(err, ErrCorrupt) || j.Err() == nil {
+		t.Fatalf("compact: %v", err)
+	}
+	failing(t, &replaceFile, func(string, func(io.Writer) error, os.FileMode) error { return syscall.EIO })
+	if err := j.Reopen(); err == nil || errors.Is(err, ErrCorrupt) || j.Err() == nil {
+		t.Fatalf("reopened without a durable file: %v", err)
+	}
+	restoreSeams(t)
+	if err := j.Reopen(); err != nil || !j.Known(job1) || j.Known(job2) {
+		t.Fatalf("reopen: %v", err)
+	}
+	if err := j.Step(job1, 0, "validate", "succeeded"); err != nil {
+		t.Fatal(err)
+	}
+	mustOpen(t, dir, now)
+}
+
+func TestReopenOfNoncesAndLedger(t *testing.T) {
+	dir, now := t.TempDir(), newClock()
+	if err := Init(dir); err != nil {
+		t.Fatal(err)
+	}
+	n, err := OpenNonces(dir, now.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := n.Record("n1", job1); err != nil {
+		t.Fatal(err)
+	}
+	failWrites(t, n.chain)
+	if err := n.Record("n2", job2); err == nil {
+		t.Fatal("recorded")
+	}
+	if err := n.Reopen(); err != nil || !n.Seen("n1") || n.Seen("n2") {
+		t.Fatalf("nonces: %v", err)
+	}
+	if err := n.Record("n2", job2); err != nil {
+		t.Fatal(err)
+	}
+	l, err := OpenLedger(dir, "effects.log", now.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	effect := func(id string) Effect {
+		return Effect{JobID: id, Op: "op", IssuedAt: now.now(), ExpiresAt: now.now().Add(time.Hour)}
+	}
+	if err := l.Record(effect(job1)); err != nil {
+		t.Fatal(err)
+	}
+	failWrites(t, l.chain)
+	if err := l.Record(effect(job2)); err == nil {
+		t.Fatal("recorded")
+	}
+	if err := l.Reopen(); err != nil || len(l.Ops(job1)) != 1 || len(l.Ops(job2)) != 0 {
+		t.Fatalf("ledger: %v", err)
+	}
+	lost := BrokenLedger(dir, "effects.log", ErrMissing, now.now)
+	if err := lost.Reopen(); !errors.Is(err, ErrNotRepairable) || lost.Err() == nil {
+		t.Fatalf("a lost ledger: %v", err)
+	}
+}
+
+// A sync that fails while the journal is opened again is not forgotten: the
+// next try writes the file anew.
+func TestReopenRemembersAFailedSync(t *testing.T) {
+	dir := t.TempDir()
+	j := mustOpen(t, dir, newClock())
+	if err := j.Accept(accepted(job1, "n1")); err != nil {
+		t.Fatal(err)
+	}
+	failWrites(t, j.chain)
+	_ = j.Start(job1)
+	path := filepath.Join(dir, journalFile)
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString("{torn"); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := f.Stat()
+	_ = f.Close()
+	failing(t, &syncRecord, func(*os.File) error { return syscall.EIO })
+	if err := j.Reopen(); err == nil || errors.Is(err, ErrCorrupt) {
+		t.Fatalf("reopen: %v", err)
+	}
+	restoreSeams(t)
+	if err := j.Reopen(); err != nil {
+		t.Fatal(err)
+	}
+	if after, err := os.Stat(path); err != nil || os.SameFile(before, after) {
+		t.Fatalf("the file was trusted after a failed sync: %v", err)
+	}
+}
+
+// A rewritten file this process cannot read back for a passing reason is
+// tried again; one found damaged is not.
+func TestOnlyAPassingReadBackFailureIsRepaired(t *testing.T) {
+	for _, c := range []struct {
+		err  error
+		heal bool
+	}{{syscall.EMFILE, true}, {fmt.Errorf("%w: record 1", ErrCorrupt), false}} {
+		j := mustOpen(t, t.TempDir(), newClock())
+		if err := j.Accept(accepted(job1, "n1")); err != nil {
+			t.Fatal(err)
+		}
+		if err := j.chain.failedReadBack(c.err); !errors.Is(err, ErrCorrupt) {
+			t.Fatal(err)
+		}
+		if err := j.Reopen(); (err == nil) != c.heal || (j.Err() == nil) != c.heal {
+			t.Errorf("%v: %v", c.err, err)
+		}
+	}
+}
+
+// A compaction reads the old file again: damage since the journal was opened
+// is found then, and never chained anew.
+func TestCompactionFindsDamage(t *testing.T) {
+	for name, damage := range map[string]func([]byte) []byte{
+		"changed": func(b []byte) []byte {
+			return bytes.Replace(b, []byte("postgres.reload@1"), []byte("postgres.reload@2"), 1)
+		},
+		"shorter": func(b []byte) []byte { return b[:bytes.IndexByte(b, '\n')+1] },
+		"torn":    func(b []byte) []byte { return b[:len(b)-1] },
+	} {
+		dir, c := t.TempDir(), newClock()
+		j := mustOpen(t, dir, c)
+		if err := errors.Join(j.Accept(accepted(job1, "n1")), j.Start(job1)); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(dir, journalFile)
+		whole, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		damaged := damage(whole)
+		if err := os.WriteFile(path, damaged, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := j.Compact(every(Retention), c.t); !errors.Is(err, ErrCorrupt) || j.Err() == nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		if err := j.Reopen(); !errors.Is(err, ErrNotRepairable) {
+			t.Errorf("%s: taken back: %v", name, err)
+		}
+		if after, _ := os.ReadFile(path); !bytes.Equal(after, damaged) {
+			t.Errorf("%s: the damaged file was replaced", name)
+		}
+	}
+}
+
+// Lines around the limit of a record: a torn tail of any length is cut off, a
+// complete line that is too long is damage.
+func TestLongLines(t *testing.T) {
+	for _, n := range []int{maxRecordBytes - 1, maxRecordBytes, maxRecordBytes + 1, maxRecordBytes + 2, 5 * maxRecordBytes} {
+		dir := t.TempDir()
+		j := mustOpen(t, dir, newClock())
+		if err := j.Accept(accepted(job1, "n1")); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(dir, journalFile)
+		whole, _ := os.ReadFile(path)
+		long := append(bytes.Clone(whole), bytes.Repeat([]byte("x"), n)...)
+		if err := os.WriteFile(path, long, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if k := mustOpen(t, dir, newClock()); !k.Known(job1) {
+			t.Fatalf("torn tail of %d bytes", n)
+		}
+		if got, _ := os.ReadFile(path); !bytes.Equal(got, whole) {
+			t.Fatalf("a torn tail of %d bytes was not cut off", n)
+		}
+		if err := os.WriteFile(path, append(long, '\n'), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Open(dir, newClock().now); !errors.Is(err, ErrCorrupt) {
+			t.Fatalf("a line of %d bytes: %v", n, err)
+		}
+	}
+}
+
+type failingReader struct {
+	data []byte
+	at   int64
+}
+
+func (r failingReader) ReadAt(p []byte, off int64) (int, error) {
+	if off >= r.at {
+		return 0, syscall.EIO
+	}
+	return copy(p, r.data[off:r.at]), nil
+}
+
+// A disk that cannot be read is an error, never the end of the file: the rest
+// would be cut off as a torn tail.
+func TestAReadErrorIsNoTornTail(t *testing.T) {
+	data := bytes.Repeat([]byte("line\n"), 3)
+	long := append(bytes.Clone(data), bytes.Repeat([]byte("x"), 3*maxRecordBytes)...)
+	for _, r := range []failingReader{{data, 0}, {data, 7}, {data, 10}, {long, int64(len(long)) - 5}} {
+		if _, err := eachLine(r, int64(len(r.data)), func([]byte) error { return nil }); !errors.Is(err, syscall.EIO) {
+			t.Errorf("a read error at %d of %d: %v", r.at, len(r.data), err)
+		}
+	}
+}
+
+type fullWriter struct{ room int }
+
+func (w *fullWriter) Write(p []byte) (int, error) {
+	if len(p) > w.room {
+		n := w.room
+		w.room = 0
+		return n, syscall.ENOSPC
+	}
+	w.room -= len(p)
+	return len(p), nil
+}
+
+// A compaction that runs out of room at any byte leaves the old file as it is.
+func TestACompactionThatRunsOutOfRoomKeepsTheFile(t *testing.T) {
+	dir, c := t.TempDir(), newClock()
+	j := mustOpen(t, dir, c)
+	if err := errors.Join(j.Accept(accepted(job1, "n1")), j.Start(job1)); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, journalFile)
+	whole, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, room := range []int{0, 1, len(whole)} { // the new file has a checkpoint more
+		failing(t, &replaceFile, func(path string, write func(io.Writer) error, perm os.FileMode) error {
+			return fsutil.WriteAtomicFrom(path, func(io.Writer) error { return write(&fullWriter{room}) }, perm)
+		})
+		if err := j.Compact(every(Retention), c.t); !errors.Is(err, syscall.ENOSPC) || j.Err() != nil {
+			t.Fatalf("room for %d bytes: %v, %v", room, err, j.Err())
+		}
+		if got, _ := os.ReadFile(path); !bytes.Equal(got, whole) {
+			t.Fatalf("room for %d bytes: the file changed", room)
+		}
+	}
+	restoreSeams(t)
+	// Repeated compactions leave one checkpoint, and records follow it.
+	for range 3 {
+		if err := j.Compact(every(Retention), c.t); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := j.Step(job1, 0, "validate", "succeeded"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := bytes.Count(got, []byte(kindCheckpoint)); n != 1 {
+		t.Fatalf("%d checkpoints", n)
+	}
+	if mustOpen(t, dir, c).State(job1) != KindStep {
+		t.Fatal("the record after the compaction is not on disk")
+	}
+}
+
+// The last time of an operation is its own, also when one job had two.
+func TestLedgerLastAtIsPerOperation(t *testing.T) {
+	dir, c := t.TempDir(), newClock()
+	l, err := OpenLedger(dir, "effects.log", c.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := c.t
+	for i, op := range []string{"write", "restore"} {
+		c.t = first.Add(time.Duration(i) * time.Minute)
+		if err := l.Record(Effect{JobID: job1, Op: op, IssuedAt: first, ExpiresAt: first.Add(time.Hour)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 2 {
+		if w, r := l.LastAt("write"), l.LastAt("restore"); !w.Equal(first) || !r.Equal(first.Add(time.Minute)) || !l.LastAt("other").IsZero() {
+			t.Fatalf("write %v, restore %v", w, r)
+		}
+		_ = l.Close()
+		if l, err = OpenExistingLedger(dir, "effects.log", c.now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = l.Close()
 }

@@ -24,7 +24,7 @@ const ComboboxTrigger = React.forwardRef<
       tabIndex={computedTabIndex}
       {...props}
     >
-      <span className="min-w-0 flex-1 truncate text-left">{children}</span>
+      <span className="-my-0.5 min-w-0 flex-1 truncate py-0.5 text-left">{children}</span>
       <ChevronDown
         aria-hidden="true"
         className="h-4 w-4 shrink-0 text-foreground-lighter"

@@ -1,0 +1,13 @@
+{
+  "agentVersion": "1.2.3",
+  "helperVersion": "1.2.3",
+  "update": {
+    "updateId": "job_01JB2ZC0000000000000000000",
+    "state": "returned",
+    "fromVersion": "1.2.3",
+    "toVersion": "1.3.0",
+    "manifestDigest": "sha256:5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
+    "reason": "agent_restarts",
+    "closed": true
+  }
+}

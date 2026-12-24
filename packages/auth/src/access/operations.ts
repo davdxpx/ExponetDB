@@ -43,13 +43,21 @@ import {
   principalFacts,
   type RuleRegistry,
   resolveParams,
+  takesTargetSettings,
 } from '@exponetdb/policy'
 import { bindingScope, liveBinding, scopeColumns } from '../authorization/scope.ts'
 import { AuthError } from '../errors.ts'
 import { readIdentity } from '../identities.ts'
+import { holdAccountability } from '../oauth/responsible.ts'
 import { endBreakGlassOfIdentity } from '../sessions.ts'
 import { bindingAuditSubject, expireLapsedBindings, identityAuditLabel } from './expiry.ts'
 import { type AccessChange, accessFactProvider, computeAccessFacts } from './facts.ts'
+import {
+  erasureBlocked,
+  hasActiveResponsible,
+  requireActiveResponsible,
+  requireErasable,
+} from './responsibilities.ts'
 
 /**
  * Planned access changes (operations-engine.md §2, `access.*`): role
@@ -557,6 +565,19 @@ export async function planPolicySettingsUpdate(
     throw new AuthError('VALIDATION_FAILED')
   }
   if (scope.scopeKind === 'target') {
+    if (!takesTargetSettings(rule)) {
+      throw new AuthError('VALIDATION_FAILED', {
+        details: {
+          errors: [
+            {
+              path: '/scopeKind',
+              code: 'no_effect',
+              message: `${rule.id} is not decided for a single target, so a setting of one target would change nothing. Change the setting of the installation.`,
+            },
+          ],
+        },
+      })
+    }
     const { rows } = await tx.query(
       'auth.policy_settings.target',
       `SELECT 1 FROM registry.targets WHERE target_id = $1 AND state <> 'decommissioned'`,
@@ -639,6 +660,11 @@ export async function planIdentityChange(
     kind === 'access.identity.enable' ? identity.state === 'disabled' : identity.state !== 'erased'
   if (!allowed) {
     throw new AuthError('IDENTITY_STATE_INVALID')
+  }
+  if (kind === 'access.identity.erase') {
+    await requireErasable(tx, identityId)
+  } else {
+    await requireActiveResponsible(tx, identityId)
   }
   const content = { identityId }
   const policy = await evaluateAccessPolicy(tx, context, {
@@ -1174,14 +1200,28 @@ export class IdentityEnableKind extends AccessKind {
       [identityContent(plan) ?? null],
     )
     const state = rows[0]?.text('state') ?? null
-    return state === 'disabled'
-      ? []
-      : [{ binding: 'identityState', expected: 'disabled', actual: state }]
+    if (state !== 'disabled') {
+      return [{ binding: 'identityState', expected: 'disabled', actual: state }]
+    }
+    // Nobody answers for the service account any more: it is enabled after somebody was named.
+    const identityId = identityContent(plan)
+    return identityId !== undefined &&
+      !(await hasActiveResponsible(this.store, identityId as IdentityId))
+      ? [{ binding: 'responsiblePerson', expected: 'active', actual: 'not_active' }]
+      : []
   }
 
   async execute(ctx: ExecutionContext) {
     const identityId = identityContent(ctx.plan)
     return this.effect(async (tx) => {
+      // Nobody names another responsible person from here on, so the one read now is the one held.
+      await holdAccountability(tx)
+      if (
+        identityId === undefined ||
+        !(await hasActiveResponsible(tx, identityId as IdentityId, { hold: true }))
+      ) {
+        return false
+      }
       const { rowCount } = await tx.query(
         'auth.kind.identity_enable.update',
         `UPDATE auth.identities SET state = 'active' WHERE identity_id = $1 AND state = 'disabled'`,
@@ -1244,9 +1284,14 @@ export class IdentityEraseKind extends AccessKind {
       [identityContent(plan) ?? null],
     )
     const state = rows[0]?.text('state') ?? null
-    return state !== null && state !== 'erased'
-      ? []
-      : [{ binding: 'identityState', expected: 'not erased', actual: state }]
+    if (state === null || state === 'erased') {
+      return [{ binding: 'identityState', expected: 'not erased', actual: state }]
+    }
+    // A service account given to the person since planning: the erasure needs a new decision.
+    const identityId = identityContent(plan)
+    return identityId !== undefined && (await erasureBlocked(this.store, identityId as IdentityId))
+      ? [{ binding: 'responsibilities', expected: 'none', actual: 'open' }]
+      : []
   }
 
   async execute(ctx: ExecutionContext) {
@@ -1255,6 +1300,18 @@ export class IdentityEraseKind extends AccessKind {
       return 'not_applied' as const
     }
     return this.effect(async (tx) => {
+      // Under these locks nobody can give the person another account (responsibilities.ts). A
+      // refused erasure is committed as it is, so nothing is changed before this answer.
+      await holdAccountability(tx)
+      const person = await tx.query(
+        'auth.kind.identity_erase.state',
+        'SELECT state FROM auth.identities WHERE identity_id = $1 FOR UPDATE',
+        [identityId],
+      )
+      const state = person.rows[0]?.text('state')
+      if (state === undefined || (await erasureBlocked(tx, identityId as IdentityId))) {
+        return false
+      }
       // REV-BG N-5: the identity first (the common lock order), its break-glass grants ended and
       // its sign-out epoch raised before its sessions, bindings and factors change.
       await endBreakGlassOfIdentity(tx, identityId as IdentityId, 'identity_erased')

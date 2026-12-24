@@ -8,12 +8,14 @@ import { join } from 'node:path'
 import { connect as tlsConnect } from 'node:tls'
 import type { AgentApi } from '@exponetdb/application'
 import { type MigratedTestDatabase, migratedTestDatabase } from '@exponetdb/control-store/testing'
-import { systemClock } from '@exponetdb/kernel'
+import { newId, systemClock } from '@exponetdb/kernel'
 import { certificatePem, loadGatewayPki, mintGatewayIdentity } from '@exponetdb/nodes'
 import { createLogger } from '@exponetdb/observability'
 import { generateKeyringText, parseKeyring } from '@exponetdb/secrets'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { runCommand } from '../src/commands/index.ts'
+import { composeGateway } from '../src/composition/gateway.ts'
+import { createRuntime } from '../src/composition/runtime.ts'
 import type { GatewayConfig } from '../src/config/env.ts'
 import { listenAgentApi } from '../src/interfaces/gateway/agent-listener.ts'
 import { runGateway } from '../src/roles/roles.ts'
@@ -212,6 +214,13 @@ describe('node-pki init and the gateway agent listener', () => {
     expect(
       await agentRequest(port, rootPem, '/agent/v1/hello', { headers: PROTOCOL, body: '{}' }),
     ).toMatchObject({ status: 403, body: { code: 'NODE_CERTIFICATE_REFUSED', retryable: false } })
+    // A piece of the agent release needs the node's certificate too (ADR-0042 §3).
+    expect(
+      await agentRequest(port, rootPem, `/agent/v1/jobs/${newId('job', Date.now())}/package`, {
+        headers: PROTOCOL,
+        body: '{}',
+      }),
+    ).toMatchObject({ status: 403, body: { code: 'NODE_CERTIFICATE_REFUSED' } })
     expect(
       await agentRequest(port, rootPem, '/agent/v1/enroll', { headers: PROTOCOL, method: 'GET' }),
     ).toMatchObject({ status: 404, body: { code: 'NOT_FOUND' } })
@@ -303,6 +312,46 @@ describe('node-pki init and the gateway agent listener', () => {
     release()
     expect(await exit).toBe(0)
   }, 60_000)
+
+  it('is reachable again soon after its clock, ahead at the start, was put right', async () => {
+    const parsed = parseKeyring(keyring)
+    if (!parsed.ok) throw new Error('keyring')
+    const store = db.store('exdb_gateway')
+    const pki = await loadGatewayPki(store, parsed.value)
+    if (pki === undefined) throw new Error('no PKI')
+    let aheadMs = 6 * 3_600_000
+    const port = await freePort()
+    const gateway = composeGateway(
+      {
+        agentListen: { host: '127.0.0.1', port },
+        installationId: db.installationId,
+        shutdownTimeoutMs: 1000,
+      } as GatewayConfig,
+      { store, keyring: parsed.value },
+      createRuntime({
+        role: 'gateway',
+        logLevel: 'info',
+        otlpEndpoint: undefined,
+        clock: { nowMs: () => Date.now() + aheadMs },
+        write: () => undefined,
+      }),
+      { identityCheckMs: 50 },
+    )
+    const rootPem = certificatePem(pki.rootCertificate)
+    const ask = () =>
+      agentRequest(port, rootPem, '/agent/v1/enroll', { headers: PROTOCOL, body: '{}' })
+    await gateway.start()
+    try {
+      await expect(ask()).rejects.toMatchObject({
+        cause: { code: 'CERT_NOT_YET_VALID' },
+      })
+      aheadMs = 0
+      const answer = await eventually(ask, (a) => a.status === 422, 5_000)
+      expect(answer).toMatchObject({ status: 422 })
+    } finally {
+      await gateway.stop()
+    }
+  })
 
   it('keeps TLS 1.3 only after the identity swap and resets a stalled body', async () => {
     const parsed = parseKeyring(keyring)

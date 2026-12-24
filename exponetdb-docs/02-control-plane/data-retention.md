@@ -20,7 +20,9 @@ dropping partitions (cheap, no bloat).
 | Health samples, raw (every 15 s per target; node metrics with every heartbeat, every 15 s) | 14 days | Incident investigations look at hours to days; two weeks allow "same time last week" comparisons | 3-60 days |
 | Health rollups (5-minute min/avg/max) | 400 days | Capacity planning and yearly comparisons with a margin | 90 days-5 years |
 | Statement statistics samples (deltas of `pg_stat_statements` every 5 min, top 200 by total time) | 30 days | Regressions after deploys surface within weeks | 7-90 days |
-| Statement statistics daily aggregates | 400 days | Trend per query fingerprint | 90 days-5 years |
+| Statement statistics daily aggregates | 400 days, removed every 6 hours in steps of 2,000 rows, at most 100,000 a run **[OBSERVED]** ([`performance.md` §2](../10-observability/performance.md)) | Trend per query fingerprint | 90 days-5 years |
+| Activity samples (connections, locks, every 5 min) | 90 days, dropped as daily partitions **[OBSERVED]** ([`performance.md` §7.3](../10-observability/performance.md#73-what-it-costs)) | Compare this week with the last quarter | 7-400 days |
+| Storage samples and sizes per table, index and day | 400 days, dropped as monthly partitions (up to a month later) **[OBSERVED]** | Yearly growth with a margin; indexes used once a quarter | 90-800 days |
 | Node heartbeats | latest only; state transitions 400 days | Only changes are interesting historically | |
 | Findings | open: until resolved; resolved: 400 days | Recurrence analysis | |
 | Plans: denied, expired, withdrawn, invalidated | 90 days | Explaining recent refusals to humans and agents | 30-400 days |
@@ -31,7 +33,7 @@ dropping partitions (cheap, no bloat).
 | Migration bundles referenced by any plan or ledger | permanent | Content of applied history | |
 | Migration bundles ingested but never planned | 90 days | Drafts | |
 | Schema documents referenced by a ledger row, plan, evidence or restore | permanent | Needed for diffs of history | |
-| Schema documents from periodic drift checks | 90 days (unless referenced) | Recent drift investigation | |
+| Schema documents and snapshots from drift checks and page views | permanent. **[DECIDED]** 2026-12-23, replaces "90 days", which was never built | A document is stored once per different schema, a snapshot is a short row. Baselines, checks and the origin of a deviation refer to them, and the tables are append-only. **[OBSERVED]** on PostgreSQL 17: about 0.4 KB per snapshot and as much per check, so 35 MB a year for two databases on the default schedule (production every 15 minutes, any other every 60); a schema page adds one a minute while it is open and in view, because its status is always read live, so 16 MB a year for two hours a day. The numbers are for complete snapshots; one that could not read everything also lists what is missing. A document takes about 0.4 MB for 400 tables; with 1.9 million snapshots every query of a check still takes less than 1 ms. No table rows are in them. A check that a person asked for names the id of that identity, as its audit event does | |
 | Backup metadata | while the backup exists + 400 days | Reconstruct restore history | |
 | Restore and drill records | permanent | Evidence of recoverability | |
 | Audit events | **permanent by default**; never less than 400 days | Low volume; covers production data changes; final period decided in [OD-8](../00-product/open-decisions.md#od-8-audit-retention-and-personal-data) | 400 days-permanent |
@@ -62,7 +64,9 @@ dropping partitions (cheap, no bloat).
 - Audit partitions are dropped only after a covering checkpoint was exported
   ([`audit.md` §4.6](./audit.md#46-retention-purge)).
 - Every retention run writes a summary event (`retention.pruned` with class,
-  range and counts) to the audit log.
+  range and counts) to the audit log. **[OBSERVED]** (2026-12-23) Only the
+  purge of the audit log itself does so today; the other classes are removed
+  without an event. **[PLANNED]** for them.
 
 **[DECIDED]** (Wave 2) Audit retention is the setting `retention.audit` in
 `control.settings`: the JSON string `"permanent"` (the default when the

@@ -36,9 +36,10 @@ import { type BaselineRecord, currentBaseline, sameScope, scopeOfHeader } from '
  * - started exactly where the one before it ended (the first: at the baseline).
  *
  * It stops at the first one that does not. A change made outside between two
- * operations breaks the chain, so it is not adopted. What the ledger cannot
- * tell apart is a change another session commits while an operation runs: the
- * schema the migration left then contains it. Migrations that were
+ * operations breaks the chain, so it is not adopted; one that another session
+ * commits while a transactional migration runs ends that migration. What the
+ * ledger cannot tell apart is such a change during a non-transactional one: the
+ * schema it left then contains it. Migrations that were
  * rolled back are passed over: if the rollback did not restore the schema,
  * the next migration did not start where the chain stands.
  *
@@ -473,6 +474,34 @@ async function provenResumes(
     [target.targetId, target.generation, operationIds],
   )
   return new Set(rows.map((r) => r.text('root')))
+}
+
+/**
+ * Whether the schema `found` is what operation `lastAttempt`, the last that ran for a migration
+ * that stopped part-way, left there, and nothing else changed the target since the migration
+ * began: the snapshot taken at the stop, and for a resume the proof of {@link provenResumes}.
+ */
+export async function provenStop(
+  q: Queryable,
+  target: Pick<TargetRecord, 'targetId' | 'generation'>,
+  lastAttempt: string,
+  found: string,
+): Promise<boolean> {
+  const { rows } = await q.query(
+    'observation.expected.stop',
+    `SELECT o.kind FROM operations.operations o
+       JOIN operations.plans p ON p.plan_id = o.plan_id AND p.target_id = $1
+      WHERE o.operation_id = $3 AND o.kind IN ('migration.apply', 'migration.resume')
+        AND EXISTS (SELECT FROM observation.schema_snapshots x
+                     WHERE x.target_id = $1 AND x.generation = $2 AND x.purpose = 'migration'
+                       AND x.complete AND x.operation_id = $3 AND x.fingerprint = $4)`,
+    [target.targetId, target.generation, lastAttempt, found],
+  )
+  const kind = rows[0]?.text('kind')
+  if (kind === undefined) return false
+  return (
+    kind === 'migration.apply' || (await provenResumes(q, target, [lastAttempt])).has(lastAttempt)
+  )
 }
 
 /** The expected schema's chain of a target, or `undefined` without a baseline. */

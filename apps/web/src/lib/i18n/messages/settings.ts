@@ -142,7 +142,10 @@ export const settingsMessages = {
   'settings.policies.version': 'Version {version}',
   'settings.policies.appliesTo': 'Applies to: {kinds}',
   'settings.policies.defaults': 'Defaults',
-  'settings.policies.settings': 'Settings in effect',
+  'settings.policies.settings': 'Settings',
+  'settings.policies.settings.noEffect': 'No effect',
+  'settings.policies.settings.noEffect.why':
+    'This rule is not decided for a single target. The setting of the installation applies.',
   'settings.policies.settings.none': 'None. The defaults apply.',
   'settings.policies.revision': 'Revision {revision}',
   'settings.policies.severity.deny': 'Refuses',

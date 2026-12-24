@@ -147,6 +147,7 @@ grant could override.
 | `migration.verify-consumer-code` | all tiers; `migration.apply` and `migration.verify` | require approval | `verify.sql` contains declared checks that call a consumer function or read a consumer view ([`../04-migrations/verification.md` §4.2](../04-migrations/verification.md#42-admission-plan-time)); the owner may relax it for nonprod |
 | `migration.verify-supersedes-production` | prod tier, `migration.verify` that names a stuck operation (`content.supersedes`) | require approval + reauth (300 s) | [DECIDED] (verification campaign D0-01, 2026-11-02) closing a stuck production operation by a verification run is a recovery like `migration.resume` |
 | `migration.rollback-production` | prod tier, `migration.rollback` | require approval + reauth (300 s) | an explicit rollback plan runs `down.sql` on production only after a human approval; `lossy`/`unsafe` rollbacks are `critical` and also meet `migration.destructive-backup` ([`../04-migrations/failure-and-recovery.md` §3](../04-migrations/failure-and-recovery.md#3-downsql)) |
+| `migration.give-up-production` | prod tier, `migration.give_up` (2026-12-23) | require approval + reauth (300 s), not overridable | ending a stopped non-transactional migration on production leaves what finished and drops the INVALID index: a person sees both first ([`../04-migrations/failure-and-recovery.md` §2](../04-migrations/failure-and-recovery.md#2-non-transactional-migrations)). No SQL of the bundle runs, so the SQL rules do not apply |
 | `migration.baseline-production` | prod tier, `migration.baseline` | require approval + reauth (300 s) | recording reviewed legacy history as applied on production ([`../04-migrations/legacy-import.md` §2.2](../04-migrations/legacy-import.md#22-wave-6-implementation)) |
 | `migration.ledger-reconcile-production` | prod tier (an unknown tier counts as prod), `ledger.reconcile` (TC-007) | require approval + reauth (300 s), not overridable | adopting a production target's ledger as the truth after a restore or a hand change ([`../04-migrations/ledger.md` §5](../04-migrations/ledger.md#5-mirror-and-reconciliation)) |
 | `migration.import-execution-role` | `migration.import.replay` (Wave 9 Part A) | deny, not overridable | the replay's execution role, read on the scratch target for the migrator at planning, is usable exactly as for an apply (a declared exception, ADR-0034, counts as usable); the replay checks it again under the scratch target's lock ([`../04-migrations/legacy-import.md` §2.2](../04-migrations/legacy-import.md#22-wave-6-implementation)) |
@@ -262,7 +263,7 @@ before they are returned ([`../03-database-model/sql-execution-security.md`](../
 
 **[DECIDED]** (Wave 5 correction F2, `packages/policy/src/catalog/nodes.ts`)
 `node.prod-apply-approval` as implemented: severity `require`, not
-overridable, parameter `approvals` (default 1, 1 to 10), version 4
+overridable, parameter `approvals` (default 1, 1 to 10), version 5
 (**[DECIDED]** Wave 8, owner decision S3: version 1 lacked
 `postgres.roles.verifier.set`; **[DECIDED]** maturation D-10, 2026-12-05:
 version 3 reads the cluster's **effective tier**, the stricter of its
@@ -274,11 +275,13 @@ a declared `nonprod` staging cluster without a target no longer meets the
 production approval, as backups already did; **[DECIDED]** maturation
 SEC-10, 2026-12-05: version 4 adds `packages.apply_update`, a
 `nodes.operate` kind without a planner yet that would have run on
-production without an approval once one exists). It
+production without an approval once one exists; **[DECIDED]** ADR-0042 §8,
+2026-12-22: version 5 adds `node.agent.update`). It
 applies to every apply of the Wave 5 catalog on a node or cluster:
 `postgres.config.apply`, `postgres.reload`, `postgres.restart`,
 `postgres.hba.apply`, `postgres.roles.apply`, `postgres.extensions.apply`,
-`postgres.tls.rotate`, `credential.rotate` and `node.config.update`, and
+`postgres.tls.rotate`, `credential.rotate` and `node.config.update`, to
+`node.agent.update`, and
 to `postgres.roles.verifier.set` (Wave 8) and `packages.apply_update`
 (`NODE_APPLY_KINDS`; unit tests check it against the Wave 5, Wave 8 and
 later action catalog, and that every operation kind with permission
@@ -286,7 +289,7 @@ later action catalog, and that every operation kind with permission
 `prod` fails (an approval is required), `nonprod` is not applicable, an
 unknown tier is `unknown` and requires the same approval. A class of `high`
 or `critical` and a re-authentication are no substitute for it. The tier is
-the stricter of the derived and the declared tier of the affected cluster (for `node.config.update` and a
+the stricter of the derived and the declared tier of the affected cluster (for `node.agent.update`, `node.config.update` and a
 host `node.inspect`, of the node's server), read from the registry when the
 plan is made, again at acceptance and again before the worker starts the
 operation (`livePolicySubject`; operations-engine.md §4.2). Not under the
@@ -328,7 +331,7 @@ break-glass; an unknown tier counts as production.
 
 | Rule id | Applies to | Severity | Default |
 |---|---|---|---|
-| `backup.change-prod-approval` | `backup.repository.adopt`, `.ownership`, `.retire`, `.attest_offline_key` (since version 2, 2026-11-07), `backup.policy.set` | require approval + reauth (300 s) | a production (or unknown-tier) cluster's backup records change only after a human approval. Version 2 changes the policy version of plans of these kinds: a plan active when the release is deployed goes stale once at acceptance and is planned again |
+| `backup.change-prod-approval` | `backup.repository.adopt`, `.ownership`, `.retire`, `.attest_offline_key` (since version 2, 2026-11-07), `.record_check` (since version 3, 2026-12-23), `backup.policy.set` | require approval + reauth (300 s) | a production (or unknown-tier) cluster's backup records change only after a human approval. Version 2 and 3 each change the policy version of plans of these kinds: a plan active when the release is deployed goes stale once at acceptance and is planned again |
 | `backup.repository-runs-allowed` | `backup.run` | deny | the repository's ownership allows runs: `owned` every kind, `adopted_runs` incremental only (a full or differential run would shorten the host's retention); the node checks its host mode file again |
 | `backup.run-agent-prod-approval` | `backup.run` | require approval | an agent's backup run on a production (or unknown-tier) cluster waits for a person |
 | `restore.human-only` | `restore.drill`, `restore.execute`, `restore.discard` | deny | a person in the Web App or the CLI plans and applies them; an agent's plan is stored denied and keeps its analysis. **[DECIDED]** No system-actor drill exists in this wave (no scheduler) |
@@ -451,10 +454,21 @@ names the scope `installation` or, since Wave 7, `target` with a
 registered target's id; product, project and environment settings are not
 planned yet. For a target setting, the effective parameters before and
 after include what the target inherits from the installation, so
-`access.policy-safety` judges the change against what applies there. A
-rule may check its parameters beyond their JSON types (`checkParams`):
+`access.policy-safety` judges the change against what applies there.
+**[OBSERVED]** (`packages/policy/src/target-settings.ts`) A setting of one
+target is planned only for a rule that is decided with a target in its subject
+(reading rows, sessions, migrations, drift, a restore, an interrupted
+registration that goes on). Rules about people,
+access, approvals, break-glass, nodes and backup repositories are decided
+without one, so the plan is refused with `VALIDATION_FAILED` and the reason;
+an older setting of that kind stays readable, changes nothing and is marked
+"No effect". Whether a person may approve their own plan is read in one place
+(`selfApprovalParams`) by the approval, the plan's requirements and its
+explanation; a plan an agent made for a person is no self-approval, so the
+explanation says that this person may approve it.
+A rule may check its parameters beyond their JSON types (`checkParams`):
 `data.read` refuses an unknown mode or a malformed column pattern when the
-plan is made. `access.policy-safety` knows the direction of
+plan is made. `approval.self-approval` refuses a cooling period over a day. `access.policy-safety` knows the direction of
 `approval.self-approval` and of `data.read` (`disabled` > `humans_only` >
 `by_tier` and `agents_restricted` > `enabled`, and a change between those two
 counts as loosening, because each is looser on one tier; removing a masked

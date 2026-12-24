@@ -42,7 +42,9 @@ export function scratchCopyCommands(input: ScratchCopyInput): string {
 # to the imported target's database and SCRATCH_URL to the scratch target's, as a role that may
 # read the schemas and create them (owners and grants are kept: the roles must exist where the
 # copy goes). Use pg_dump and pg_restore of the server's major or newer. A schema that already
-# exists on the scratch target stops the restore: drop it there first.
+# exists on the scratch target stops the restore: drop it there first. As a superuser on
+# PostgreSQL 17 or later set PGOPTIONS='-c event_triggers=off' as well: no event trigger of the two
+# databases then runs. On 16, disable those of the scratch target for the restore.
 set -euo pipefail
 pg_dump --schema-only --format=custom --file=exdb-scratch-copy.dump ${flags} "$IMPORTED_URL"
 pg_restore --list exdb-scratch-copy.dump | grep -v -E '^[0-9]+; [0-9]+ [0-9]+ (TRIGGER|POLICY|COMMENT [^ ]+ (TRIGGER|POLICY)) ' > exdb-scratch-copy.list

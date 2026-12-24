@@ -20,6 +20,7 @@ import {
   type OAuthClientId,
 } from '@exponetdb/kernel'
 import { isLoopbackHost } from '../config.ts'
+import type { Position } from '../paging.ts'
 
 /**
  * OAuth clients (oauth.md §3, OD-5): the stored record, exact redirect URI
@@ -187,6 +188,17 @@ export async function readClient(
   clientId: OAuthClientId,
   options: { readonly forUpdate?: boolean } = {},
 ): Promise<OAuthClientRecord | undefined> {
+  if (options.forUpdate === true) {
+    // The identity of a service client first: an ended account locks its identity and then ends its
+    // grants and its client. A client never changes its identity.
+    await q.query(
+      'oauth.client.hold_identity',
+      `SELECT 1 FROM auth.identities
+        WHERE identity_id = (SELECT c.service_identity_id FROM oauth.clients c WHERE c.client_id = $1)
+          FOR KEY SHARE`,
+      [clientId],
+    )
+  }
   const { rows } = await q.query(
     'oauth.client.read',
     `SELECT ${CLIENT_COLUMNS} FROM oauth.clients c WHERE c.client_id = $1${options.forUpdate === true ? ' FOR UPDATE' : ''}`,
@@ -216,15 +228,27 @@ export async function readClientByExternalId(
 /** Clients as views: pending first (they need a decision), then newest first. */
 export async function listClientViews(
   q: Queryable,
-  query: { readonly state?: ClientState | undefined; readonly limit: number },
+  query: {
+    readonly state?: ClientState | undefined
+    readonly limit: number
+    readonly after?: Position | undefined
+  },
 ): Promise<OAuthClientView[]> {
   const { rows } = await q.query(
     'oauth.client.list',
     `SELECT ${CLIENT_COLUMNS}, ${CLIENT_USE_COLUMNS} FROM oauth.clients c ${CLIENT_USE_JOIN}
       WHERE ($1::text IS NULL OR c.state = $1)
+        AND ($3::timestamptz IS NULL
+             OR ((c.state = 'pending')::int, c.created_at, c.client_id) < ($4::bigint, $3, $5))
       ORDER BY (c.state = 'pending') DESC, c.created_at DESC, c.client_id DESC
       LIMIT $2`,
-    [query.state ?? null, query.limit],
+    [
+      query.state ?? null,
+      query.limit,
+      query.after?.createdAt ?? null,
+      query.after?.rank ?? null,
+      query.after?.id ?? null,
+    ],
   )
   return rows.map((row) => clientView(clientFromRow(row), clientUseFromRow(row)))
 }
