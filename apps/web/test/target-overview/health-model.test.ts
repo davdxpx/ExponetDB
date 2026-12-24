@@ -271,6 +271,13 @@ describe('conditionDetails', () => {
     expect(
       conditionDetails({ ...base, condition: 'xid_age_high', values: { xidAge: 512_000_000 } }),
     ).toEqual([{ kind: 'xidAge', age: 512_000_000 }])
+    expect(
+      conditionDetails({
+        ...base,
+        condition: 'wal_archive_failing',
+        values: { stalledSeconds: 900, attemptFailed: false, commandRunning: true },
+      }),
+    ).toEqual([{ kind: 'stalled', seconds: 900 }])
   })
 
   it('shows nothing for a condition without values, and nothing it cannot read as a number', () => {

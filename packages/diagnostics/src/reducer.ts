@@ -1,10 +1,13 @@
 import type { HealthCondition, ProbeResult, TargetHealthState } from '@exponetdb/contracts'
-import type {
-  ActivitySummary,
-  CapacitySettings,
-  DatabaseLimit,
-  ProbeOutcome,
-  TargetErrorReason,
+import {
+  type ActivitySummary,
+  ARCHIVING_STALLED_SECONDS,
+  type ArchivingRead,
+  archivingStalled,
+  type CapacitySettings,
+  type DatabaseLimit,
+  type ProbeOutcome,
+  type TargetErrorReason,
 } from '@exponetdb/postgres'
 
 /** PostgreSQL refused a session: the server, the database or the role has no place left. */
@@ -65,6 +68,9 @@ export type ReadSample<T> =
   | { readonly status: 'failed'; readonly errorClass: string }
   | { readonly status: 'not_run' }
 
+/** {@link ArchivingRead}, which can come from an earlier sample. */
+export type ArchivingSample = ReadSample<ArchivingRead> & { readonly ageSeconds: number }
+
 export interface HealthSample {
   readonly lifecycle: 'registered' | 'active' | 'suspended' | 'decommissioned'
   /**
@@ -79,6 +85,8 @@ export interface HealthSample {
   readonly identity: IdentitySample
   readonly settings: ReadSample<CapacitySettings>
   readonly activity: ReadSample<ActivitySummary>
+  /** Absent: not asked in this sample, and nothing is known from before. */
+  readonly archiving?: ArchivingSample
   /** The database's own connection limit; null: it has none, or no session could read it. */
   readonly databaseLimit?: DatabaseLimit | null
   readonly observedAt: string
@@ -93,6 +101,8 @@ export interface Thresholds {
   readonly xidAgeCritical: number
   /** Extended protocol this many times slower than simple counts as failing. */
   readonly extendedSlowdown: number
+  /** Files wait and none was archived for this long. */
+  readonly archivingStalledSeconds: number
 }
 
 export const DEFAULT_THRESHOLDS: Thresholds = {
@@ -103,14 +113,16 @@ export const DEFAULT_THRESHOLDS: Thresholds = {
   xidAgeWarning: 500_000_000,
   xidAgeCritical: 1_200_000_000,
   extendedSlowdown: 10,
+  archivingStalledSeconds: ARCHIVING_STALLED_SECONDS,
 }
 
 /**
  * A probe as the sampler stores it: the contract's {@link ProbeResult} and,
- * for a settings or activity read that succeeded, the whole numbers it
- * measured (`settings`: `usableSlots`; `activity`: `clientBackends`). They
- * ride in the stored `probes` JSON so that the connection capacity of the
- * latest sample can be read without a new column; every reader of the
+ * for a read that succeeded, the whole numbers it measured (`settings`:
+ * `usableSlots`; `activity`: `clientBackends`; `identity`, for the server
+ * behind it: `archivingAgeSeconds`, there only when archiving could be read).
+ * They ride in the stored `probes` JSON so that a reader of the latest
+ * sample needs no new column; every reader of the
  * public probe shape drops them (`statusFrom`), so neither REST nor MCP
  * carries a probe `values` member.
  */
@@ -306,7 +318,17 @@ export function reduceHealth(
   }
   switch (sample.identity.status) {
     case 'match': {
-      const p = readProbe('identity', diagnostic, 'ok', null, at)
+      const p = readProbe(
+        'identity',
+        diagnostic,
+        'ok',
+        null,
+        at,
+        // A server that does not archive answers nothing: a standby, or archiving switched off.
+        sample.archiving?.status === 'ok' && sample.archiving.value.active
+          ? { archivingAgeSeconds: sample.archiving.ageSeconds }
+          : undefined,
+      )
       if (p !== undefined) probes.push(p)
       break
     }
@@ -417,6 +439,21 @@ export function reduceHealth(
     }
     if (a.plaintextRemote > 0) {
       add('plaintext_connections', 'warning', 'none', { count: a.plaintextRemote })
+    }
+  }
+
+  // Not readable is no condition of the database: the backup protection says that it is not known.
+  if (sample.archiving?.status === 'ok') {
+    const a = sample.archiving.value
+    if (archivingStalled(a, thresholds.archivingStalledSeconds)) {
+      add('wal_archive_failing', 'warning', 'degraded', {
+        count: a.waitingFiles,
+        values: {
+          stalledSeconds: a.stalledSeconds,
+          attemptFailed: a.failing,
+          commandRunning: a.commandRunning,
+        },
+      })
     }
   }
 

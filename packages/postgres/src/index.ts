@@ -5,6 +5,13 @@ export {
   type ReadField,
 } from './admitted-read.ts'
 export {
+  ARCHIVING_DEADLINE_MS,
+  ARCHIVING_STALLED_SECONDS,
+  type ArchivingRead,
+  archivingStalled,
+  readArchiving,
+} from './archiving.ts'
+export {
   type BootstrapExecutionRole,
   type BootstrapScriptOptions,
   bootstrapScript,

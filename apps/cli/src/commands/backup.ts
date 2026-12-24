@@ -139,6 +139,9 @@ const drillWords = (p: BackupProtection): string =>
 
 /** A reason that needs more than its code: what is there, what is missing and what to do. */
 const REASON_WORDS: Readonly<Record<string, string>> = {
+  wal_archive_stalled:
+    'WAL archiving stands still: files wait, and none was archived for at least 10 minutes. Check the archive command on the server.',
+  wal_archive_unknown: 'It is not known whether WAL is being archived right now.',
   drill_cadence_missing:
     'A restore drill passed, but no backup policy says how often one is due: set one with `exponetdb backup policy set`.',
   checked_not_off_host:
@@ -208,6 +211,7 @@ function recoverableBlocks(c: BackupCatalog): Block[] {
 
 /** Reasons that name a proof nobody recorded yet: nothing is known to be wrong. */
 const UNPROVEN_REASONS: ReadonlySet<string> = new Set([
+  'wal_archive_unknown',
   'wal_continuity_unproven',
   'lock_not_proven',
   'subkey_check_missing',

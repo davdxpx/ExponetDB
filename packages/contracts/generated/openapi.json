@@ -5098,6 +5098,8 @@
                 "checked_catalog_stale",
                 "checked_before_timeline_change",
                 "wal_archive_failing",
+                "wal_archive_stalled",
+                "wal_archive_unknown",
                 "wal_gap",
                 "rpo_above_objective",
                 "rpo_unknown",

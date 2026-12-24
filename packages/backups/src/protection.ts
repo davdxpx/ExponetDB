@@ -16,6 +16,10 @@ export const CATALOG_STALE_AFTER_MS = 30 * 60_000
 /** How far an observed time may lie in the future (clock skew) before it is not believed. */
 export const FUTURE_TOLERANCE_MS = 5 * 60_000
 export const ARCHIVE_STALE_AFTER_MS = 10 * 60_000
+/** A health sample is taken every 15 s and asks for archiving once a minute: older is not "now". */
+export const ARCHIVING_STALE_AFTER_MS = 3 * 60_000
+/** A file that was archived this recently shows that archiving does not stand still. */
+export const ARCHIVED_RECENTLY_MS = 10 * 60_000
 /** A lock's rules can be changed at the provider: its experiment is repeated within a year. */
 export const LOCK_PROOF_MAX_AGE_MS = 365 * 86_400_000
 
@@ -80,6 +84,17 @@ export interface ArchiveFact {
   readonly observedAtMs: number
 }
 
+/**
+ * What the newest health sample of a database on the cluster says about archiving
+ * (health.md §3.1): files wait and none leaves, or files leave or none waits.
+ */
+export interface ArchivingFact {
+  readonly stalled: boolean
+  /** PostgreSQL counted the last attempt as failed. */
+  readonly attemptFailed: boolean
+  readonly observedAtMs: number
+}
+
 export interface DrillFact {
   readonly id: string
   readonly mode: 'control_plane' | 'offline_runbook'
@@ -104,6 +119,8 @@ export interface ProtectionInput {
   readonly backups: readonly BackupFact[]
   readonly wal: readonly WalFact[]
   readonly archive: ArchiveFact | null
+  /** Null: no health sample could read it, or no database of the cluster is watched. */
+  readonly archiving: ArchivingFact | null
   readonly drills: readonly DrillFact[]
   readonly policy: PolicyFact | null
   /** The node's reported clock skew (absolute), when known. */
@@ -225,6 +242,11 @@ function uncountedReason(
   return newest.beforeTimelineChange ? 'checked_before_timeline_change' : undefined
 }
 
+function archivedRecently(archive: ArchiveFact | null, nowMs: number): boolean {
+  const at = archive?.lastArchivedAtMs ?? null
+  return at !== null && at <= nowMs + FUTURE_TOLERANCE_MS && nowMs - at <= ARCHIVED_RECENTLY_MS
+}
+
 export function computeProtection(input: ProtectionInput): BackupProtection {
   const { nowMs } = input
   const reasons = new Set<Reason>()
@@ -281,12 +303,23 @@ export function computeProtection(input: ProtectionInput): BackupProtection {
     if (uncounted !== undefined) reasons.add(uncounted)
   }
 
-  // WAL: the archive must be observed recently and not failing to count as a basis.
+  // WAL: the archive must be observed recently and neither fail nor stand still to count as a basis.
+  const archiving =
+    input.archiving !== null && nowMs - input.archiving.observedAtMs <= ARCHIVING_STALE_AFTER_MS
+      ? input.archiving
+      : null
   const archiveOk =
     input.archive !== null &&
     !input.archive.failing &&
+    archiving?.stalled !== true &&
     nowMs - input.archive.observedAtMs <= ARCHIVE_STALE_AFTER_MS
-  if (input.archive?.failing === true) reasons.add('wal_archive_failing')
+  if (input.archive?.failing === true || (archiving?.stalled && archiving.attemptFailed)) {
+    reasons.add('wal_archive_failing')
+  } else if (archiving?.stalled === true) {
+    reasons.add('wal_archive_stalled')
+  } else if (archiving === null && live.length > 0 && !archivedRecently(input.archive, nowMs)) {
+    reasons.add('wal_archive_unknown')
+  }
   const wal = input.wal.filter(
     (w) => readableIds.has(w.repositoryId) && offHostIds.has(w.repositoryId),
   )
@@ -398,6 +431,7 @@ export function computeProtection(input: ProtectionInput): BackupProtection {
     state = 'unprotected'
   } else if (
     has('wal_archive_failing') ||
+    has('wal_archive_stalled') ||
     has('wal_gap') ||
     has('checked_before_timeline_change') ||
     has('rpo_above_objective') ||
@@ -416,6 +450,7 @@ export function computeProtection(input: ProtectionInput): BackupProtection {
     // Nothing is known to be wrong, and a proof is missing or too old.
     drillState !== 'passed_in_cadence' ||
     has('wal_continuity_unproven') ||
+    has('wal_archive_unknown') ||
     has('lock_not_proven') ||
     has('subkey_check_missing')
   ) {

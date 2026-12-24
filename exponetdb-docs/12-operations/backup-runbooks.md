@@ -21,7 +21,9 @@ REOSA production stays outside every step until Wave 11 (OD-7b).
 
 **Trigger.** The health condition `wal_archive_failing`, the advisor
 `wal_archive_failing` (operations category), or the protection reason
-`wal_archive_failing` / `archive_stale` on `exponetdb backup list <cluster>`.
+`wal_archive_failing` / `wal_archive_stalled` on `exponetdb backup list <cluster>`.
+`wal_archive_stalled` means that files wait and none leaves, while PostgreSQL counts no
+failure: the archive command hangs, or none is set.
 
 **Severity.** S1 on production when the RPO objective is breached (no
 segment archived for longer than the objective); otherwise S2. While the
@@ -59,9 +61,10 @@ archive fails, the RPO grows with every minute and WAL piles up in
 | Storage credentials expired or rotated | none: credentials live in the host configuration (`secret_source = host_config`, ADR-0036 §4); ExponetDB never receives them | the operator updates the pgBackRest configuration file on the host (mode 0640, owner `postgres`) and runs `pgbackrest --stanza=<stanza> check` as `postgres` |
 | Endpoint or bucket unreachable | `exponetdb backup refresh <cluster>` after the fix, to re-read the repository | `pgbackrest --stanza=<stanza> info` as `postgres` |
 | Lock rule refuses a write (an object lock or bucket lock that blocks overwrite of `archive.info`/`backup.info`) | none: lock rules are changed at the provider by a person; ExponetDB records `lock_capability` as `unknown`, `unsupported` or `unproven`, never `proven` | the provider's console; see [`adoption.md` §4](../09-backups-and-restore/adoption.md#4-locks-and-immutability) |
+| Archive command hangs (`failedCount` does not grow, and the command is still in the process list) | none: ExponetDB ends no process on the host | find out what it waits for (network, storage, a lock), correct the setting if it is wrong, then end that command with everything it started (below the process `postgres: archiver`; the first child can be a shell, and a copy left running beside it would write the same file as the next attempt). **Reloading alone does not help**: PostgreSQL starts the corrected command only after the running one has ended (seen on 16, 17 and 18). PostgreSQL tries the same file again, nothing is lost. If that fails because the file exists at the destination, compare the two first: an ended copy can leave a part of it there |
 | Archive command misconfigured | a desired-state change of `archive_command` is not built (no settings capability in V1): **[OPEN: OD-4]** | `postgresql.conf` on the host, reload |
 
-**Never** delete files from `pg_wal` and never set `archive_command` to a
+**Never** delete files from `pg_wal`, its `archive_status` directory included, and never set `archive_command` to a
 command that reports success without archiving (`/bin/true`): either one
 breaks the WAL chain, and every point in time after the gap is lost.
 
