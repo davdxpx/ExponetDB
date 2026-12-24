@@ -166,6 +166,11 @@ Until the new cluster is started for itself, the linked files are as they were:
 what was made of them is removed, the copy's control file gets its name back, and
 the step begins again.
 
+The numbers of copies only grow. Removing one records its number first, and from
+then on every step for it that is still on its way is refused. None of them leaves a
+file behind, and none starts a server. The base backup is a program and no step:
+whoever starts it makes sure that it cannot begin after the removal.
+
 After the opening there is only the way forward. The copy's own directory is
 removed by the operation: its files are the new server's, under a second name, and
 no server may ever start on it. The old server keeps its data until a person orders

@@ -42,7 +42,7 @@ import { type MessageKey, t } from '../../lib/i18n/i18n.ts'
 import { stringifySearch } from '../../lib/navigation/search.ts'
 import { toReadable } from '../../lib/query/readable.ts'
 import { useMe } from '../../lib/session/guard.tsx'
-import { holds } from '../access/fields.tsx'
+import { holdsForAll } from '../../lib/session/holds-at.ts'
 import type { ConnectModel } from '../configuration/connect-model.ts'
 import {
   ConnectDetails,
@@ -421,7 +421,7 @@ function ModeBody({
 function AppTemplates({ target }: { readonly target: Target }): ReactNode {
   const me = useMe()
   const clusterId = target.placement?.clusterId
-  if (!holds(me, 'registry.manage')) return <ConnectNotPermitted />
+  if (!holdsForAll(me, 'registry.manage')) return <ConnectNotPermitted />
   if (clusterId === undefined) {
     return (
       <p className="m-0 text-sm text-foreground-light">{t('configuration.connect.noPlacement')}</p>

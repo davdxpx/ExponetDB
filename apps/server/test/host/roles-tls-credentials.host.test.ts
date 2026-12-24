@@ -5,7 +5,7 @@ import { connect as tlsConnect } from 'node:tls'
 import { parseId } from '@exponetdb/kernel'
 import { readSecret } from '@exponetdb/secrets'
 import { describe, expect, it } from 'vitest'
-import { hostScenario, PG_NAME, run } from '../support/host-world.ts'
+import { agentUpTo, hostScenario, PG_NAME, run } from '../support/host-world.ts'
 
 /**
  * Host scenario: roles, extensions, TLS and credential rotation
@@ -139,6 +139,17 @@ describe('roles, extensions, TLS and credentials (host scenario)', () => {
   it('creates an extension in a fresh database', async () => {
     const database = `e2e_${randomBytes(4).toString('hex')}`
     await w.psql(`CREATE DATABASE ${database}`)
+    if (agentUpTo('0.9.0')) {
+      // Extensions need a newer agent (node-runbook.md §11): refused by name, nothing runs.
+      const refused = await w.call('POST', `/api/v1/nodes/${w.requireNode().nodeId}/inspections`, {
+        capability: 'postgres.extensions.inspect@2',
+        clusterId: w.clusterId,
+        args: { database },
+      })
+      expect([refused.status, refused.body?.code]).toEqual([409, 'CAPABILITY_UNAVAILABLE'])
+      expect(JSON.stringify(refused.body)).toContain('capability_unsupported')
+      return
+    }
     await w.inspect('postgres.extensions.inspect@2', { database })
     const version = await w.psql(
       `SELECT default_version FROM pg_available_extensions WHERE name = 'pg_trgm'`,

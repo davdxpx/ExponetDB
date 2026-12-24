@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { checkManifest, type ReleaseKey, signManifest, verifyManifest } from './agent-signature.ts'
 import type { GitHub, Release, ReleaseAsset } from './github.ts'
-import { compareVersions, mustParseVersion } from './semver.ts'
+import { compareVersions, mustParseVersion, parseVersion } from './semver.ts'
 
 /**
  * The package of a node agent release (versioning.md §8): which published
@@ -12,11 +12,32 @@ import { compareVersions, mustParseVersion } from './semver.ts'
  * second run finds the same content or stops.
  */
 
+const COMMIT = /^[0-9a-f]{40}$/
 const TAG = /^node-agent@(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/
 
 /** The version of a node agent release tag, or `undefined` for any other tag. */
 export function agentVersion(tag: string): string | undefined {
-  return TAG.exec(tag)?.[1]
+  const version = TAG.exec(tag)?.[1]
+  return version !== undefined && parseVersion(version) !== undefined ? version : undefined
+}
+
+/** Whether the version of tag `a` is above that of tag `b` (`undefined`: nothing to compare with). */
+export function newerAgentRelease(a: string, b: string | undefined): boolean {
+  const at = agentVersion(a)
+  const than = b === undefined ? undefined : agentVersion(b)
+  if (at === undefined || than === undefined) return at !== undefined
+  return (
+    compareVersions(mustParseVersion(at, 'node-agent'), mustParseVersion(than, 'node-agent')) > 0
+  )
+}
+
+/** The tag of the newest published node agent release. */
+export function newestAgentRelease(releases: readonly Release[]): string | undefined {
+  let newest: string | undefined
+  for (const { tag_name: tag, draft } of releases) {
+    if (!draft && newerAgentRelease(tag, newest)) newest = tag
+  }
+  return newest
 }
 
 /** Releases built before the manifest existed have none; without release keys nothing is signed. */
@@ -142,27 +163,45 @@ const archivesOf = (files: ReadonlyMap<string, Uint8Array>) =>
 /**
  * Signs the manifest of a built package (ADR-0042 §2); returns the name and
  * content of the signature file. Only for the version and commit of the tag,
- * only when the release carries no other build, and only with a key whose
- * public half is one of `keys`: an agent would refuse any other signature.
+ * only when that commit is part of `main` and the release carries no other
+ * build, and only with a key whose public half is one of `keys`: an agent
+ * would refuse any other signature.
  */
 export async function signPackage(
   gh: GitHub,
-  release: { readonly tag: string; readonly commit: string },
+  release: ReleaseCommit,
   dir: string,
   seed: string,
   keys: readonly ReleaseKey[],
 ): Promise<{ readonly name: string; readonly content: string }> {
   const version = agentVersion(release.tag)
   if (version === undefined) throw new Error(`${release.tag} is not a node agent release tag`)
-  if (!/^[0-9a-f]{40}$/.test(release.commit)) throw new Error('the commit of the tag is missing')
+  if (!COMMIT.test(release.commit)) throw new Error('the commit of the tag is missing')
   const files = readPackage(dir, version)
   const manifest = files.get(manifestName(version))
   if (manifest === undefined) throw new Error(`${release.tag} has no manifest to sign`)
   checkManifest(manifest, version, archivesOf(files), release.commit)
+  await onMain(gh, release)
   await compareWithRelease(gh, release.tag, files)
   const content = signManifest(manifest, seed)
   verifyManifest(manifest, content, keys)
   return { name: signatureName(version), content }
+}
+
+/** A tag and the commit it named when its package was due. */
+export interface ReleaseCommit {
+  readonly tag: string
+  readonly commit: string
+}
+
+/**
+ * A signature and an attested package speak for `main`: the commit is part of
+ * it, and the tag still names that commit.
+ */
+async function onMain(gh: GitHub, { tag, commit }: ReleaseCommit): Promise<void> {
+  const now = await gh.commitOfTag(tag)
+  if (now !== commit) throw new Error(`${tag} names ${now}, not ${commit}`)
+  if (!(await gh.isOnBranch(commit, 'main'))) throw new Error(`${tag} is not on main`)
 }
 
 /**
@@ -203,7 +242,7 @@ async function compareWithRelease(
  */
 export async function attachPackage(
   gh: GitHub,
-  tag: string,
+  { tag, commit }: ReleaseCommit,
   dir: string,
   keys: readonly ReleaseKey[],
   checkOnly = false,
@@ -211,11 +250,15 @@ export async function attachPackage(
   const version = agentVersion(tag)
   if (version === undefined) throw new Error(`${tag} is not a node agent release tag`)
   const signed = keys.length > 0 && existsSync(join(dir, manifestName(version)))
+  if (!COMMIT.test(commit)) throw new Error('the commit of the tag is missing')
   const files = readPackage(dir, version, signed)
+  const manifest = files.get(manifestName(version))
+  if (manifest !== undefined) checkManifest(manifest, version, archivesOf(files), commit)
   if (signed) {
     const signature = Buffer.from(contentOf(files, signatureName(version))).toString('utf8')
     verifyManifest(contentOf(files, manifestName(version)), signature, keys)
   }
+  await onMain(gh, { tag, commit })
   const { release, missing, done } = await compareWithRelease(gh, tag, files)
   if (checkOnly) return [...done, ...missing.map((name) => `${name}: to attach`)]
   for (const name of missing) {
