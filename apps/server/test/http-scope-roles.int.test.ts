@@ -523,6 +523,11 @@ describe('four eyes for a role that manages access or approves', () => {
     expect((await stateOf(operationId)).state).toBe('awaiting_approval')
 
     expect(await inQueue(boss, operationId)).toBe(true)
+    const queue = await boss.browser.call('GET', '/api/v1/approvals')
+    const card = (queue.body.items as Body[]).find((i) => i.operationId === operationId)
+    expect(card?.summary?.risks?.length, queue.text).toBeGreaterThan(0)
+    expect(JSON.stringify(card)).toContain('reaches further than the giver')
+    expect(JSON.stringify(card)).not.toContain('@example.test')
     const approved = await approveAs(boss, planned, operationId)
     expect(approved.status, approved.text).toBeLessThan(300)
     await drive()
@@ -820,6 +825,8 @@ describe('the plans of these roles', () => {
       expect(page.text).not.toContain('@example.test')
     }
     expect(await inWords(boss, removed.body.id)).toContain('viewer on target shop/web/staging')
+    const warned = (await boss.browser.call('GET', `/api/v1/plans/${removed.body.id}`)).body
+    expect(JSON.stringify(warned.confirmation.summary.risks)).toContain('gave to other people')
     await takeAway(helper.identityId, 'viewer', WEB_STAGE)
   })
 })

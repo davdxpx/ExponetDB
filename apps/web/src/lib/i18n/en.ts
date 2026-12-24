@@ -35,6 +35,7 @@ import { nodeEnrollmentMessages } from './messages/node-enrollment.ts'
 import { oauthMessages } from './messages/oauth.ts'
 import { operationFailureMessages } from './messages/operation-failure.ts'
 import { performanceMessages } from './messages/performance.ts'
+import { planDecisionMessages } from './messages/plan-decision.ts'
 import { planLineageMessages } from './messages/plan-lineage.ts'
 import { planLintMessages } from './messages/plan-lint.ts'
 import { plansMessages } from './messages/plans.ts'
@@ -110,6 +111,7 @@ export const CATALOG_PARTS = {
   migrationRevise: migrationReviseMessages,
   rollbackDraft: rollbackDraftMessages,
   nodeEnrollment: nodeEnrollmentMessages,
+  planDecision: planDecisionMessages,
   planLineage: planLineageMessages,
   planLint: planLintMessages,
   refusals: refusalMessages,
@@ -164,6 +166,7 @@ export const en = {
   ...migrationReviseMessages,
   ...rollbackDraftMessages,
   ...nodeEnrollmentMessages,
+  ...planDecisionMessages,
   ...planLineageMessages,
   ...planLintMessages,
   ...refusalMessages,

@@ -79,6 +79,9 @@ export const BUDGETS: Budgets = {
     // The first page of a database and its history. Part of `catalog-data` until 2026-12-23, when
     // the history and the new overview took that chunk to its ceiling: 5.8 kB, plus 15 percent.
     'catalog-overview': 7_000,
+    // The decision about a plan: its checks and the approve and reject dialogs. Part of
+    // `catalog-app` until 2026-12-23, when that chunk reached its ceiling: 1.4 kB, plus 15 percent.
+    'catalog-approvals': 2_000,
   },
 }
 
