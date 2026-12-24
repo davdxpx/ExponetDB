@@ -482,6 +482,26 @@ describe('the comparison of two environments', () => {
     ).toBeVisible()
   })
 
+  it('puts what no comparison answers last, and what makes this one uncertain first', async () => {
+    mountOps(
+      `${PAGE}?to=production`,
+      world(
+        comparison({
+          limits: ['matched_by_name', 'policy_texts_not_read'],
+          rolesOnOneSide: { left: none, right: { total: 1, items: [role('viewer')] } },
+        }),
+      ),
+    )
+    const found = await list('found')
+    expect(found.textContent).toContain('The condition of a policy could not be read everywhere')
+    const limits = await list('limits')
+    const oneSide = await list('one-side')
+    expect(oneSide.compareDocumentPosition(limits)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    const link = screen.getByRole('link', { name: /^Not everything can be compared/ })
+    const target = document.getElementById(link.getAttribute('href')?.slice(1) ?? '')
+    expect(target).toContainElement(limits)
+  })
+
   it('never takes what was not read for a difference that is certain', async () => {
     mountOps(
       `${PAGE}?to=production`,

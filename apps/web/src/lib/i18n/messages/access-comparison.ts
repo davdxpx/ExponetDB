@@ -24,6 +24,9 @@ export const accessComparisonMessages = {
     'The catalog of {environment} was too large to read to the end: differences can be missing, and what is shown as missing or stricter there can be only unread',
   'accessCompare.answer.notCompared':
     '{count, plural, one {# schema, table, view or function} other {# schemas, tables, views and functions}} of {environment} not compared: the other side does not cover the schema, or was not read to the end',
+  'accessCompare.answer.textsNotRead':
+    'The condition of a policy could not be read everywhere, so a difference in one can be missing',
+  'accessCompare.answer.leavesOpen': 'Not everything can be compared: what this answer leaves open',
   'accessCompare.answer.unprotected': 'No table has row security in either environment',
   'accessCompare.answer.counts':
     'Compared by name: {roles, plural, one {# role} other {# roles}}, {relations, plural, one {# table or view} other {# tables and views}}.',

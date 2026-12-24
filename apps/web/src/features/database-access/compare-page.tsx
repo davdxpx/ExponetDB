@@ -31,7 +31,7 @@ import { type AccessCompareSearch, pairsOf } from './search.ts'
  * `/t/<product>/<project>/<environment>/access/compare?to=<environment>`: who may do what in the
  * databases of two environments of a project, and where they differ
  * ([database-access.md §6](../../../../../exponetdb-docs/03-database-model/database-access.md)).
- * Both sides are always named by their environment, and what was not compared is on the page.
+ * Both sides are always named by their environment, the answer comes first, and what it leaves open last.
  */
 export function AccessComparePage({ search }: { readonly search: AccessCompareSearch }): ReactNode {
   return (
@@ -140,7 +140,6 @@ function Read({
             ready={(d) => (
               <div className="flex min-w-0 flex-col gap-8">
                 <Answer d={d} busy={query.isFetching} onRead={() => void query.refetch()} />
-                <NotCompared d={d} />
                 <ChangedRoles roles={d.roles} />
                 <Schemas schemas={d.schemas} />
                 <DifferentRights rights={d.rights} />
@@ -148,6 +147,7 @@ function Read({
                 <Functions functions={d.functions} />
                 <OneSide d={d} />
                 <PairRoles roles={d.rolesOnOneSide} pairs={pairs} />
+                <NotCompared d={d} />
               </div>
             )}
           />

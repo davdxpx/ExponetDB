@@ -320,6 +320,8 @@ export function Answer({
     ...(['left', 'right'] as const).flatMap((side) =>
       d[side].complete ? [] : [t('accessCompare.answer.cut', { environment: sides[side].slug })],
     ),
+    // Like a catalog that was cut, it can hide a difference: not left to the list at the end.
+    ...(d.limits.includes('policy_texts_not_read') ? [t('accessCompare.answer.textsNotRead')] : []),
     ...others,
     ...found,
     ...(['left', 'right'] as const).flatMap((side) =>
@@ -347,6 +349,11 @@ export function Answer({
           ))}
         </ul>
       )}
+      <p className="m-0 text-sm text-foreground-light">
+        <a href={`#${NOT_COMPARED}`} className="text-primary underline focus-ring">
+          {t('accessCompare.answer.leavesOpen')}
+        </a>
+      </p>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-foreground-light">
         {(['left', 'right'] as const).map((side) => (
           <span key={side}>
@@ -371,10 +378,18 @@ const COMPARISON_LIMIT_KEYS = {
   versions_differ: 'accessCompare.limits.versions_differ',
 } as const satisfies Readonly<Record<D['limits'][number], MessageKey>>
 
+/** Where the list of what is not compared stands, for the link in the answer. */
+const NOT_COMPARED = 'not-compared'
+
+/** What no comparison answers, at the end; what makes this one uncertain stands in the answer. */
 export function NotCompared({ d }: { readonly d: D }): ReactNode {
   const sides = useSides()
   return (
-    <Section title={t('dbAccess.limits.title')} description={t('dbAccess.limits.description')}>
+    <Section
+      id={NOT_COMPARED}
+      title={t('dbAccess.limits.title')}
+      description={t('dbAccess.limits.description')}
+    >
       <ul
         data-list="limits"
         className="flex list-disc flex-col gap-1 pl-5 text-sm text-foreground-light"

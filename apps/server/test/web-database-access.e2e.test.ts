@@ -316,6 +316,11 @@ describe('the page "Database access" over a real database', () => {
     expect(await page.locator('[data-list="found"]').innerText()).toContain(
       '1 role reads past the policies of a table in staging, but not of that table in production',
     )
+    const leavesOpen = page.getByRole('link', { name: /^Not everything can be compared/ })
+    await leavesOpen.click()
+    await page.locator('#not-compared').getByRole('heading').waitFor()
+    expect(new URL(page.url()).hash).toBe('#not-compared')
+    expect(await page.locator('[data-list="limits"]').isVisible()).toBe(true)
     await look('comparison')
     expect(problems).toEqual([])
   })
