@@ -116,7 +116,7 @@ export type AdvisorRunRequest = {
 
 export type AgentSetup = {
   readonly command: string | null
-  readonly state: "available" | "no_release" | "too_old" | "unreadable"
+  readonly state: "available" | "no_release" | "too_old" | "incomplete" | "unreadable"
   readonly version: string | null
 }
 

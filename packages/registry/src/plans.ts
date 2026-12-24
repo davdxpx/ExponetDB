@@ -106,8 +106,8 @@ export interface RegistryPlanContext {
         readonly protocolMajors: readonly number[]
         readonly manifestDigest: string
         readonly download: {
-          readonly amd64: string
-          readonly arm64: string
+          readonly amd64: string | null
+          readonly arm64: string | null
           readonly manifest: string
           readonly signature: string
         }
