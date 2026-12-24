@@ -262,7 +262,7 @@ export const schemaMessages = {
 
   // The data page: the tables of a database and the rows of one of them.
   'schema.data.intro':
-    'Choose a table to read its first {count} rows. Nothing here can change a row, and every read is recorded with your name.',
+    'Choose a table to read its first {count} rows. Nothing here can change a row, and every read is recorded under your account.',
   'schema.data.who': 'Who has read data here',
   'schema.data.tables': 'Tables',
   'schema.data.search': 'Find a table by name',
@@ -282,7 +282,8 @@ export const schemaMessages = {
   'schema.browse.title': 'Rows of this object',
   'schema.browse.intro':
     'Reads one page of rows with a read-only SELECT. Every read is a data read: it is audited, sensitive columns are masked and the server decides what it admits. Nothing is read until you press Read rows.',
-  'schema.browse.production': 'This is a production target. Each read is audited under your name.',
+  'schema.browse.production':
+    'This is a production target. Each read is recorded under your account.',
   'schema.browse.noColumns':
     'The schema read lists no column for this object, so no statement can be built. This does not mean the object has no rows.',
   'schema.browse.gate.what': 'Rows of this object',
