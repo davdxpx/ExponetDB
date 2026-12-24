@@ -2041,6 +2041,9 @@ export const StandbySourceCheckResultSchema = z
     timelineSettled: z
       .boolean()
       .meta({ description: 'false: the last promotion of the server is not finished.' }),
+    walLsn: LsnSchema.nullable().meta({
+      description: 'What the primary has written to its disk (flushed); null on a standby.',
+    }),
     tablespaces: CountSchema.meta({ description: 'Without the two built-in ones.' }),
     // What ALTER SYSTEM set comes along with the copy and beats the files of the standby.
     refusedAutomaticSettings: SettingNamesSchema.meta({
@@ -2123,6 +2126,10 @@ export const StandbyCheckResultSchema = z
       .enum(['empty', 'standby', 'may_be_primary', 'other_cluster', 'other_files'])
       .meta({ description: 'What the data directory of the instance holds.' }),
     running: z.boolean(),
+    data: z.strictObject({ timeline: TimelineSchema, walLsn: LsnSchema }).nullable().meta({
+      description:
+        'Read from the data directory itself, not from what the host recorded: the end of the last complete WAL record that lies in it, and the timeline of that record. null: no server of this cluster lies there, it runs, or its WAL cannot be read to the end.',
+    }),
     exchange: z.enum(['possible', 'mount_point', 'not_supported']).meta({
       description: 'Whether the data directory can be exchanged for another in one step.',
     }),

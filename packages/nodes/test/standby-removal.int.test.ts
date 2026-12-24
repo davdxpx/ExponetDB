@@ -345,7 +345,11 @@ describe('erasing a standby', () => {
     ['other_history', standby({ recordedTimeline: 4 })],
     // The primary was restored: the standby has what was written after that point.
     ['other_history', primary({ timeline: 5 })],
-    ['other_history', standby({ recordedTimeline: null })],
+    ['other_history', standby({ data: { timeline: 2, walLsn: '3/0' } })],
+    // Put back on the same timeline, from a snapshot of its machine.
+    ['ahead_of_primary', primary({ walLsn: '3/5E000147' })],
+    ['ahead_of_primary', primary({ walLsn: '2/FF000000' })],
+    ['position_unknown', standby({ data: null })],
     // Another machine under the same server, or an earlier state of it.
     ['step_unknown_to_host', standby({ epoch: 1 })],
     ['step_unknown_to_host', standby({ epoch: null, lastStep: 'none' })],
@@ -399,11 +403,15 @@ describe('erasing a standby', () => {
     p.hosts.primary = { ...p.hosts.primary, timeline: 5 }
     p.hosts.standby = { ...p.hosts.standby, epoch: 3, recordedTimeline: 5 }
     await h.place(p, 3, false)
-    expect(await refused(make(p, planStandbyErase))).toEqual(['place_open'])
+    expect(await refused(make(p, planStandbyErase))).toEqual(['other_history', 'place_open'])
     // The next one took the place; what was there lies beside it, and the plan names it.
     await h.place(p, 4, true)
-    expect(await refused(make(p, planStandbyErase))).toEqual(['step_unknown_to_host'])
-    p.hosts.standby = { ...p.hosts.standby, epoch: 4, replacedEpochs: [4] }
+    expect(await refused(make(p, planStandbyErase))).toEqual([
+      'other_history',
+      'step_unknown_to_host',
+    ])
+    const data = { timeline: 5, walLsn: '3/5E000148' }
+    p.hosts.standby = { ...p.hosts.standby, epoch: 4, replacedEpochs: [4], data }
     expect((await make(p, planStandbyErase)).body['analysis']).toMatchObject({
       standby: { replacedEpochs: [4] },
     })
@@ -422,7 +430,12 @@ describe('erasing a standby', () => {
     ])
     await carry(twice, planStandbyStop)
     await h.seed(`UPDATE nodes.nodes SET state = 'active' WHERE node_id = $1`, [twice.nodeId])
-    twice.hosts.standby = { ...twice.hosts.standby, running: false, epoch: 2 }
+    twice.hosts.standby = {
+      ...twice.hosts.standby,
+      running: false,
+      epoch: 2,
+      data: { timeline: 3, walLsn: '3/0' },
+    }
     expect(await refused(make(twice, planStandbyErase))).toEqual(['place_open'])
     const p = await stopped()
     await h.place(p, 3, false)
@@ -460,7 +473,8 @@ describe('erasing a standby', () => {
     await carry(p, planStandbyStop)
     await h.seed(`UPDATE nodes.nodes SET state = 'active' WHERE node_id = $1`, [p.nodeId])
     // Its server goes down with it.
-    p.hosts.standby = { ...p.hosts.standby, running: false }
+    const data = { timeline: 3, walLsn: '3/5E000000' }
+    p.hosts.standby = { ...p.hosts.standby, running: false, data }
     expect(await carry(p, planStandbyErase)).toEqual(DONE)
     expect(await member(p)).toBeUndefined()
   })

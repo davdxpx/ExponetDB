@@ -108,10 +108,10 @@ a contract can still change.
 
 | Capability | Kind | Path | Reconcile | Notes |
 |---|---|---|---|---|
-| `standby.source.check@1` | read | agent, helper | — | on the primary: whether a standby can be copied from it: role, timeline, unfinished promotion, tablespaces, what `ALTER SYSTEM` set, free places and slots, the limit of a slot and the space for it, how much WAL it writes, what `pg_hba.conf` answers to a replication connection from the standby's address, extensions and the versions of the sort libraries |
+| `standby.source.check@1` | read | agent, helper | — | on the primary: whether a standby can be copied from it: role, timeline, how far it has written its WAL, unfinished promotion, tablespaces, what `ALTER SYSTEM` set, free places and slots, the limit of a slot and the space for it, how much WAL it writes, what `pg_hba.conf` answers to a replication connection from the standby's address, extensions and the versions of the sort libraries |
 | `standby.source.open@1` | apply | agent, helper | idempotent | on the primary: the role `exponetdb_replica` with a sealed SCRAM verifier, and the slot of the epoch; answers what a copy has to follow |
 | `standby.source.close@1` | apply | agent, helper | idempotent | on the primary: drops that slot, and locks the role when no standby is left |
-| `standby.check@1` | read | helper | — | on the standby's host: what its data directory holds, its last recorded step and whether it can be exchanged, settings, space, extensions, installed libraries, sort libraries, and whether the primary is reached over TLS with the right certificate |
+| `standby.check@1` | read | helper | — | on the standby's host: what its data directory holds, the timeline and the end of the WAL in it when no server runs, its last recorded step and whether it can be exchanged, settings, space, extensions, installed libraries, sort libraries, and whether the primary is reached over TLS with the right certificate |
 | `standby.copy.start@1` | apply | helper | observable | on the standby's host: the base backup beside the data directory, as a supervised run; at most one for each epoch, and none after the epoch's copies were discarded. It first removes what earlier epochs left unfinished |
 | `standby.copy.status@1` | read | helper | — | the run, the space that is left and why it ended |
 | `standby.copy.discard@1` | apply | helper | idempotent | ends the copy of this epoch and of earlier ones and removes them; from then on no late start begins one |

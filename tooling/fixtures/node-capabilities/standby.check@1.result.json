@@ -4,6 +4,7 @@
   "versionNum": 170005,
   "place": "empty",
   "running": false,
+  "data": null,
   "exchange": "possible",
   "connectionFileRead": true,
   "refusedSettings": [],

@@ -391,6 +391,7 @@ export async function standbyWorld(prefix: string): Promise<StandbyWorld> {
         epoch: 1,
         place: 'standby',
         running: true,
+        data: null,
         lastStep: 'standby',
         recordedTimeline: 3,
         ...(options.attempt === true
@@ -439,7 +440,12 @@ export async function standbyWorld(prefix: string): Promise<StandbyWorld> {
       switch (capability) {
         case 'standby.stop@1': {
           const wasRunning = hosts.standby.running
-          hosts.standby = { ...hosts.standby, running: false, epoch }
+          hosts.standby = {
+            ...hosts.standby,
+            running: false,
+            epoch,
+            data: hosts.standby.place === 'standby' ? { timeline: 3, walLsn: '3/5E000148' } : null,
+          }
           return { wasRunning }
         }
         case 'standby.source.close@1': {
@@ -455,6 +461,7 @@ export async function standbyWorld(prefix: string): Promise<StandbyWorld> {
             ...hosts.standby,
             epoch,
             place: 'empty',
+            data: null,
             unfinishedCopies: { count: 0, bytes: 0 },
             replacedEpochs: hosts.standby.replacedEpochs.slice(0, left),
           }

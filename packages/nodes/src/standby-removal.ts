@@ -111,6 +111,8 @@ const REBUILD_HELPS: ReadonlySet<string> = new Set([
   'epoch_unexpected',
   'other_history',
   'place_open',
+  'position_unknown',
+  'ahead_of_primary',
   'step_unknown_to_host',
 ])
 
@@ -123,6 +125,12 @@ const NOT_A_STANDBY: Readonly<
     'The data directory belongs to another cluster. Move it away on the host, or correct which server is the standby.',
   other_files:
     'The data directory holds files that are no standby. Look at them on the host and move them away.',
+}
+
+/** `X/Y`, as PostgreSQL writes a position. */
+function lsnValue(lsn: string): bigint {
+  const [high = '0', low = '0'] = lsn.split('/')
+  return (BigInt(`0x${high}`) << 32n) | BigInt(`0x${low}`)
 }
 
 /** What the Control Store has on record about the standby. */
@@ -210,15 +218,28 @@ export function checkStandbyRemoval(
   // An earlier timeline is no proof that the primary has everything either: after the primary was
   // restored to an earlier point, the standby has the rows that were written after it.
   const known = standby.recordedTimeline
-  const other =
-    how === 'erase' && standby.place === 'standby'
-      ? known !== primary.timeline
-      : (known ?? 0) > primary.timeline
-  if (other) {
+  const data = how === 'erase' && standby.place === 'standby' ? standby.data : undefined
+  const lies = data?.timeline ?? known
+  if ((known ?? 0) > primary.timeline || (data && data.timeline !== primary.timeline)) {
     refuse(
       'standby',
       'other_history',
-      `The server was on ${known === null ? 'an unknown timeline' : `timeline ${known}`}, and the primary is on ${primary.timeline}: the server can have rows the primary does not have.`,
+      `The server was on timeline ${lies}, and the primary is on ${primary.timeline}: the server can have rows the primary does not have.`,
+    )
+  }
+  if (data === null && !standby.running) {
+    refuse(
+      'standby',
+      'position_unknown',
+      'The host cannot tell up to where the data of the server goes, so nobody knows whether the primary has all of it.',
+    )
+  }
+  // On the same timeline only a primary that was put back can be behind a standby.
+  if (data && primary.walLsn !== null && lsnValue(data.walLsn) > lsnValue(primary.walLsn)) {
+    refuse(
+      'standby',
+      'ahead_of_primary',
+      `The data of the server goes to ${data.walLsn}, and the primary is only at ${primary.walLsn}: the primary was put back to an earlier state, and the server has rows the primary does not have.`,
     )
   }
   // Also a step that no job of ours was: its epoch can be one that a restored Control Store gave twice.
@@ -288,6 +309,8 @@ function hostDigest(how: Removal, { primary, standby, replication }: RemovalFact
             epoch: standby.epoch,
             lastStep: standby.lastStep,
             recordedTimeline: standby.recordedTimeline,
+            // A running server goes on, so only the position of a stopped one is bound.
+            data: how === 'erase' ? standby.data : null,
           },
   })
 }
@@ -542,7 +565,7 @@ const eraseAnalysis = (replacedEpochs: readonly number[]): JsonObject => ({
   data: 'every directory with data of the cluster on this server is deleted, and the membership ends',
   wayBack: 'none',
   notChecked:
-    'whether the primary has every row of this standby. If the primary was put back to an earlier state, for example from a snapshot of its machine, this standby can have the only copy of what was written after it',
+    'whether the primary was put back to an earlier state on the same timeline, for example from a snapshot of its machine, and has written past the position of this standby since. Then this standby can have the only copy of what was written before that',
   replacedDirectories:
     replacedEpochs.length === 0
       ? 'none'

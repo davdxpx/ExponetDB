@@ -397,9 +397,16 @@ heard of the takeover, is [OD-103](../../00-product/open-decisions.md#od-103-an-
   forgot, nobody can tell which data lies in the place, and nothing is erased. A stop writes its own epoch
   over the host's, so what the host answered right before each stop is judged too. Building the standby
   again is the way out, because it keeps the old data beside the new one.
-- **[OPEN]** No answer carries the last WAL position and timeline of the data directory itself. A
-  primary that was put back on the same timeline, from a snapshot of its machine, is therefore not
-  recognized; the plan says that it is not checked. Both belong into `standby.check@1` before an agent has the capability.
+- `standby.check@1` reads the timeline and the end of the last WAL record from the data directory itself,
+  and `standby.source.check@1` says how far the primary has written. An erasure is refused when the host
+  cannot tell its position, when the timelines differ, or when the standby is ahead of the primary: then the
+  primary was put back to an earlier state, for example from a snapshot of its machine.
+- **[OPEN]** A primary that was put back on the same timeline and has written past the standby's position
+  since is not recognized: positions say how much was written, not what. The plan says that it is not checked.
+  Comparing the WAL itself would tell: a checksum over the bytes from the standby's last checkpoint
+  record to its end, on both servers. That record carries its own time and transaction counters, so two histories do not
+  share it. The primary only keeps these bytes while the standby's slot is there, so the stop would have to compare
+  them after the server is down and before the slot is dropped. No capability does that yet.
 - A stop whose slot could not be dropped, or an erasure that left a directory, changes no record: the
   server stays a member, and a second plan finishes it. When the node of the standby's server was
   revoked or decommissioned, a stop drops the slot and locks the role alone. Its plan says that nobody

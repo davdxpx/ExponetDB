@@ -5846,6 +5846,33 @@
           "description": "The server's configuration includes ExponetDB's connection file.",
           "type": "boolean"
         },
+        "data": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "timeline": {
+                  "maximum": 4294967295,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "walLsn": {
+                  "pattern": "^[0-9A-F]{1,8}\\/[0-9A-F]{1,8}$",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "timeline",
+                "walLsn"
+              ],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Read from the data directory itself, not from what the host recorded: the end of the last complete WAL record that lies in it, and the timeline of that record. null: no server of this cluster lies there, it runs, or its WAL cannot be read to the end."
+        },
         "epoch": {
           "anyOf": [
             {
@@ -6081,6 +6108,7 @@
         "recordedTimeline",
         "place",
         "running",
+        "data",
         "exchange",
         "connectionFileRead",
         "refusedSettings",
@@ -6877,6 +6905,18 @@
           ],
           "description": "What the primary wrote on average since its WAL statistics were reset, at least an hour ago; null: not known."
         },
+        "walLsn": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9A-F]{1,8}\\/[0-9A-F]{1,8}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the primary has written to its disk (flushed); null on a standby."
+        },
         "walSendersInUse": {
           "maximum": 9007199254740991,
           "minimum": 0,
@@ -6891,6 +6931,7 @@
         "role",
         "timeline",
         "timelineSettled",
+        "walLsn",
         "tablespaces",
         "refusedAutomaticSettings",
         "automaticSettings",

@@ -4,6 +4,7 @@
   "versionNum": 170005,
   "role": "primary",
   "timelineSettled": true,
+  "walLsn": "3/5E000148",
   "tablespaces": 0,
   "automaticSettings": [],
   "settings": {

@@ -1586,6 +1586,11 @@ type CapStandbyCheckResult struct {
 	AvailableBytes int64 `json:"availableBytes"`
 	// The server's configuration includes ExponetDB's connection file.
 	ConnectionFileRead bool `json:"connectionFileRead"`
+	// Read from the data directory itself, not from what the host recorded: the
+	// end of the last complete WAL record that lies in it, and the timeline of
+	// that record. null: no server of this cluster lies there, it runs, or its
+	// WAL cannot be read to the end.
+	Data *CapStandbyCheckResultData `json:"data"`
 	// The highest epoch this host acted on for the cluster; null: none.
 	Epoch *int64 `json:"epoch"`
 	// Whether the data directory can be exchanged for another in one step. One
@@ -1624,6 +1629,17 @@ type CapStandbyCheckResult struct {
 	UnfinishedCopies CapStandbyCheckResultUnfinishedCopies `json:"unfinishedCopies"`
 	Upstream         CapStandbyCheckResultUpstream         `json:"upstream"`
 	VersionNum       int64                                 `json:"versionNum"`
+}
+
+// CapStandbyCheckResultData is part of an exponetdb.node/v1 message. Read from
+// the data directory itself, not from what the host recorded: the end of the
+// last complete WAL record that lies in it, and the timeline of that record.
+// null: no server of this cluster lies there, it runs, or its WAL cannot be
+// read to the end.
+type CapStandbyCheckResultData struct {
+	Timeline int64 `json:"timeline"`
+	// Pattern: ^[0-9A-F]{1,8}\/[0-9A-F]{1,8}$
+	WALLsn string `json:"walLsn"`
 }
 
 // CapStandbyCheckResultExtension is part of an exponetdb.node/v1 message.
@@ -1851,7 +1867,9 @@ type CapStandbySourceCheckResult struct {
 	// What the primary wrote on average since its WAL statistics were reset, at
 	// least an hour ago; null: not known.
 	WALBytesPerSecond *int64 `json:"walBytesPerSecond"`
-	WALSendersInUse   int64  `json:"walSendersInUse"`
+	// What the primary has written to its disk (flushed); null on a standby.
+	WALLsn          *string `json:"walLsn"`
+	WALSendersInUse int64   `json:"walSendersInUse"`
 }
 
 // CapStandbySourceCheckResultAutomaticValues is part of an exponetdb.node/v1
