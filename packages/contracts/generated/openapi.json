@@ -828,11 +828,12 @@
             "description": "One shell line to paste on the new server: it downloads the release, checks its digests and starts the setup, which asks for the enrollment token."
           },
           "state": {
-            "description": "available: command is there; no_release: this Control Plane carries no signed agent release; too_old: its release has no setup command; unreadable: its release could not be read.",
+            "description": "available: command is there; no_release: this Control Plane carries no signed agent release; too_old: its release has no setup command; incomplete: its release does not name the packages of both amd64 and arm64; unreadable: its release could not be read.",
             "enum": [
               "available",
               "no_release",
               "too_old",
+              "incomplete",
               "unreadable"
             ],
             "type": "string"

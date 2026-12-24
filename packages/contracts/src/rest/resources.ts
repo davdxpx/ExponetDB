@@ -2923,9 +2923,9 @@ export const EnrollmentTokenStatusSchema = z
  */
 export const AgentSetupSchema = z
   .object({
-    state: z.enum(['available', 'no_release', 'too_old', 'unreadable']).meta({
+    state: z.enum(['available', 'no_release', 'too_old', 'incomplete', 'unreadable']).meta({
       description:
-        'available: command is there; no_release: this Control Plane carries no signed agent release; too_old: its release has no setup command; unreadable: its release could not be read.',
+        'available: command is there; no_release: this Control Plane carries no signed agent release; too_old: its release has no setup command; incomplete: its release does not name the packages of both amd64 and arm64; unreadable: its release could not be read.',
     }),
     version: z.string().max(64).nullable(),
     command: z.string().max(4096).nullable().meta({

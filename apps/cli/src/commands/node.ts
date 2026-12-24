@@ -354,6 +354,8 @@ export function enrollmentInstructions(
 const NO_LINE: Readonly<Record<string, string>> = {
   no_release: 'This ExponetDB carries no signed release of the node agent',
   too_old: 'The node agent this ExponetDB carries is too old for the setup with one line',
+  incomplete:
+    'The node agent release of this ExponetDB does not name the packages for both amd64 and arm64',
   unreadable: 'The node agent release of this ExponetDB could not be read',
 }
 
