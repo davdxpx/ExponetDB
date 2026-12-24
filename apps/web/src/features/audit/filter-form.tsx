@@ -16,7 +16,7 @@ import {
   targetChoicesQuery,
 } from '../access/scope-reads.ts'
 import { inlineName } from '../consent/inline-name.ts'
-import { type AuditSearch, auditHref, filterProblem, hasFilters } from './search.ts'
+import { type AuditSearch, auditHref, filterProblem } from './search.ts'
 import {
   localInputToUtc,
   QUICK_RANGES,
@@ -52,6 +52,8 @@ const TEXT_FILTERS: readonly {
   { name: 'grant', label: 'audit.filter.grant', hint: 'audit.filter.grant.hint' },
 ]
 
+const ID_FILTERS = ['target', 'identity', 'client', 'grant'] as const
+
 const QUICK_LABEL: Readonly<Record<QuickRangeId, MessageKey>> = {
   hour: 'audit.filter.quick.hour',
   sixHours: 'audit.filter.quick.sixHours',
@@ -61,7 +63,7 @@ const QUICK_LABEL: Readonly<Record<QuickRangeId, MessageKey>> = {
 }
 
 /** A person or service account as an option: the name as plain text, what it is, and its state when it is not active. */
-function personLabel(identity: IdentityChoice): string {
+export function personLabel(identity: IdentityChoice): string {
   const name = inlineName(identityName(identity), 80) ?? identity.id
   if (identity.state !== 'active') {
     return t('audit.filter.person.stateOption', {
@@ -74,7 +76,14 @@ function personLabel(identity: IdentityChoice): string {
     : t('audit.filter.person.human', { name })
 }
 
-export function FilterForm({ search }: { readonly search: AuditSearch }): ReactNode {
+export function FilterForm({
+  search,
+  onSearched,
+}: {
+  readonly search: AuditSearch
+  /** After the filters went into the address. */
+  readonly onSearched: () => void
+}): ReactNode {
   const navigate = useNavigate()
   const { client } = useApi()
   const me = useMe()
@@ -101,7 +110,36 @@ export function FilterForm({ search }: { readonly search: AuditSearch }): ReactN
     ...(search.from === undefined ? {} : { from: search.from }),
     ...(search.to === undefined ? {} : { to: search.to }),
   })
+  // A filter changed beside the form (a button, a removed filter) changes its own field only:
+  // what was typed into the others and not searched yet stays.
+  const [seen, setSeen] = useState(search)
+  if (auditHref(seen) !== auditHref(search)) {
+    setSeen(search)
+    if (seen.actor !== search.actor) setActor(search.actor ?? '')
+    if (seen.result !== search.result) setResult(search.result ?? '')
+    const changed = (['client', 'grant', 'action', 'target', 'identity'] as const).filter(
+      (name) => seen[name] !== search[name],
+    )
+    if (changed.length > 0) {
+      setValues((current) => ({
+        ...current,
+        ...Object.fromEntries(changed.map((name) => [name, search[name] ?? ''])),
+      }))
+    }
+    for (const name of ['from', 'to'] as const) {
+      const value = search[name]
+      if (seen[name] === value) continue
+      setTimes((current) => ({ ...current, [name]: utcToLocalInput(value) }))
+      setKept(({ [name]: _dropped, ...rest }) =>
+        value === undefined ? rest : { ...rest, [name]: value },
+      )
+    }
+  }
   const [errors, setErrors] = useState<Partial<Record<TextFilter | TimeFilter, string>>>({})
+  // The IDs are for those who have one at hand, or have no other way to choose.
+  const [byId, setById] = useState(
+    search.client !== undefined || search.grant !== undefined || !canReadPeople,
+  )
   const chosenTarget = targets.data?.items.find((target) => target.id === values.target.trim())
   const chosenPerson = people.data?.items.find((person) => person.id === values.identity.trim())
 
@@ -158,11 +196,15 @@ export function FilterForm({ search }: { readonly search: AuditSearch }): ReactN
       next.to = t('audit.filter.range.invalid')
     }
     setErrors(next)
-    if (Object.keys(next).length > 0) return
+    if (Object.keys(next).length > 0) {
+      if (ID_FILTERS.some((name) => next[name] !== undefined)) setById(true)
+      return
+    }
     for (const filter of TEXT_FILTERS) raw[filter.name] = values[filter.name].trim()
     raw['target'] = values.target.trim()
     raw['identity'] = values.identity.trim()
     navigate(auditHref(raw as AuditSearch))
+    onSearched()
   }
 
   const timeField = (name: TimeFilter, label: MessageKey): ReactNode => {
@@ -191,68 +233,42 @@ export function FilterForm({ search }: { readonly search: AuditSearch }): ReactN
     )
   }
 
+  const textField = (filter: (typeof TEXT_FILTERS)[number]): ReactNode => {
+    const inputId = `${id}-${filter.name}`
+    return (
+      <Field
+        key={filter.name}
+        id={inputId}
+        label={t(filter.label)}
+        description={t(filter.hint)}
+        error={errors[filter.name]}
+      >
+        <Input
+          id={inputId}
+          name={filter.name}
+          autoComplete="off"
+          spellCheck={false}
+          className="font-mono"
+          maxLength={64}
+          value={values[filter.name]}
+          aria-invalid={errors[filter.name] !== undefined}
+          aria-describedby={`${inputId}-description`}
+          onChange={(event) =>
+            setValues((current) => ({ ...current, [filter.name]: event.target.value }))
+          }
+        />
+      </Field>
+    )
+  }
+
   return (
     <form
       id="audit-filters"
       aria-label={t('audit.filter.title')}
-      className="flex flex-col gap-4"
+      className="flex flex-col gap-4 rounded-lg border bg-surface-100 p-4"
       noValidate
       onSubmit={submit}
     >
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <Field id={`${id}-actor`} label={t('audit.filter.actor')}>
-          <NativeSelect
-            id={`${id}-actor`}
-            value={actor}
-            options={[
-              { value: '', label: t('audit.filter.actor.any') },
-              { value: 'self', label: t('audit.filter.actor.self') },
-            ]}
-            onChange={(event) => setActor(event.target.value)}
-          />
-        </Field>
-        <Field id={`${id}-result`} label={t('audit.filter.result')}>
-          <NativeSelect
-            id={`${id}-result`}
-            value={result}
-            options={[
-              { value: '', label: t('audit.filter.result.any') },
-              { value: 'succeeded', label: t('audit.outcome.succeeded') },
-              { value: 'failed', label: t('audit.outcome.failed') },
-              { value: 'denied', label: t('audit.outcome.denied') },
-            ]}
-            onChange={(event) => setResult(event.target.value)}
-          />
-        </Field>
-        {TEXT_FILTERS.map((filter) => {
-          const inputId = `${id}-${filter.name}`
-          return (
-            <Field
-              key={filter.name}
-              id={inputId}
-              label={t(filter.label)}
-              description={t(filter.hint)}
-              error={errors[filter.name]}
-            >
-              <Input
-                id={inputId}
-                name={filter.name}
-                autoComplete="off"
-                spellCheck={false}
-                className="font-mono"
-                maxLength={64}
-                value={values[filter.name]}
-                aria-invalid={errors[filter.name] !== undefined}
-                aria-describedby={`${inputId}-description`}
-                onChange={(event) =>
-                  setValues((current) => ({ ...current, [filter.name]: event.target.value }))
-                }
-              />
-            </Field>
-          )
-        })}
-      </div>
-
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <div className="flex flex-col gap-2">
           <ChoiceSelect
@@ -287,93 +303,73 @@ export function FilterForm({ search }: { readonly search: AuditSearch }): ReactN
             </p>
           )}
         </div>
-        <Field
-          id={`${id}-target`}
-          label={t('audit.filter.target')}
-          description={t('audit.filter.target.hint')}
-          error={errors.target}
-        >
-          <Input
-            id={`${id}-target`}
-            name="target"
-            autoComplete="off"
-            spellCheck={false}
-            className="font-mono"
-            maxLength={64}
-            value={values.target}
-            aria-invalid={errors.target !== undefined}
-            aria-describedby={`${id}-target-description`}
-            onChange={(event) =>
-              setValues((current) => ({ ...current, target: event.target.value }))
-            }
+        <div className="flex flex-col gap-2">
+          {canReadPeople ? (
+            <ChoiceSelect
+              id={`${id}-person-choice`}
+              label={t('audit.filter.person')}
+              what={t('choice.what.people')}
+              permission="access.read"
+              query={people}
+              choices={(page) =>
+                page.items.map((person) => ({ value: person.id, label: personLabel(person) }))
+              }
+              placeholder={t('audit.filter.person.any')}
+              value={values.identity.trim()}
+              onChange={(value) => setValues((current) => ({ ...current, identity: value }))}
+            />
+          ) : (
+            <p className="text-xs text-foreground-light" data-slot="person-no-read">
+              {t('audit.filter.person.noRead')}
+            </p>
+          )}
+          {chosenPerson === undefined ? null : (
+            // The option above is plain text; the whole name is shown here as untrusted text.
+            <p
+              className="flex flex-wrap items-center gap-2 text-xs text-foreground-light"
+              data-chosen-person=""
+            >
+              <UntrustedName
+                name={identityName(chosenPerson)}
+                maxCodePoints={200}
+                label={t('audit.filter.person')}
+              />
+            </p>
+          )}
+        </div>
+      </div>
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <Field id={`${id}-actor`} label={t('audit.filter.actor')}>
+          <NativeSelect
+            id={`${id}-actor`}
+            value={actor}
+            options={[
+              { value: '', label: t('audit.filter.actor.any') },
+              { value: 'self', label: t('audit.filter.actor.self') },
+            ]}
+            onChange={(event) => setActor(event.target.value)}
           />
         </Field>
+        <Field id={`${id}-result`} label={t('audit.filter.result')}>
+          <NativeSelect
+            id={`${id}-result`}
+            value={result}
+            options={[
+              { value: '', label: t('audit.filter.result.any') },
+              { value: 'succeeded', label: t('audit.outcome.succeeded') },
+              { value: 'failed', label: t('audit.outcome.failed') },
+              { value: 'denied', label: t('audit.outcome.denied') },
+            ]}
+            onChange={(event) => setResult(event.target.value)}
+          />
+        </Field>
+        {TEXT_FILTERS.filter((filter) => filter.name === 'action').map(textField)}
       </div>
-
-      <div className="flex flex-col gap-2">
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <div className="flex flex-col gap-2">
-            {canReadPeople ? (
-              <ChoiceSelect
-                id={`${id}-person-choice`}
-                label={t('audit.filter.person')}
-                what={t('choice.what.people')}
-                permission="access.read"
-                query={people}
-                choices={(page) =>
-                  page.items.map((person) => ({ value: person.id, label: personLabel(person) }))
-                }
-                placeholder={t('audit.filter.person.any')}
-                value={values.identity.trim()}
-                onChange={(value) => setValues((current) => ({ ...current, identity: value }))}
-              />
-            ) : (
-              <p className="text-xs text-foreground-light" data-slot="person-no-read">
-                {t('audit.filter.person.noRead')}
-              </p>
-            )}
-            {chosenPerson === undefined ? null : (
-              // The option above is plain text; the whole name is shown here as untrusted text.
-              <p
-                className="flex flex-wrap items-center gap-2 text-xs text-foreground-light"
-                data-chosen-person=""
-              >
-                <UntrustedName
-                  name={identityName(chosenPerson)}
-                  maxCodePoints={200}
-                  label={t('audit.filter.person')}
-                />
-              </p>
-            )}
-          </div>
-          <Field
-            id={`${id}-identity`}
-            label={t('audit.filter.identity')}
-            description={t('audit.filter.identity.hint')}
-            error={errors.identity}
-          >
-            <Input
-              id={`${id}-identity`}
-              name="identity"
-              autoComplete="off"
-              spellCheck={false}
-              className="font-mono"
-              maxLength={64}
-              value={values.identity}
-              aria-invalid={errors.identity !== undefined}
-              aria-describedby={`${id}-identity-description`}
-              onChange={(event) =>
-                setValues((current) => ({ ...current, identity: event.target.value }))
-              }
-            />
-          </Field>
-        </div>
-        {actor === 'self' && values.identity.trim() !== '' ? (
-          <p role="note" className="text-xs text-foreground-light" data-slot="actor-self-note">
-            {t('audit.filter.person.withSelf')}
-          </p>
-        ) : null}
-      </div>
+      {actor === 'self' && values.identity.trim() !== '' ? (
+        <p role="note" className="text-xs text-foreground-light" data-slot="actor-self-note">
+          {t('audit.filter.person.withSelf')}
+        </p>
+      ) : null}
 
       <fieldset className="flex flex-col gap-3">
         <legend className="mb-1 text-sm font-medium text-foreground">
@@ -402,15 +398,61 @@ export function FilterForm({ search }: { readonly search: AuditSearch }): ReactN
         </div>
       </fieldset>
 
-      <div className="flex flex-wrap gap-2">
-        <Button type="submit" variant="default" size="small">
+      <details open={byId} onToggle={(event) => setById(event.currentTarget.open)}>
+        <summary className="w-fit cursor-pointer rounded-sm text-sm text-foreground-light focus-ring">
+          {t('audit.filter.byId')}
+        </summary>
+        <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <Field
+            id={`${id}-target`}
+            label={t('audit.filter.target')}
+            description={t('audit.filter.target.hint')}
+            error={errors.target}
+          >
+            <Input
+              id={`${id}-target`}
+              name="target"
+              autoComplete="off"
+              spellCheck={false}
+              className="font-mono"
+              maxLength={64}
+              value={values.target}
+              aria-invalid={errors.target !== undefined}
+              aria-describedby={`${id}-target-description`}
+              onChange={(event) =>
+                setValues((current) => ({ ...current, target: event.target.value }))
+              }
+            />
+          </Field>
+          <Field
+            id={`${id}-identity`}
+            label={t('audit.filter.identity')}
+            description={t('audit.filter.identity.hint')}
+            error={errors.identity}
+          >
+            <Input
+              id={`${id}-identity`}
+              name="identity"
+              autoComplete="off"
+              spellCheck={false}
+              className="font-mono"
+              maxLength={64}
+              value={values.identity}
+              aria-invalid={errors.identity !== undefined}
+              aria-describedby={`${id}-identity-description`}
+              onChange={(event) =>
+                setValues((current) => ({ ...current, identity: event.target.value }))
+              }
+            />
+          </Field>
+          {TEXT_FILTERS.filter((filter) => filter.name !== 'action').map(textField)}
+        </div>
+      </details>
+
+      <div>
+        <Button type="submit" variant="primary" size="small">
           {t('audit.filter.submit')}
         </Button>
-        {hasFilters(search) ? (
-          <Button type="button" variant="text" size="small" onClick={() => navigate('/audit')}>
-            {t('audit.filter.clear')}
-          </Button>
-        ) : null}
       </div>
     </form>
   )

@@ -24,11 +24,11 @@ import { holds } from '../access/fields.tsx'
 import { ListView } from '../access/list-view.tsx'
 import { NoMatch } from '../access/no-match.tsx'
 import { ChainPanel } from './chain-panel.tsx'
-import { EventDetails, EventTable } from './event-list.tsx'
+import { EventList } from './event-list.tsx'
 import { ExportSection } from './export-section.tsx'
-import { FilterForm } from './filter-form.tsx'
-import { type AuditEvent, auditChainQuery, auditEventsQuery } from './keys.ts'
-import { type AuditSearch, auditHref, hasFilters } from './search.ts'
+import { FilterBar } from './filter-bar.tsx'
+import { auditChainQuery, auditEventsQuery } from './keys.ts'
+import { type AuditSearch, hasFilters } from './search.ts'
 
 /**
  * `/audit` (information-architecture.md §2.1): the chain verification
@@ -50,16 +50,6 @@ export function AuditPage({ search }: { readonly search: AuditSearch }): ReactNo
   const chain = useQuery({ ...auditChainQuery(client), enabled: !partly })
   const events = useInfiniteQuery(auditEventsQuery(client, search))
   const [selected, setSelected] = useState<string | undefined>()
-  // Below the width where the details sit beside the table, they are brought into view.
-  const select = (id: string) => {
-    setSelected(id)
-    requestAnimationFrame(() => {
-      const details = document.getElementById('audit-event-details')
-      if (details !== null && typeof details.scrollIntoView === 'function') {
-        details.scrollIntoView({ block: 'nearest' })
-      }
-    })
-  }
   const pages = events.data?.pages
   const readable = toReadable({
     data:
@@ -102,7 +92,7 @@ export function AuditPage({ search }: { readonly search: AuditSearch }): ReactNo
           )}
           {/* Filters only for someone who can read the events; the refusal below says why
               (UXT-3 round 2 F-15). */}
-          {canRead ? <FilterForm key={auditHref(search)} search={search} /> : null}
+          {canRead ? <FilterBar search={search} /> : null}
         </div>
         <section
           aria-label={t('audit.events.title')}
@@ -143,36 +133,28 @@ export function AuditPage({ search }: { readonly search: AuditSearch }): ReactNo
                   <NoMatch onReset={() => navigate('/audit')} />
                 ) : null
               ) : (
-                // The details sit beside the table only where both fit (UXT-3 round 2 F-15: at
-                // 1440 px the table scrolled sideways and clipped the actor); below, under it.
-                <div className="grid grid-cols-1 gap-4 2xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-                  <div className="flex min-w-0 flex-col gap-3">
-                    <EventTable events={value.items} selected={selected} onSelect={select} />
-                    <p className="text-sm text-foreground-light">
-                      {value.nextCursor === null
-                        ? t('audit.events.all', { count: value.items.length })
-                        : t(partly ? 'audit.events.someSoFar' : 'audit.events.some', {
-                            count: value.items.length,
-                          })}
-                    </p>
-                    {value.nextCursor === null ? null : (
-                      <div>
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="small"
-                          loading={events.isFetchingNextPage}
-                          onClick={() => void events.fetchNextPage()}
-                        >
-                          {t('audit.events.older')}
-                        </Button>
-                      </div>
-                    )}
-                  </div>
-                  <EventDetails
-                    event={findEvent(value.items, selected)}
-                    onClose={() => setSelected(undefined)}
-                  />
+                <div className="flex min-w-0 flex-col gap-3">
+                  <EventList events={value.items} selected={selected} onSelect={setSelected} />
+                  <p className="text-sm text-foreground-light">
+                    {value.nextCursor === null
+                      ? t('audit.events.all', { count: value.items.length })
+                      : t(partly ? 'audit.events.someSoFar' : 'audit.events.some', {
+                          count: value.items.length,
+                        })}
+                  </p>
+                  {value.nextCursor === null ? null : (
+                    <div>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="small"
+                        loading={events.isFetchingNextPage}
+                        onClick={() => void events.fetchNextPage()}
+                      >
+                        {t('audit.events.older')}
+                      </Button>
+                    </div>
+                  )}
                 </div>
               )
             }
@@ -195,8 +177,4 @@ export function AuditPage({ search }: { readonly search: AuditSearch }): ReactNo
       </PageContainer>
     </>
   )
-}
-
-function findEvent(events: readonly AuditEvent[], id: string | undefined): AuditEvent | undefined {
-  return id === undefined ? undefined : events.find((event) => event.id === id)
 }

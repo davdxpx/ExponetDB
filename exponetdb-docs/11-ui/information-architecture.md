@@ -171,9 +171,12 @@ says so instead of claiming a mode. **Audit** (`/audit`): the
 chain indicator over `GET /audit-events/chain` (verified through sequence N
 at time T, broken with sequence and reason, "not verified yet" with the
 reason, a failed read never shown as intact; somebody who may read the audit
-of some databases only sees one sentence in its place that says so), the search with its filters as
-validated URL parameters, event details with links to plan, operation and
-migrations ledger only through the return-path allowlist, and the NDJSON
+of some databases only sees one sentence in its place that says so; the facts of the check wait
+behind "How this log is checked" and are open by themselves when anything needs a look), the
+events day by day (UTC) with the action in words and as the server names it, the filters as
+validated URL parameters ("Failed", "Denied" and "By me" as buttons, the others behind
+"Filters", each one that is on said in words and removable), event details in the row with links
+to plan, operation and migrations ledger only through the return-path allowlist, and the NDJSON
 export for `policy.manage` (re-authentication, a `Blob` download, the next
 part through the cursor; the personal-data warning and the offline
 procedure of `audit.md` §5.1 as text). **Settings:** products, environments
@@ -725,9 +728,8 @@ else on this page still holds.
   Run and Explain disabled with a note naming the permission and the tier, and
   the saved queries and history say why they are not shown instead of reading
   and failing; writing, saving and templates stay. The audit page shows its
-  filters only to someone holding `audit.read`, and the event details sit
-  beside the table only from 1536 px (below that, under it, brought into
-  view).
+  filters only to someone holding `audit.read`, and the details of an
+  event open in its row.
 - **[DECIDED, UXT-4 round 2]** A page-nav row (`PageNav`) that scrolls on a
   narrow screen fades the edge past which links are hidden, so a phone at
   390 px shows that the Migrations views (and every other such row) go on.

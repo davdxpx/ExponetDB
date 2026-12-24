@@ -47,6 +47,10 @@ export const DYNAMIC_KEY_CALLS: Readonly<
     calls: 1,
     reason: 'a key looked up in a literal key map of this module (BROKEN)',
   },
+  'src/features/audit/event-words.ts': {
+    calls: 1,
+    reason: 'a key looked up in the literal key map of this module (ACTIONS)',
+  },
   'src/features/audit/filter-form.tsx': {
     calls: 4,
     reason:

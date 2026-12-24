@@ -305,7 +305,7 @@ describe('hostile content in every surface that shows it', () => {
     await page.locator(`li[data-operation="${operationId}"]`).waitFor()
     await expectInert('activity')
     await visit('/audit?action=access.identity.disable')
-    const reasonRow = page.locator('#audit-events tr[data-event]').first()
+    const reasonRow = page.locator('#audit-events li[data-event]').first()
     await reasonRow.waitFor()
     await reasonRow.getByRole('button', { name: /Show details of event/ }).click()
     await page.locator('#audit-event-details').waitFor()

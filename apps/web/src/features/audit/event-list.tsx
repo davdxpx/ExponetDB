@@ -1,112 +1,176 @@
-import {
-  Button,
-  StatusIcon,
-  Table,
-  TableBody,
-  TableCaption,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@exponetdb/ui'
+import { Check, CircleAlert, type LucideIcon, X } from '@exponetdb/icons'
+import { Button, cn, StatusIcon } from '@exponetdb/ui'
 import {
   type KeyValueItem,
   KeyValueList,
+  ROW_LINK_ROW,
   TierChip,
   TimestampInfo,
   UntrustedName,
   UntrustedText,
   useLinkComponent,
 } from '@exponetdb/ui-patterns'
-import type { ReactNode } from 'react'
+import { type ReactNode, useRef } from 'react'
 import { t } from '../../lib/i18n/i18n.ts'
+import { withNodes } from '../../lib/i18n/with-nodes.tsx'
+import { DayGroup } from '../activity/day-group.tsx'
+import { utcDay } from '../activity/timeline.ts'
+import { RoundMark } from '../fleet/operation-mark.tsx'
 import { accessFacts } from './access-facts.tsx'
 import { actorKindLabel, eventLinks, outcomeLabel, phaseLabel } from './event-model.ts'
+import { actionWords } from './event-words.ts'
 import type { AuditEvent } from './keys.ts'
 
+/** Each outcome has a shape of its own, so the color is never the only signal. */
+const MARKS: Readonly<Record<AuditEvent['result']['status'], readonly [LucideIcon, string]>> = {
+  succeeded: [Check, 'bg-success/10 text-success-600'],
+  failed: [X, 'bg-destructive/10 text-destructive'],
+  denied: [CircleAlert, 'bg-warning/10 text-warning-600'],
+}
+
 /**
- * The audit events of a search as a table (newest first, as the server
- * sends them) and the details of one event. Everything an event carries that
- * a person or a client wrote (the actor's label, the reason, a denial's
- * reason, a target path) is untrusted text; ids and codes are shown as code.
- * Links go only to the plan, the operation and the ledger, built from typed
- * ids through the allowlist (`eventLinks`).
+ * The audit events of a search, day by day (UTC) in the order the server sends them, each a row
+ * that opens its details in place. The action stands in words where it has any, and always as the
+ * server names it. Everything an event carries that a person or a client wrote (the actor's
+ * label, the reason, a denial's reason, a target path) is untrusted text; ids and codes are shown
+ * as code. Links go only to the plan, the operation and the ledger, built from typed ids through
+ * the allowlist (`eventLinks`).
  */
-export function EventTable({
+export function EventList({
   events,
   selected,
   onSelect,
 }: {
   readonly events: readonly AuditEvent[]
   readonly selected: string | undefined
-  readonly onSelect: (id: string) => void
+  /** The event to show the details of, or `undefined` to close them. */
+  readonly onSelect: (id: string | undefined) => void
 }): ReactNode {
+  const days = new Map<string | undefined, AuditEvent[]>()
+  for (const event of events) {
+    const day = utcDay(Date.parse(event.occurredAt))
+    const same = days.get(day)
+    if (same === undefined) days.set(day, [event])
+    else same.push(event)
+  }
   return (
-    <Table id="audit-events">
-      <TableCaption className="sr-only">{t('audit.events.caption')}</TableCaption>
-      <TableHeader>
-        <TableRow>
-          <TableHead scope="col">{t('audit.column.time')}</TableHead>
-          <TableHead scope="col">{t('audit.column.actor')}</TableHead>
-          <TableHead scope="col">{t('audit.column.action')}</TableHead>
-          <TableHead scope="col">{t('audit.column.target')}</TableHead>
-          <TableHead scope="col">{t('audit.column.outcome')}</TableHead>
-          <TableHead scope="col">
-            <span className="sr-only">{t('audit.column.details')}</span>
-          </TableHead>
-        </TableRow>
-      </TableHeader>
-      <TableBody>
-        {events.map((event) => (
-          <TableRow
-            key={event.id}
-            data-event={event.id}
-            data-outcome={event.result.status}
-            data-selected={selected === event.id ? '' : undefined}
-          >
-            <TableCell className="whitespace-nowrap">
-              <TimestampInfo timestamp={event.occurredAt} />
-            </TableCell>
-            <TableCell>
-              <UntrustedName name={event.actor.label} label={t('audit.column.actor')} />
-            </TableCell>
-            <TableCell>
-              <code className="font-mono text-xs break-all">{event.action}</code>
-            </TableCell>
-            <TableCell>
-              {event.subject.targetPath === null ? (
-                <span className="text-foreground-lighter">{t('audit.target.none')}</span>
-              ) : (
-                <span className="inline-flex flex-wrap items-center gap-2">
-                  <UntrustedName
-                    name={event.subject.targetPath}
-                    mono
-                    label={t('audit.column.target')}
-                  />
-                  {event.subject.tier === 'prod' ? <TierChip tier="prod" /> : null}
-                </span>
+    <div id="audit-events" className="flex flex-col gap-6">
+      {[...days].map(([day, list]) => (
+        <DayGroup key={day ?? 'unknown'} day={day} headingLevel={2}>
+          {list.map((event) => (
+            <EventRow
+              key={event.id}
+              event={event}
+              open={selected === event.id}
+              onSelect={onSelect}
+            />
+          ))}
+        </DayGroup>
+      ))}
+    </div>
+  )
+}
+
+function ActionCode({ action }: { readonly action: string }): ReactNode {
+  return <code className="font-mono text-xs break-all">{action}</code>
+}
+
+function EventRow(props: {
+  readonly event: AuditEvent
+  readonly open: boolean
+  readonly onSelect: (id: string | undefined) => void
+}): ReactNode {
+  const { event, open, onSelect } = props
+  const button = useRef<HTMLButtonElement>(null)
+  const [icon, tint] = MARKS[event.result.status]
+  // A refused request is one kind of event; what it asked for is what tells one from another.
+  const action = event.denial?.action ?? event.action
+  const words = actionWords(action)
+  const atMs = Date.parse(event.occurredAt)
+  return (
+    <li
+      data-event={event.id}
+      data-outcome={event.result.status}
+      data-selected={open ? '' : undefined}
+      className="border-b last:border-b-0"
+    >
+      <div className={cn('flex items-start gap-3 px-4 py-3 text-sm', ROW_LINK_ROW)}>
+        <RoundMark icon={icon} tint={tint} />
+        <div className="flex min-w-0 flex-1 flex-col gap-x-4 gap-y-1 sm:flex-row sm:items-start sm:justify-between">
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <button
+              ref={button}
+              type="button"
+              aria-expanded={open}
+              aria-controls={open ? DETAILS_ID : undefined}
+              className="w-fit max-w-full cursor-pointer text-left font-medium outline-hidden after:absolute after:inset-0 after:content-[''] hover:underline focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-solid focus-visible:after:outline-ring"
+              onClick={() => onSelect(open ? undefined : event.id)}
+            >
+              {event.denial === null
+                ? (words ?? <ActionCode action={action} />)
+                : withNodes(t('audit.action.refused'), {
+                    what: words ?? <ActionCode action={action} />,
+                  })}
+              <span className="sr-only">{`, ${t('audit.details.open', { id: event.id })}`}</span>
+            </button>
+            <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-foreground-light">
+              <UntrustedName
+                name={event.actor.label}
+                expandable={false}
+                label={t('audit.column.actor')}
+              />
+              {event.subject.targetPath === null ? null : (
+                <UntrustedName
+                  name={event.subject.targetPath}
+                  mono
+                  expandable={false}
+                  label={t('audit.column.target')}
+                />
               )}
-            </TableCell>
-            <TableCell>
-              <Outcome event={event} />
-            </TableCell>
-            <TableCell>
-              <Button
-                type="button"
-                variant="text"
-                size="tiny"
-                aria-controls="audit-event-details"
-                aria-expanded={selected === event.id}
-                aria-label={t('audit.details.open', { id: event.id })}
-                onClick={() => onSelect(event.id)}
-              >
-                {t('audit.details.show')}
-              </Button>
-            </TableCell>
-          </TableRow>
-        ))}
-      </TableBody>
-    </Table>
+              {event.subject.tier === 'prod' ? <TierChip tier="prod" /> : null}
+              {words === undefined ? null : (
+                <code className="font-mono break-all text-foreground-lighter">{action}</code>
+              )}
+            </span>
+          </div>
+          <div className="flex shrink-0 flex-col text-xs text-foreground-light sm:items-end">
+            <span className="font-medium text-foreground">{outcomeLabel(event.result.status)}</span>
+            {/* "Succeeded" of a request that was only taken in, or of a state that was settled
+                afterwards, is not a change that worked. */}
+            {event.phase === 'requested' ||
+            event.phase === 'accepted' ||
+            event.phase === 'reconciled' ? (
+              <span>{phaseLabel(event.phase)}</span>
+            ) : null}
+            {event.result.errorCode === null ? null : (
+              <code className="font-mono break-all">{event.result.errorCode}</code>
+            )}
+          </div>
+        </div>
+        {Number.isNaN(atMs) ? (
+          <span className="shrink-0 text-xs text-foreground-light">
+            {t('timeline.unknownTime')}
+          </span>
+        ) : (
+          <time
+            dateTime={new Date(atMs).toISOString()}
+            className="shrink-0 pt-px font-mono text-xs text-foreground-light tabular-nums"
+          >
+            {new Date(atMs).toISOString().slice(11, 19)}
+          </time>
+        )}
+      </div>
+      {open ? (
+        <EventDetails
+          event={event}
+          onClose={() => {
+            // The button that closes goes away with the details: back to the row.
+            button.current?.focus()
+            onSelect(undefined)
+          }}
+        />
+      ) : null}
+    </li>
   )
 }
 
@@ -136,25 +200,16 @@ const code = (value: string | null): ReactNode =>
     <code className="break-all font-mono text-xs">{value}</code>
   )
 
-export function EventDetails({
+const DETAILS_ID = 'audit-event-details'
+
+function EventDetails({
   event,
   onClose,
 }: {
-  readonly event: AuditEvent | undefined
+  readonly event: AuditEvent
   readonly onClose: () => void
 }): ReactNode {
   const Link = useLinkComponent()
-  if (event === undefined) {
-    return (
-      <section
-        id="audit-event-details"
-        aria-label={t('audit.details.title')}
-        className="rounded-lg border border-dashed border-default p-4 text-sm text-foreground-lighter"
-      >
-        {t('audit.details.empty')}
-      </section>
-    )
-  }
   const links = eventLinks(event)
   const facts: KeyValueItem[] = [
     { id: 'id', label: t('audit.details.id'), value: code(event.id), copyText: event.id },
@@ -253,18 +308,17 @@ export function EventDetails({
   ]
   return (
     <section
-      id="audit-event-details"
+      id={DETAILS_ID}
       aria-label={t('audit.details.title')}
-      className="flex flex-col gap-3 rounded-lg border border-default bg-surface-100 p-4"
-      data-event={event.id}
+      className="flex flex-col gap-3 border-t bg-surface-200/50 px-4 py-4 sm:pl-14"
     >
       <div className="flex items-baseline justify-between gap-2">
-        <h2 className="text-base font-medium text-foreground">{t('audit.details.title')}</h2>
+        <h3 className="m-0 text-sm font-medium text-foreground">{t('audit.details.title')}</h3>
         <Button type="button" variant="text" size="tiny" onClick={onClose}>
           {t('audit.details.close')}
         </Button>
       </div>
-      <KeyValueList items={facts} layout="stacked" />
+      <KeyValueList items={facts} />
       {links.plan === undefined &&
       links.operation === undefined &&
       links.ledger === undefined ? null : (

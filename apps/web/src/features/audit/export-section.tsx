@@ -108,8 +108,11 @@ export function ExportSection(): ReactNode {
         title={t('audit.export.personal.title')}
         description={t('audit.export.personal.body')}
       />
-      <div className="flex flex-col gap-1 text-sm text-foreground-light">
-        <p>{t('audit.export.verify.intro')}</p>
+      <details className="flex flex-col gap-1 text-sm text-foreground-light">
+        <summary className="w-fit cursor-pointer rounded-sm focus-ring">
+          {t('audit.export.verify.title')}
+        </summary>
+        <p className="mt-2">{t('audit.export.verify.intro')}</p>
         <ol className="list-decimal pl-5">
           <li>{t('audit.export.verify.step1')}</li>
           <li>{t('audit.export.verify.step2')}</li>
@@ -117,7 +120,7 @@ export function ExportSection(): ReactNode {
           <li>{t('audit.export.verify.step4')}</li>
         </ol>
         <p>{t('audit.export.verify.doc')}</p>
-      </div>
+      </details>
       <form className="flex flex-col gap-3" noValidate onSubmit={submit}>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Field

@@ -365,9 +365,9 @@ describe('one change across the Web App, MCP and the audit trail', () => {
     )
     expect(approvalEvent, JSON.stringify(approvals.body).slice(0, 400)).toBeDefined()
     await page.goto(`${ORIGIN}/audit?target=${production.body.id}`)
-    const table = page.locator('#audit-events')
-    await table.waitFor()
-    const rows = table.locator('tr[data-event]')
+    const list = page.locator('#audit-events')
+    await list.waitFor()
+    const rows = list.locator('li[data-event]')
     const applyRow = rows.filter({ has: page.locator('code', { hasText: /^migration\.apply$/ }) })
     expect(await applyRow.count()).toBeGreaterThan(0)
     // The worker's completion has no client; the events the agent's client caused carry it (its
@@ -391,9 +391,9 @@ describe('one change across the Web App, MCP and the audit trail', () => {
       ),
     ).toBeDefined()
     await page.goto(`${ORIGIN}/audit?client=${plan['clientId']}`)
-    await page.locator(`#audit-events tr[data-event="${byAgent.id}"]`).waitFor()
+    await page.locator(`#audit-events li[data-event="${byAgent.id}"]`).waitFor()
     await page
-      .locator(`#audit-events tr[data-event="${byAgent.id}"]`)
+      .locator(`#audit-events li[data-event="${byAgent.id}"]`)
       .getByRole('button', { name: /Show details of event/ })
       .click()
     const details = page.locator('#audit-event-details')
@@ -403,7 +403,7 @@ describe('one change across the Web App, MCP and the audit trail', () => {
     expect(await details.locator('a').count()).toBeGreaterThanOrEqual(2)
     // The plan approval, filtered by its action: one row for this operation, by the person.
     await page.goto(`${ORIGIN}/audit?action=approval.approve`)
-    const approveRow = page.locator(`#audit-events tr[data-event="${approvalEvent.id}"]`)
+    const approveRow = page.locator(`#audit-events li[data-event="${approvalEvent.id}"]`)
     await approveRow.waitFor()
     expect(await approveRow.locator('code').first().textContent()).toBe('approval.approve')
     await approveRow.getByRole('button', { name: /Show details of event/ }).click()

@@ -32,9 +32,22 @@ const VERIFIED = chain({
   verifiedEvents: 21,
 })
 
+/** Every check of the worker ran, succeeded and is due again later. */
+const run = {
+  consecutiveFailures: 0,
+  finishedAt: T0,
+  nextRunAt: new Date(Date.now() + 1_800_000).toISOString(),
+  outcome: 'succeeded' as const,
+  reason: null,
+}
+const CHECKED = {
+  ...VERIFIED,
+  workerVerification: { ...VERIFIED.workerVerification, full: run, incremental: run },
+}
+
 function auditWorld(): World {
   const world = new World()
-  world.on('GET', '/api/v1/audit-events/chain', VERIFIED)
+  world.on('GET', '/api/v1/audit-events/chain', CHECKED)
   world.on('GET', '/api/v1/audit-events', { items: [event()], nextCursor: null })
   return world
 }
@@ -53,6 +66,8 @@ describe('the chain verification indicator', () => {
     expect(document.querySelector('#audit-chain')?.textContent).toContain(
       'sequence 100 through 120',
     )
+    // Nothing to look at: the facts wait behind their summary.
+    expect(document.querySelector('#audit-chain details')).not.toHaveAttribute('open')
     expect(await axeViolations(container)).toEqual([])
   })
 
@@ -107,6 +122,29 @@ describe('the chain verification indicator', () => {
     expect(await axeViolations(container)).toEqual([])
   })
 
+  it.each([
+    ['failed', { ...run, outcome: 'failed' as const, reason: 'checkpoint_copies_unreadable' }],
+    ['never ran', null],
+    ['was skipped', { ...run, outcome: 'skipped' as const }],
+    ['is overdue', { ...run, nextRunAt: '2026-10-13T10:00:00Z' }],
+  ])(
+    'shows the facts unasked beside a verified chain when a check of the worker %s',
+    async (_, full) => {
+      const world = auditWorld()
+      world.on('GET', '/api/v1/audit-events/chain', {
+        ...CHECKED,
+        workerVerification: { ...CHECKED.workerVerification, full },
+      })
+      mountApp('/audit', world)
+      await waitFor(() => expect(indicator()).toHaveAttribute('data-chain', 'verified'))
+      expect(document.querySelector('#audit-chain details')).toHaveAttribute('open')
+      const late = full?.nextRunAt === '2026-10-13T10:00:00Z'
+      expect(document.querySelector('#audit-chain')?.textContent?.includes('Overdue since')).toBe(
+        late,
+      )
+    },
+  )
+
   it('announces a broken chain with its sequence and reason', async () => {
     const world = auditWorld()
     world.on(
@@ -148,6 +186,7 @@ describe('the chain verification indicator', () => {
     await waitFor(() => expect(indicator()).toHaveAttribute('data-chain', 'not_checked'))
     const panel = document.querySelector('#audit-chain')?.textContent ?? ''
     expect(panel).toContain('Not verified yet.')
+    expect(document.querySelector('#audit-chain details')).toHaveAttribute('open')
     expect(panel).toContain('More than 10000 events (12345)')
     expect(panel).not.toContain('Chain verified')
   })
@@ -197,11 +236,8 @@ describe('the audit search', () => {
     const user = userEvent.setup()
     const world = auditWorld()
     const { router } = mountApp('/audit', world)
-    const form = await waitFor(() => {
-      const found = document.getElementById('audit-filters')
-      if (found === null) throw new Error('no filters')
-      return found
-    })
+    await user.click(await screen.findByRole('button', { name: 'Filters' }))
+    const form = document.getElementById('audit-filters') as HTMLElement
     fireEvent.change(within(form).getByLabelText('Client ID'), { target: { value: 'cli_nope' } })
     await user.click(within(form).getByRole('button', { name: 'Search audit events' }))
     expect(await within(form).findByText(/Expected: A cli_ ID/)).toBeInTheDocument()
@@ -250,16 +286,16 @@ describe('the audit search', () => {
       nextCursor: null,
     })
     const { container } = mountApp('/audit', world)
-    const table = await waitFor(() => {
+    const list = await waitFor(() => {
       const found = document.getElementById('audit-events')
-      if (found === null) throw new Error('no table')
+      if (found === null) throw new Error('no events')
       return found
     })
-    expect(table.textContent).toContain('⟨U+E0041⟩')
+    expect(list.textContent).toContain('⟨U+E0041⟩')
     expectInert(container)
 
     await user.click(
-      screen.getByRole('button', { name: 'Show details of event aud_01JZ0000000000000000000001' }),
+      screen.getByRole('button', { name: /Show details of event aud_01JZ0000000000000000000001/ }),
     )
     let details = document.getElementById('audit-event-details')
     expect(details?.textContent).toContain('<script>')
@@ -273,7 +309,7 @@ describe('the audit search', () => {
     expect(await axeViolations(container)).toEqual([])
 
     await user.click(
-      screen.getByRole('button', { name: 'Show details of event aud_01JZ0000000000000000000002' }),
+      screen.getByRole('button', { name: /Show details of event aud_01JZ0000000000000000000002/ }),
     )
     details = document.getElementById('audit-event-details')
     expect(details?.textContent).toContain('POLICY_DENIED')
@@ -341,6 +377,81 @@ describe('the audit search', () => {
   })
 })
 
+describe('the list of events', () => {
+  const row = (id: string) => document.querySelector(`li[data-event="${id}"]`) as HTMLElement
+  const FIRST = 'aud_01JZ0000000000000000000001'
+  const SECOND = 'aud_01JZ0000000000000000000002'
+
+  function listed(...items: ReturnType<typeof event>[]): World {
+    const world = auditWorld()
+    world.on('GET', '/api/v1/audit-events', { items, nextCursor: null })
+    return world
+  }
+
+  it('names an action in words beside its own name, by day, and one without words as it is', async () => {
+    mountApp(
+      '/audit',
+      listed(
+        event({ occurredAt: '2026-12-02T23:59:00.000Z' }),
+        event({
+          id: SECOND,
+          action: 'brandnew.thing',
+          occurredAt: '2026-12-01T00:01:00.000Z',
+          phase: 'accepted',
+          result: { errorCode: null, status: 'succeeded' },
+        }),
+      ),
+    )
+    const day = await screen.findByRole('region', { name: 'Wednesday, December 2, 2026' })
+    expect(within(day).getAllByRole('listitem')).toEqual([row(FIRST)])
+    expect(
+      within(row(FIRST)).getByRole('button', { name: /^Migration applied,/ }),
+    ).toBeInTheDocument()
+    expect(row(FIRST).textContent).toContain('migration.apply')
+    expect(row(FIRST).querySelector('[data-tier="production"]')).not.toBeNull()
+    expect(row(FIRST).textContent).toContain('23:59:00')
+    const early = screen.getByRole('region', { name: 'Tuesday, December 1, 2026' })
+    expect(within(early).getAllByRole('listitem')).toEqual([row(SECOND)])
+    expect(within(row(SECOND)).getByRole('button', { name: /^brandnew\.thing,/ })).toBeVisible()
+    // Taken in is not done: the phase says so beside the outcome.
+    expect(row(SECOND).textContent).toContain('Accepted')
+  })
+
+  it('says what a refused request asked for, and that a settled state is not a change that worked', async () => {
+    mountApp(
+      '/audit',
+      listed(
+        event({
+          action: 'authz.denied',
+          phase: 'denied',
+          denial: { action: 'query.run', reason: 'No.', tool: null },
+          result: { errorCode: 'PERMISSION_DENIED', status: 'denied' },
+        }),
+        event({ id: SECOND, action: 'operation.state_changed', phase: 'reconciled' }),
+      ),
+    )
+    await screen.findByRole('button', { name: /^Not allowed: Query,/ })
+    expect(row(FIRST).textContent).toContain('query.run')
+    expect(row(SECOND).textContent).toContain('Reconciled')
+  })
+
+  it('opens the details in the row, one at a time, and closes them with the keyboard kept', async () => {
+    const user = userEvent.setup()
+    mountApp('/audit', listed(event(), event({ id: SECOND, action: 'auth.login' })))
+    const first = await screen.findByRole('button', { name: /^Migration applied,/ })
+    expect(document.getElementById('audit-event-details')).toBeNull()
+    await user.click(first)
+    expect(first).toHaveAttribute('aria-expanded', 'true')
+    expect(row(FIRST).querySelector('#audit-event-details')).not.toBeNull()
+    await user.click(screen.getByRole('button', { name: /^Sign-in,/ }))
+    expect(row(FIRST).querySelector('#audit-event-details')).toBeNull()
+    expect(document.querySelectorAll('#audit-event-details')).toHaveLength(1)
+    await user.click(within(row(SECOND)).getByRole('button', { name: 'Close details' }))
+    expect(document.getElementById('audit-event-details')).toBeNull()
+    expect(screen.getByRole('button', { name: /^Sign-in,/ })).toHaveFocus()
+  })
+})
+
 describe('the audit of some databases', () => {
   it('says whose events are listed, and asks for no check of the whole log', async () => {
     const world = auditWorld()
@@ -353,7 +464,7 @@ describe('the audit of some databases', () => {
     expect(world.requests.some((r) => r.path === '/api/v1/audit-events/chain')).toBe(false)
     // Not a missing permission: they hold it, for their databases.
     expect(container.textContent).not.toContain('Missing permission')
-    expect(document.getElementById('audit-filters')).not.toBeNull()
+    expect(screen.getByRole('button', { name: 'Filters' })).toBeInTheDocument()
     // The export is of the whole log.
     expect(screen.queryByRole('button', { name: 'Download audit export' })).toBeNull()
     expect(await axeViolations(container)).toEqual([])
@@ -540,6 +651,6 @@ describe('the audit export', () => {
     expect(
       await screen.findByText(/Could not read audit events|audit\.read/, {}, { timeout: 10_000 }),
     ).toBeInTheDocument()
-    expect(document.getElementById('audit-filters')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Filters' })).toBeNull()
   })
 })

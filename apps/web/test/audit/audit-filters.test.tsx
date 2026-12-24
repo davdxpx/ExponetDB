@@ -69,7 +69,10 @@ function auditWorld(
   return world
 }
 
+/** The filter form, opened first where it is closed. */
 async function filters(): Promise<HTMLElement> {
+  const button = await screen.findByRole('button', { name: 'Filters' })
+  if (button.getAttribute('aria-expanded') === 'false') fireEvent.click(button)
   return waitFor(() => {
     const found = document.getElementById('audit-filters')
     if (found === null) throw new Error('no filters')
@@ -554,5 +557,84 @@ describe('the person of the audit search', () => {
     expect(
       await within(await filters()).findByText(/The read succeeded and the person list is empty/),
     ).toBeInTheDocument()
+  })
+})
+
+describe('the filters that are on', () => {
+  it('reads no names and shows no form until the filters are opened', async () => {
+    const world = auditWorld()
+    mountApp('/audit', world)
+    await screen.findByRole('button', { name: 'Filters' })
+    await waitFor(() => expect(document.getElementById('audit-events')).not.toBeNull())
+    expect(document.getElementById('audit-filters')).toBeNull()
+    expect(world.reads('/api/v1/identities')).toHaveLength(0)
+    expect(screen.queryByRole('list', { name: 'Filters that are on' })).toBeNull()
+  })
+
+  it('narrows to denied, failed or own events with one press, and back with another', async () => {
+    const user = userEvent.setup()
+    const { router } = mountApp(`/audit?target=${PROD}`, auditWorld())
+    await user.click(await screen.findByRole('button', { name: 'Denied' }))
+    await waitFor(() =>
+      expect(router.state.location.href).toBe(`/audit?result=denied&target=${PROD}`),
+    )
+    await user.click(screen.getByRole('button', { name: 'Failed' }))
+    await waitFor(() =>
+      expect(router.state.location.href).toBe(`/audit?result=failed&target=${PROD}`),
+    )
+    expect(screen.getByRole('button', { name: 'Failed' })).toHaveAttribute('aria-pressed', 'true')
+    await user.click(screen.getByRole('button', { name: 'Failed' }))
+    await user.click(screen.getByRole('button', { name: 'By me' }))
+    await waitFor(() => expect(router.state.location.href).toBe(`/audit?actor=self&target=${PROD}`))
+  })
+
+  it('keeps what was typed and not searched yet when a filter beside the form changes', async () => {
+    const user = userEvent.setup()
+    const { router } = mountApp('/audit?action=auth.login', auditWorld())
+    const form = await filters()
+    await user.type(within(form).getByLabelText('Client ID'), 'cli_half')
+    await user.click(screen.getByRole('button', { name: 'Denied' }))
+    await waitFor(() => expect(router.state.location.search).toMatchObject({ result: 'denied' }))
+    expect(within(form).getByLabelText('Client ID')).toHaveValue('cli_half')
+    expect(within(form).getByLabelText('Outcome')).toHaveValue('denied')
+    await user.click(screen.getByRole('button', { name: /^Remove filter: Action/ }))
+    await waitFor(() => expect(within(form).getByLabelText('Action')).toHaveValue(''))
+    expect(within(form).getByLabelText('Client ID')).toHaveValue('cli_half')
+  })
+
+  it('says each filter of the address in words, and takes back one or all', async () => {
+    const user = userEvent.setup()
+    const { router } = mountApp(
+      `/audit?target=${PROD}&action=migration.apply&from=2026-10-13T07:00:00Z`,
+      auditWorld(),
+    )
+    const list = await screen.findByRole('list', { name: 'Filters that are on' })
+    expect(
+      await within(list).findByRole('button', {
+        name: 'Remove filter: Target: shop/app/production',
+      }),
+    ).toBeInTheDocument()
+    expect(list.textContent).toContain('From: 2026-10-13 07:00 UTC')
+    await user.click(
+      within(list).getByRole('button', {
+        name: 'Remove filter: Action: Migration applied (migration.apply)',
+      }),
+    )
+    await waitFor(() =>
+      expect(router.state.location.search).toEqual({
+        target: PROD,
+        from: '2026-10-13T07:00:00Z',
+      }),
+    )
+    expect(screen.getByRole('button', { name: 'Filters' })).toHaveFocus()
+    await user.click(screen.getByRole('button', { name: 'Clear filters' }))
+    await waitFor(() => expect(router.state.location.href).toBe('/audit'))
+  })
+
+  it('shows the ID itself where its name could not be read', async () => {
+    const world = auditWorld(() => problem(500, 'INTERNAL', 'The server failed.'))
+    mountApp(`/audit?target=${PROD}`, world)
+    const list = await screen.findByRole('list', { name: 'Filters that are on' })
+    expect(list.textContent).toContain(PROD)
   })
 })

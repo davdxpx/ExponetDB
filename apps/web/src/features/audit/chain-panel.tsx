@@ -22,7 +22,7 @@ const standing = (chain: AuditChain): readonly Break[] =>
  * The chain verification indicator (audit.md §4, `GET /audit-events/chain`):
  * "verified up to sequence N at time T", the failure with its sequence and
  * reason, or "not verified yet" with why. A failed read says the state is not
- * known: it is never shown as intact. The facts below it are the server's
+ * known: it is never shown as intact. The facts behind "How this log is checked" are the server's
  * (head, scope of the check, the worker's runs and the exporters' progress);
  * none of them is a verdict of its own. A break a worker check found stands
  * until a full check settles it, so a verification of this read that passes
@@ -74,6 +74,32 @@ function brokenReason(reason: string): string {
   return key === undefined ? t('audit.chain.reason.other', { code: reason }) : t(key)
 }
 
+type Run = AuditChain['workerVerification']['full']
+
+/** How late a run of the worker may be before its last outcome no longer speaks for the log. */
+const LATE_MS = 60 * 60_000
+
+function overdue(run: NonNullable<Run>, chain: AuditChain): boolean {
+  return Date.parse(chain.observedAt) - Date.parse(run.nextRunAt) > LATE_MS
+}
+
+/**
+ * Whether the check needs a look: anything but a verified log, a break that stands, a check of
+ * the worker that did not run, did not succeed or is overdue, or a copy that is behind. The facts
+ * are then shown without being asked for.
+ */
+export function needsLook(chain: AuditChain): boolean {
+  const { full, incremental } = chain.workerVerification
+  return (
+    chain.verification.status !== 'verified' ||
+    standing(chain).length > 0 ||
+    [full, incremental].some(
+      (run) => run === null || run.outcome !== 'succeeded' || overdue(run, chain),
+    ) ||
+    chain.exports.sinks.some((sink) => sink.state !== 'up_to_date')
+  )
+}
+
 /** One sentence on what the verification covered, failed on, or why it did not run. */
 export function verificationDetail(chain: AuditChain): string {
   const v = chain.verification
@@ -113,9 +139,7 @@ function standingReason(found: Break): string {
   return brokenReason(found.reason)
 }
 
-type Run = AuditChain['workerVerification']['full']
-
-function runText(run: Run): ReactNode {
+function runText(run: Run, chain: AuditChain): ReactNode {
   if (run === null) return t('audit.chain.run.never')
   const outcome =
     run.outcome === 'succeeded'
@@ -130,9 +154,22 @@ function runText(run: Run): ReactNode {
       <span>{outcome}</span>
       {run.finishedAt === null ? null : <TimestampInfo timestamp={run.finishedAt} />}
       <span className="text-foreground-lighter">
-        {t('audit.chain.run.next')} <TimestampInfo timestamp={run.nextRunAt} />
+        {t(overdue(run, chain) ? 'audit.chain.run.overdue' : 'audit.chain.run.next')}{' '}
+        <TimestampInfo timestamp={run.nextRunAt} />
       </span>
     </span>
+  )
+}
+
+function Detail({ chain }: { readonly chain: AuditChain }): ReactNode {
+  return (
+    <p className="chain-detail m-0 text-sm text-foreground-light">
+      {chain.verification.status === 'not_verified'
+        ? t('audit.chain.notVerified', { detail: verificationDetail(chain) })
+        : chain.verification.status === 'verified' && standing(chain).length > 0
+          ? t('audit.chain.standing.thisRead', { detail: verificationDetail(chain) })
+          : verificationDetail(chain)}
+    </p>
   )
 }
 
@@ -153,6 +190,8 @@ export function ChainPanel({
     )
   }
   const chain = read.state === 'loading' || read.state === 'failed' ? undefined : read.value
+  // A check that could not be repeated is an earlier one: its facts are shown as well.
+  const look = chain !== undefined && (read.state === 'stale' || needsLook(chain))
   const facts: KeyValueItem[] =
     chain === undefined
       ? []
@@ -184,12 +223,12 @@ export function ChainPanel({
           {
             id: 'worker-full',
             label: t('audit.chain.worker.full'),
-            value: runText(chain.workerVerification.full),
+            value: runText(chain.workerVerification.full, chain),
           },
           {
             id: 'worker-incremental',
             label: t('audit.chain.worker.incremental'),
-            value: runText(chain.workerVerification.incremental),
+            value: runText(chain.workerVerification.incremental, chain),
           },
           {
             id: 'exports',
@@ -218,7 +257,7 @@ export function ChainPanel({
           },
         ]
   return (
-    <div id="audit-chain" className="flex flex-col gap-3 rounded-lg border border-default p-4">
+    <div id="audit-chain" className="flex flex-col gap-3 rounded-lg border bg-surface-100 p-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <ChainVerificationIndicator verification={chainReadable(read)} />
         <Button type="button" size="tiny" variant="outline" loading={busy} onClick={onRecheck}>
@@ -245,15 +284,17 @@ export function ChainPanel({
           {standing(chain).length === 0 ? null : (
             <p className="text-sm text-foreground-light">{t('audit.chain.standing.until')}</p>
           )}
-          <p className="chain-detail text-sm text-foreground-light">
-            {chain.verification.status === 'not_verified'
-              ? t('audit.chain.notVerified', { detail: verificationDetail(chain) })
-              : chain.verification.status === 'verified' && standing(chain).length > 0
-                ? t('audit.chain.standing.thisRead', { detail: verificationDetail(chain) })
-                : verificationDetail(chain)}
-          </p>
-          <KeyValueList items={facts} />
-          <p className="text-xs text-foreground-lighter">{t('audit.chain.notPersisted')}</p>
+          {look ? <Detail chain={chain} /> : null}
+          <details open={look}>
+            <summary className="w-fit cursor-pointer rounded-sm text-sm text-foreground-light focus-ring">
+              {t('audit.chain.about')}
+            </summary>
+            <div className="mt-3 flex flex-col gap-3">
+              {look ? null : <Detail chain={chain} />}
+              <KeyValueList items={facts} />
+              <p className="text-xs text-foreground-lighter">{t('audit.chain.notPersisted')}</p>
+            </div>
+          </details>
         </>
       )}
     </div>

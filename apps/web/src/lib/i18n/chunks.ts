@@ -145,9 +145,13 @@ export function chunksForPath(pathname: string): readonly ChunkName[] {
   if (anyUnder(path, HANDOFF)) return ['auth', 'app']
   const chunks = new Set<ChunkName>(['auth', 'app', 'changes'])
   if (anyUnder(path, ['/t', '/p', '/changes', '/backups'])) chunks.add('data')
-  // The list of operations names its days and outcomes in the words of a database's history.
-  if (OVERVIEW.test(path) || path === '/changes/operations') chunks.add('overview')
-  if (path === '/' || anyUnder(path, ['/t', '/p', '/changes', '/backups', '/infrastructure'])) {
+  // The lists of operations and of audit events name their days in the words of a database's history.
+  if (OVERVIEW.test(path) || path === '/changes/operations' || path === '/audit')
+    chunks.add('overview')
+  if (
+    path === '/' ||
+    anyUnder(path, ['/t', '/p', '/changes', '/backups', '/infrastructure', '/audit'])
+  ) {
     chunks.add('ops')
   }
   if (

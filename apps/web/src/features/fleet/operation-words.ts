@@ -97,10 +97,16 @@ export function knownKinds(): readonly { readonly kind: string; readonly words: 
     .sort((a, b) => a.words.localeCompare(b.words, 'en'))
 }
 
+/** The words of a kind that has its own, else nothing. */
+export function ownKindWords(kind: string): string | undefined {
+  const own = Object.hasOwn(KINDS, kind) ? KINDS[kind] : undefined
+  return own === undefined ? undefined : t(own)
+}
+
 /** A kind of change in words; one the page does not know is shown as the server named it. */
 export function kindWords(kind: string): string {
-  const own = Object.hasOwn(KINDS, kind) ? KINDS[kind] : undefined
-  if (own !== undefined) return t(own)
+  const own = ownKindWords(kind)
+  if (own !== undefined) return own
   const first = kind.split('.')[0] ?? ''
   const family = Object.hasOwn(FAMILIES, first) ? FAMILIES[first] : undefined
   return family === undefined ? (inlineName(kind, 80) ?? '') : t(family)
