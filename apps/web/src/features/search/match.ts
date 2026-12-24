@@ -1,5 +1,7 @@
-import type { SchemaObjectRef, TargetSummary } from '@exponetdb/sdk/operations'
+import type { MigrationStream, SchemaObjectRef, TargetSummary } from '@exponetdb/sdk/operations'
 import { ULID } from '../../lib/navigation/links.ts'
+import { stringifySearch } from '../../lib/navigation/search.ts'
+import { targetHref } from '../../shell/navigation.ts'
 import { objectHref, rowsHref } from '../schema/search.ts'
 import { splitTargetPath, type TargetRoute } from '../target/params.ts'
 
@@ -18,6 +20,9 @@ export const SCHEMA_MIN = 3
 const TERM_MAX = 128
 /** The most databases whose tables one search reads. */
 export const SCHEMA_DATABASES_MAX = 8
+
+/** The most projects whose migrations one search reads. */
+export const STREAM_PROJECTS_MAX = 8
 
 /** What was typed, as the search takes it. */
 export function normalTerm(typed: string): string {
@@ -149,20 +154,114 @@ export function schemaPlan(
   const name = (names.length > 0 ? names : words)
     .map((word) => word.slice(word.lastIndexOf('.') + 1))
     .findLast((word) => word.length >= SCHEMA_MIN)
-  const order = (route: TargetRoute): number => {
-    const recent = first.indexOf(route.path)
-    const named = words.filter((word) => slugsOf(route).includes(word)).length
-    return (recent === -1 ? first.length : recent) - named * (first.length + 1)
-  }
-  const open = known
-    .filter((database) => !database.suspended)
-    .sort((a, b) => order(a.route) - order(b.route))
+  const open = nearestFirst(
+    known.filter((database) => !database.suspended),
+    words,
+    first,
+  )
   return {
     words: name === undefined ? undefined : { name, all: words },
     databases: open.slice(0, SCHEMA_DATABASES_MAX).map(({ id, route }) => ({ id, route })),
     skipped: Math.max(0, open.length - SCHEMA_DATABASES_MAX),
     suspended: known.length - open.length,
   }
+}
+
+/** Databases named in the search first, then the one a person is on, then the ones opened lately. */
+function nearestFirst<T extends { readonly route: TargetRoute }>(
+  databases: readonly T[],
+  words: readonly string[],
+  first: readonly string[],
+): readonly T[] {
+  const order = (route: TargetRoute): number => {
+    const recent = first.indexOf(route.path)
+    const named = words.filter((word) => slugsOf(route).includes(word)).length
+    return (recent === -1 ? first.length : recent) - named * (first.length + 1)
+  }
+  return [...databases].sort((a, b) => order(a.route) - order(b.route))
+}
+
+export interface SearchedProject {
+  readonly id: string
+  /** Its databases, the one a hit should lead to first. */
+  readonly routes: readonly TargetRoute[]
+}
+
+/** The projects of `targets` whose migrations a search reads, the nearest first, and how many it leaves out. */
+export function streamPlan(
+  term: string,
+  targets: readonly TargetSummary[],
+  first: readonly string[],
+): { readonly projects: readonly SearchedProject[]; readonly skipped: number } {
+  const known = targets.flatMap((target) => {
+    const route = splitTargetPath(target.path)
+    return route === undefined ? [] : [{ projectId: target.projectId, route }]
+  })
+  const projects = new Map<string, TargetRoute[]>()
+  for (const { projectId, route } of nearestFirst(known, wordsOf(term), first)) {
+    const routes = projects.get(projectId)
+    if (routes === undefined) projects.set(projectId, [route])
+    else routes.push(route)
+  }
+  const all = [...projects].map(([id, routes]) => ({ id, routes }))
+  return {
+    projects: all.slice(0, STREAM_PROJECTS_MAX),
+    skipped: Math.max(0, all.length - STREAM_PROJECTS_MAX),
+  }
+}
+
+export interface MigrationHit {
+  readonly id: string
+  readonly name: string
+  /** The database whose page the hit opens. */
+  readonly route: TargetRoute
+  readonly href: string
+  readonly score: number
+}
+
+/** States without a row in the history of the database: the migration is not there to be shown. */
+const NOT_IN_HISTORY: readonly string[] = ['not_applied', 'unknown']
+
+/**
+ * The migrations of a project that fit, by name or id. A hit opens the history of the nearest
+ * database that has it, else the list of what is not applied there yet.
+ */
+export function migrationHits(
+  term: string,
+  { routes }: SearchedProject,
+  stream: MigrationStream,
+): readonly MigrationHit[] {
+  const [nearest] = routes
+  if (nearest === undefined) return []
+  return stream.bundles.flatMap((bundle) => {
+    const score = scoreOf(term, bundle.name, [
+      bundle.migrationId,
+      ...new Set(routes.flatMap(slugsOf)),
+    ])
+    if (score === undefined) return []
+    // The words are all the name of a place: every migration of it would fit.
+    const own = [bundle.name.toLowerCase(), bundle.migrationId.toLowerCase()]
+    if (!wordsOf(term).some((word) => own.some((text) => text.includes(word)))) return []
+    const has = routes.find((route) =>
+      bundle.states.some(
+        (cell) => cell.environment === route.environment && !NOT_IN_HISTORY.includes(cell.state),
+      ),
+    )
+    return [
+      {
+        id: bundle.migrationId,
+        name: bundle.name,
+        route: has ?? nearest,
+        href: targetHref(
+          has ?? nearest,
+          `/migrations${stringifySearch(
+            has === undefined ? { view: 'pending' } : { q: bundle.migrationId },
+          )}`,
+        ),
+        score,
+      },
+    ]
+  })
 }
 
 /** Kinds a person means first when they type a name; what hangs on a table comes last. */

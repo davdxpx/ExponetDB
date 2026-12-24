@@ -18,6 +18,25 @@ const ULID = '00000000000000000000000001'
 const STAGING = `/api/v1/targets/${encodeURIComponent('shop/platform/staging')}/schema/objects`
 const PRODUCTION = `/api/v1/targets/${encodeURIComponent('shop/platform/production')}/schema/objects`
 
+const STREAM = `/api/v1/projects/prj_${ULID}/migrations`
+const MIGRATION = '01HZZZZZZZZZZZZZZZZZZZZZ0'
+
+/** The migrations of the project, each with its state in the environments. */
+const stream = (bundles: readonly (readonly [string, Record<string, string>])[]) => ({
+  projectId: `prj_${ULID}`,
+  baselines: [],
+  environments: [],
+  bundleCount: bundles.length,
+  bundles: bundles.map(([name, states], index) => ({
+    migrationId: `${MIGRATION}${index}`,
+    name,
+    revision: 1,
+    checksum: `sha256:c1:${'0'.repeat(64)}`,
+    dependsOn: [],
+    states: Object.entries(states).map(([environment, state]) => ({ environment, state })),
+  })),
+})
+
 const page = (items: readonly unknown[], nextCursor: string | null = null) => ({
   items,
   nextCursor,
@@ -51,6 +70,7 @@ function fleet(): World {
     'nodes.read',
     'access.read',
     'diagnostics.read',
+    'migrations.read',
   ]
   const staging = world.add('shop/platform/staging')
   world.add('shop/platform/production', { tier: 'prod' })
@@ -58,6 +78,13 @@ function fleet(): World {
     page([{ id: `srv_${ULID}`, displayName: 'orders host', state: 'active' }]),
   )
   world.answers.set('/api/v1/clusters', () => page([]))
+  world.answers.set('/api/v1/nodes', () =>
+    page([{ id: `nod_${ULID}`, serverId: `srv_${ULID}`, state: 'active' }]),
+  )
+  world.answers.set('/api/v1/oauth-clients', () =>
+    page([{ id: `cli_${ULID}`, name: 'Orders assistant', clientId: 'https://ai.example.test' }]),
+  )
+  world.answers.set(STREAM, () => stream([['add-orders-index', { staging: 'verified' }]]))
   world.answers.set('/api/v1/identities', () =>
     page([
       {
@@ -104,7 +131,10 @@ describe('the search over everything', () => {
     const tables = await within(dialog).findByRole('group', { name: 'Tables and other objects' })
     await waitFor(() => expect(within(tables).getAllByRole('option')).toHaveLength(2))
     for (const [group, name] of [
-      ['Servers and clusters', /orders host/],
+      ['Servers, clusters and agents', /orders host.*Server/],
+      ['Servers, clusters and agents', /orders host.*Node agent/],
+      ['Migrations', /add-orders-index/],
+      ['Connected applications', /Orders assistant/],
       ['People and service accounts', /Ada Orders/],
       ['Open findings', /no index on customer_id/],
     ] as const) {
@@ -204,7 +234,7 @@ describe('the search over everything', () => {
     expect(world.requests.filter((request) => /servers|schema/.test(request))).toEqual([])
     await userEvent.type(within(dialog).getByRole('combobox'), 'r')
     expect(
-      await within(dialog).findByText('Type a longer word to search tables too.'),
+      await within(dialog).findByText('Type a longer word to search tables and migrations too.'),
     ).toBeInTheDocument()
     expect(world.requests.filter((request) => request.includes('/schema/'))).toEqual([])
   })
@@ -217,7 +247,9 @@ describe('the search over everything', () => {
       await within(dialog).findByText('Nothing matches in what you may read.'),
     ).toBeInTheDocument()
     expect(
-      world.requests.filter((r) => /servers|clusters|identities|findings|schema/.test(r)),
+      world.requests.filter((r) =>
+        /servers|clusters|nodes|identities|clients|migrations|findings|schema/.test(r),
+      ),
     ).toEqual([])
   })
 
@@ -228,6 +260,62 @@ describe('the search over everything', () => {
     await waitFor(() =>
       expect(router.state.location.pathname).toBe(`/changes/operations/op_${ULID}`),
     )
+  })
+})
+
+describe('the migrations it finds', () => {
+  it('opens the history of a database that has the migration, filtered to it', async () => {
+    const { user, router, dialog } = await open(fleet(), 'orders index')
+    await user.click(await within(dialog).findByRole('option', { name: /add-orders-index/ }))
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe('/t/shop/platform/staging/migrations'),
+    )
+    expect(router.state.location.search).toMatchObject({ q: `${MIGRATION}0` })
+  })
+
+  it('opens what is not applied yet for a migration no database has', async () => {
+    const world = fleet()
+    world.answers.set(STREAM, () => stream([['drop-old-rows', { staging: 'not_applied' }]]))
+    const { user, router, dialog } = await open(world, 'production old rows')
+    await user.click(await within(dialog).findByRole('option', { name: /drop-old-rows/ }))
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe('/t/shop/platform/production/migrations'),
+    )
+    expect(router.state.location.search).toMatchObject({ view: 'pending' })
+  })
+
+  it('reads a project once, asks for none after two letters, and says when it failed', async () => {
+    const world = fleet()
+    const reads = () => world.requests.filter((r) => r.includes('/migrations'))
+    const { user, dialog } = await open(world, 'or')
+    await within(dialog).findByText(/Type a longer word/)
+    expect(reads()).toEqual([])
+    const field = within(dialog).getByRole('combobox')
+    await user.type(field, 'd')
+    await within(dialog).findByRole('option', { name: /add-orders-index/ })
+    await user.type(field, 'ers')
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    expect(reads()).toHaveLength(1)
+    cleanup()
+    const down = fleet()
+    down.failures.set(STREAM, { status: 503, code: 'CONTROL_PLANE_DEGRADED' })
+    const again = await open(down, 'invoices')
+    expect(await within(again.dialog).findByRole('alert')).toHaveTextContent(
+      'Could not be searched: Migrations. A match may exist there.',
+    )
+  })
+
+  it('does not ask for the migrations of a project it may read in one database only', async () => {
+    const world = fleet()
+    const staging = world.targets.get('shop/platform/staging')
+    world.scopes.set('migrations.read', [{ kind: 'target', targetId: staging?.id ?? '' }])
+    world.answers.set(STAGING, () => objects([]))
+    world.answers.set(PRODUCTION, () => objects([]))
+    const { dialog } = await open(world, 'invoices')
+    expect(
+      await within(dialog).findByText('Nothing matches in what you may read.'),
+    ).toBeInTheDocument()
+    expect(world.requests.filter((r) => r.includes('/migrations'))).toEqual([])
   })
 })
 

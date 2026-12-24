@@ -1,13 +1,16 @@
-import type { SchemaObjectRef, TargetSummary } from '@exponetdb/sdk/operations'
+import type { MigrationStream, SchemaObjectRef, TargetSummary } from '@exponetdb/sdk/operations'
 import { describe, expect, it } from 'vitest'
 import {
   idLink,
+  migrationHits,
   normalTerm,
   objectHits,
   rank,
   SCHEMA_DATABASES_MAX,
+  STREAM_PROJECTS_MAX,
   schemaPlan,
   scoreOf,
+  streamPlan,
 } from '../../src/features/search/match.ts'
 import { splitTargetPath, type TargetRoute } from '../../src/features/target/params.ts'
 
@@ -213,4 +216,39 @@ describe('the objects of a database', () => {
       expect(url.searchParams.get('object')).toContain('../../orders?y#z')
     },
   )
+})
+
+describe('the projects whose migrations are read', () => {
+  it('starts with the one named, then the recent one, and counts what it leaves out', () => {
+    const many = Array.from({ length: 10 }, (_, i) => ({
+      ...target(`shop/app${i}/staging`),
+      projectId: `prj_${i}`,
+    }))
+    const plan = streamPlan('app7 orders', many, ['shop/app3/staging'])
+    expect(plan.projects.map(({ id }) => id).slice(0, 2)).toEqual(['prj_7', 'prj_3'])
+    expect(plan.projects).toHaveLength(STREAM_PROJECTS_MAX)
+    expect(plan.skipped).toBe(2)
+  })
+})
+
+describe('the migrations that fit', () => {
+  const route = {
+    product: 'shop',
+    project: 'app',
+    environment: 'staging',
+    path: 'shop/app/staging',
+  }
+  const id = '01HZZZZZZZZZZZZZZZZZZZZZZ0'
+  const stream = {
+    bundles: [{ migrationId: id, name: 'add-orders-index', states: [] }],
+  } as unknown as MigrationStream
+  const found = (term: string) => migrationHits(term, { id: 'prj_1', routes: [route] }, stream)
+
+  it('finds one by its name, its id, or its name in a place, and not by the place alone', () => {
+    for (const term of ['orders index', id.toLowerCase(), 'staging orders']) {
+      expect(found(term), term).toHaveLength(1)
+    }
+    expect(found('staging')).toEqual([])
+    expect(found('orders missing')).toEqual([])
+  })
 })

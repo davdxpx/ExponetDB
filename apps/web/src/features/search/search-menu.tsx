@@ -1,5 +1,6 @@
 import {
   Bot,
+  Cable,
   Database,
   FolderKanban,
   GitCompareArrows,
@@ -170,16 +171,28 @@ function Results({ result }: { readonly result: SearchResult }): ReactNode {
           )
         })}
       </Group>
+      <Group heading={t('search.group.migrations')}>
+        {result.migrations.map(({ id: migration, name, route, href }) => (
+          <Hit
+            key={`${route.path}:${migration}`}
+            value={`migration:${route.path}:${migration}`}
+            href={href}
+            icon={GitCompareArrows}
+            name={name}
+            detail={route.path}
+          />
+        ))}
+      </Group>
       <Group heading={t('search.group.servers')}>
         {result.places.map((place) => (
           <Hit
             key={place.id}
             value={`place:${place.id}`}
-            href={`/infrastructure/${place.kind === 'server' ? 'servers' : 'clusters'}/${place.id}`}
+            href={`/infrastructure/${place.kind}s/${place.id}`}
             icon={Server}
             name={place.name}
             detail={place.retired ? t('search.retired') : undefined}
-            badge={t(place.kind === 'server' ? 'search.kind.server' : 'search.kind.cluster')}
+            badge={t(ID_KINDS[place.kind])}
           />
         ))}
       </Group>
@@ -193,6 +206,18 @@ function Results({ result }: { readonly result: SearchResult }): ReactNode {
             name={person.name}
             detail={person.email === person.name ? undefined : (person.email ?? undefined)}
             badge={t(person.kind === 'service' ? 'search.kind.service' : 'search.kind.person')}
+          />
+        ))}
+      </Group>
+      <Group heading={t('search.group.apps')}>
+        {result.apps.map((app) => (
+          <Hit
+            key={app.id}
+            value={`app:${app.id}`}
+            href={`/access/oauth-clients/${app.id}`}
+            icon={Cable}
+            name={app.name}
+            detail={app.clientId}
           />
         ))}
       </Group>

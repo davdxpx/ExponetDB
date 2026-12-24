@@ -9,7 +9,7 @@ import { heldPermissions, holdsAt } from '../../lib/session/holds-at.ts'
 import { ACCESS_PAGE_LIMIT } from '../access/keys.ts'
 import { identitiesQuery } from '../access/people-keys.ts'
 import { useSettled } from '../fleet/settled.ts'
-import { clustersQuery, serversQuery } from '../infrastructure/keys.ts'
+import { clustersQuery, nodesQuery, serversQuery } from '../infrastructure/keys.ts'
 import { mayReadRows } from '../schema/browse-gate.ts'
 import { splitTargetPath, type TargetRoute } from '../target/params.ts'
 import { targetListQuery } from '../targets/keys.ts'
@@ -17,6 +17,8 @@ import {
   type IdLink,
   idLink,
   LIST_MIN,
+  type MigrationHit,
+  migrationHits,
   normalTerm,
   type ObjectHit,
   objectHits,
@@ -24,6 +26,7 @@ import {
   SCHEMA_MIN,
   schemaPlan,
   scoreOf,
+  streamPlan,
 } from './match.ts'
 
 /**
@@ -39,7 +42,16 @@ const REST_MS = 250
 const FRESH_MS = 60_000
 const FINDING_LIMIT = 200
 const OBJECT_LIMIT = 200
-const SHOWN = { databases: 5, projects: 3, objects: 8, places: 4, people: 4, findings: 4 }
+const SHOWN = {
+  databases: 5,
+  projects: 3,
+  objects: 8,
+  migrations: 5,
+  places: 5,
+  people: 4,
+  apps: 4,
+  findings: 4,
+}
 
 export interface DatabaseHit {
   readonly route: TargetRoute
@@ -51,7 +63,7 @@ export interface ProjectHit {
 }
 export interface PlaceHit {
   readonly id: string
-  readonly kind: 'server' | 'cluster'
+  readonly kind: 'server' | 'cluster' | 'node'
   readonly name: string
   readonly retired: boolean
 }
@@ -62,6 +74,7 @@ export interface PersonHit {
   readonly name: string
   readonly email: string | null
 }
+export type AppHit = ResponseOf<'listOAuthClients'>['items'][number]
 type Finding = ResponseOf<'listFindings'>['items'][number]
 export interface FindingHit {
   readonly finding: Finding
@@ -75,8 +88,10 @@ export interface SearchResult {
   readonly databases: readonly DatabaseHit[]
   readonly projects: readonly ProjectHit[]
   readonly objects: readonly ObjectHit[]
+  readonly migrations: readonly MigrationHit[]
   readonly places: readonly PlaceHit[]
   readonly people: readonly PersonHit[]
+  readonly apps: readonly AppHit[]
   readonly findings: readonly FindingHit[]
   /** Results in all groups. */
   readonly count: number
@@ -111,6 +126,27 @@ function useRested(value: string): string {
 }
 
 const once = { refetchInterval: false, staleTime: FRESH_MS } as const
+
+function appsQuery(client: ApiClient) {
+  return {
+    queryKey: ['search', 'apps'] as const,
+    queryFn: ({ signal }: { signal: AbortSignal }) =>
+      client.operation('listOAuthClients', { query: { limit: ACCESS_PAGE_LIMIT }, signal }),
+    staleTime: FRESH_MS,
+  }
+}
+
+/** The migrations of a project, from ExponetDB's own copy: no database is asked. */
+function streamQuery(client: ApiClient, projectId: string, enabled: boolean) {
+  return {
+    queryKey: ['search', 'migrations', projectId] as const,
+    queryFn: ({ signal }: { signal: AbortSignal }) =>
+      client.operation('getMigrationStream', { params: { projectId }, signal }),
+    enabled,
+    staleTime: FRESH_MS,
+    retry: false,
+  }
+}
 
 function findingsQuery(client: ApiClient) {
   return {
@@ -166,7 +202,9 @@ export function useSearch(typed: string, me: Me, first: readonly string[]): Sear
   const targets = useQuery({ ...targetListQuery(client), ...once, enabled: lists })
   const servers = useQuery({ ...serversQuery(client), ...once, enabled: lists && mayInfra })
   const clusters = useQuery({ ...clustersQuery(client), ...once, enabled: lists && mayInfra })
+  const nodes = useQuery({ ...nodesQuery(client), ...once, enabled: lists && mayInfra })
   const people = useQuery({ ...identitiesQuery(client), ...once, enabled: lists && mayPeople })
+  const apps = useQuery({ ...appsQuery(client), enabled: lists && mayPeople })
   const findings = useQuery({ ...findingsQuery(client), enabled: lists && mayFindings })
 
   // A decommissioned database has no page any more.
@@ -211,6 +249,22 @@ export function useSearch(typed: string, me: Me, first: readonly string[]): Sear
     read: cutAt(index) ? wholes[index] : starts[index],
   }))
 
+  // The server decides about the migrations of a project as a whole.
+  const withStream = useMemo(
+    () =>
+      known.filter(({ productId, projectId }) =>
+        holdsAt(me, 'migrations.read', { productId, projectId }),
+      ),
+    [known, me],
+  )
+  const streams = useMemo(() => streamPlan(term, withStream, first), [term, withStream, first])
+  const searchedStreams = lists && term.length >= SCHEMA_MIN ? streams.projects : []
+  const streamReads = useQueries({
+    queries: searchedStreams.map(({ id: projectId }) =>
+      streamQuery(client, projectId, term === restedTerm),
+    ),
+  })
+
   const parts: readonly Part[] = [
     {
       what: t('search.what.databases'),
@@ -231,6 +285,12 @@ export function useSearch(typed: string, me: Me, first: readonly string[]): Sear
       cut: hasNext(clusters.data),
     },
     {
+      what: t('search.what.nodes'),
+      may: mayInfra,
+      read: useSettled(nodes),
+      cut: hasNext(nodes.data),
+    },
+    {
       what: t('search.what.people'),
       may: mayPeople,
       read: useSettled(people),
@@ -238,11 +298,30 @@ export function useSearch(typed: string, me: Me, first: readonly string[]): Sear
       cut: (people.data?.items.length ?? 0) >= ACCESS_PAGE_LIMIT || hasNext(people.data),
     },
     {
+      what: t('search.what.apps'),
+      may: mayPeople,
+      read: useSettled(apps),
+      cut: hasNext(apps.data),
+    },
+    {
       what: t('search.what.findings'),
       may: mayFindings,
       read: useSettled(findings),
       cut: hasNext(findings.data),
     },
+    ...(searchedStreams.length === 0
+      ? []
+      : [
+          {
+            what: t('search.what.migrations'),
+            may: true,
+            read: {
+              data: streamReads.every((read) => read.data !== undefined) ? streamReads : undefined,
+              isError: streamReads.some((read) => read.isError),
+            },
+            cut: streams.skipped > 0,
+          },
+        ]),
     ...objectReads.map(({ route, read }) => ({
       what: t('search.what.objects', { database: route.path }),
       may: true,
@@ -281,11 +360,33 @@ export function useSearch(typed: string, me: Me, first: readonly string[]): Sear
       (hit) => hit.score,
       SHOWN.objects,
     ),
+    migrations: rank(
+      searchedStreams.flatMap((project, index) => {
+        const stream = streamReads[index]?.data
+        return stream === undefined ? [] : migrationHits(term, project, stream)
+      }),
+      (hit) => hit.score,
+      SHOWN.migrations,
+    ),
     places: rank(
       lists && mayInfra
         ? [
             ...(servers.data?.items ?? []).map((server) => placeHit('server', server)),
             ...(clusters.data?.items ?? []).map((cluster) => placeHit('cluster', cluster)),
+            // An agent has no name of its own: it is found by the server it runs on.
+            ...(nodes.data?.items ?? []).flatMap((node): readonly PlaceHit[] => {
+              const server = servers.data?.items.find(({ id }) => id === node.serverId)
+              return server === undefined
+                ? []
+                : [
+                    {
+                      id: node.id,
+                      kind: 'node',
+                      name: server.displayName,
+                      retired: node.state === 'revoked' || node.state === 'decommissioned',
+                    },
+                  ]
+            }),
           ]
         : [],
       (hit) => scoreOf(term, hit.name),
@@ -295,6 +396,11 @@ export function useSearch(typed: string, me: Me, first: readonly string[]): Sear
       lists && mayPeople ? (people.data?.items ?? []).map(personHit) : [],
       (hit) => scoreOf(term, hit.name, [hit.email]),
       SHOWN.people,
+    ),
+    apps: rank(
+      lists && mayPeople ? (apps.data?.items ?? []) : [],
+      (hit) => scoreOf(term, hit.name, [hit.clientId]),
+      SHOWN.apps,
     ),
     findings: rank(
       lists && mayFindings ? findingHits(findings.data?.items ?? []) : [],
@@ -313,15 +419,18 @@ export function useSearch(typed: string, me: Me, first: readonly string[]): Sear
     !mayPeople ||
     !holdsAt(me, 'diagnostics.read', {}) ||
     !holdsAt(me, 'targets.read', {}) ||
-    readable.length < known.length
+    readable.length < known.length ||
+    withStream.length < known.length
   return {
     searching: lists || id !== undefined,
     id,
     databases: ranked.databases.shown,
     projects: ranked.projects.shown,
     objects: ranked.objects.shown,
+    migrations: ranked.migrations.shown,
     places: ranked.places.shown,
     people: ranked.people.shown,
+    apps: ranked.apps.shown,
     findings: ranked.findings.shown,
     count: groups.reduce((sum, group) => sum + group.shown.length, 0) + (id === undefined ? 0 : 1),
     more: groups.some((group) => group.hidden > 0),
@@ -341,7 +450,18 @@ export function useSearch(typed: string, me: Me, first: readonly string[]): Sear
         : undefined,
     limited: id === undefined && limited,
     retry: () => {
-      for (const read of [targets, servers, clusters, people, findings, ...starts, ...wholes]) {
+      for (const read of [
+        targets,
+        servers,
+        clusters,
+        nodes,
+        people,
+        apps,
+        findings,
+        ...streamReads,
+        ...starts,
+        ...wholes,
+      ]) {
         if (read.isError) void read.refetch()
       }
     },
