@@ -702,6 +702,34 @@ export const ResponsibilitiesSchema = z
         description:
           'Every live API key, machine grant and client key the person set up, on any active service account; without those kept on purpose after they left.',
       }),
+    rolesGiven: z
+      .object({
+        total: z.int().min(0).meta({ description: 'How many there are, also beyond the list.' }),
+        items: z
+          .array(
+            z.object({
+              bindingId: RoleBindingIdSchema,
+              identityId: IdentityIdSchema.meta({ description: 'Who holds the role.' }),
+              kind: z.enum(['human', 'service']),
+              label: IdentityLabelSchema,
+              displayName: untrustedText(128, 'Display name of who holds the role.').nullable(),
+              roleId: RoleIdSchema,
+              scope: BindingScopeSchema,
+              scopeName: z
+                .string()
+                .max(160)
+                .nullable()
+                .meta({ description: 'The registry name of the scope; null for global.' }),
+              createdAt: TimestampSchema,
+              expiresAt: TimestampSchema.nullable(),
+            }),
+          )
+          .max(100),
+      })
+      .meta({
+        description:
+          'Additive: the live roles the person gave to somebody else who is not disabled, newest first, at most 100. Disabling or erasing the person takes none of them away, also not `endEverything` (a service account that ends with it can use its roles no more); information only, nothing waits for them.',
+      }),
     observedAt: TimestampSchema,
   })
   .meta({ id: 'Responsibilities' })

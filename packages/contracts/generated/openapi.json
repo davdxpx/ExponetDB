@@ -24453,6 +24453,115 @@
             "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
             "type": "string"
           },
+          "rolesGiven": {
+            "description": "Additive: the live roles the person gave to somebody else who is not disabled, newest first, at most 100. Disabling or erasing the person takes none of them away, also not `endEverything` (a service account that ends with it can use its roles no more); information only, nothing waits for them.",
+            "properties": {
+              "items": {
+                "items": {
+                  "properties": {
+                    "bindingId": {
+                      "description": "rlb_ id (ULID).",
+                      "pattern": "^rlb_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                      "type": "string"
+                    },
+                    "createdAt": {
+                      "description": "RFC 3339, UTC (Z).",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                      "type": "string"
+                    },
+                    "displayName": {
+                      "anyOf": [
+                        {
+                          "description": "Display name of who holds the role.",
+                          "maxLength": 128,
+                          "type": "string",
+                          "x-untrusted": true
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "expiresAt": {
+                      "anyOf": [
+                        {
+                          "description": "RFC 3339, UTC (Z).",
+                          "format": "date-time",
+                          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "identityId": {
+                      "description": "Who holds the role.",
+                      "pattern": "^idn_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                      "type": "string"
+                    },
+                    "kind": {
+                      "enum": [
+                        "human",
+                        "service"
+                      ],
+                      "type": "string"
+                    },
+                    "label": {
+                      "description": "Pseudonymous label used in audit events.",
+                      "pattern": "^(?:human|service) #[1-9][0-9]{0,9}$",
+                      "type": "string"
+                    },
+                    "roleId": {
+                      "$ref": "#/components/schemas/RoleId"
+                    },
+                    "scope": {
+                      "$ref": "#/components/schemas/BindingScope"
+                    },
+                    "scopeName": {
+                      "anyOf": [
+                        {
+                          "maxLength": 160,
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "The registry name of the scope; null for global."
+                    }
+                  },
+                  "required": [
+                    "bindingId",
+                    "identityId",
+                    "kind",
+                    "label",
+                    "displayName",
+                    "roleId",
+                    "scope",
+                    "scopeName",
+                    "createdAt",
+                    "expiresAt"
+                  ],
+                  "type": "object"
+                },
+                "maxItems": 100,
+                "type": "array"
+              },
+              "total": {
+                "description": "How many there are, also beyond the list.",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "total",
+              "items"
+            ],
+            "type": "object"
+          },
           "serviceAccounts": {
             "description": "Every active service account the person is responsible for.",
             "items": {
@@ -24522,6 +24631,7 @@
           "identityId",
           "serviceAccounts",
           "credentials",
+          "rolesGiven",
           "observedAt"
         ],
         "type": "object"

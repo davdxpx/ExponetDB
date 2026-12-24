@@ -44,6 +44,21 @@ export const accessDetailMessages = {
 
   // ----- what a person leaves behind -----
   'people.answersFor': 'Responsible for these service accounts',
+  'people.given.title': 'Roles this person gave',
+  'people.given.body':
+    'Nothing that happens to this person takes them away. Whoever manages access removes one on the page of its holder. Roles of disabled holders are not listed; they work again once the holder is enabled.',
+  'people.given.cut':
+    'The newest {shown} of {total}. The access review has the others among all live bindings.',
+  'people.given.holder': 'Holder of the role',
+  'people.given.since': 'Since',
+  'people.given.stay':
+    'Disabling this person does not take away {count, plural, one {the role} other {the # roles}} they gave to others.',
+  'people.given.stolen':
+    'If the account was stolen, check what it gave: whoever used it may have let somebody else in.',
+  'people.given.more': 'And {count} more.',
+  'people.given.unread':
+    'The roles this person gave to others could not be read. Disabling does not take them away.',
+  'people.given.afterwards': 'Roles they gave to others were not taken away.',
   'people.leaving.loading': 'Reading what this person is responsible for…',
   'people.leaving.failed':
     'What this person is responsible for could not be read: {reason} You can still end everything in one step.',

@@ -269,12 +269,12 @@ async function bindingOf(identityId: string, roleId: string, scope: BindingScope
 }
 
 /** What another operation would have done in the meantime, without its steps. */
-async function meanwhile(sql: string, values: readonly unknown[]) {
+async function meanwhile(sql: string, values: readonly unknown[], rows = 1) {
   await db.asSuperuser(async (c) => {
     await c.query('SET session_replication_role = replica')
     const done = await c.query(sql, [...values])
     await c.query('SET session_replication_role = DEFAULT')
-    expect(done.rowCount).toBe(1)
+    expect(done.rowCount).toBe(rows)
   })
 }
 
@@ -798,6 +798,60 @@ describe('taking roles away', () => {
     expect(other.body.change.analysis.rolesGiven).toBeUndefined()
     expect(await bindingOf(helper.identityId, 'viewer', WEB_STAGE)).toBe(id)
     await takeAway(helper.identityId, 'viewer', WEB_STAGE)
+  })
+})
+
+describe('the roles a person gave, before the person is disabled', () => {
+  it('are named with their scope for the installation, and refused to the administrator of a project', async () => {
+    const scopes = [WEB, WEB_STAGE]
+    const ids: string[] = []
+    for (const scope of scopes) {
+      ids.push(await given(second, { identityId: helper.identityId, roleId: 'viewer', scope }))
+    }
+    const path = `/api/v1/identities/${second.identityId}/responsibilities`
+    const read = await owner.browser.call('GET', path)
+    expect(read.status, read.text).toBe(200)
+    expect(read.body.rolesGiven).toMatchObject({
+      total: 2,
+      items: [
+        { bindingId: ids[1], scope: WEB_STAGE, scopeName: 'shop/web/staging' },
+        { bindingId: ids[0], scope: WEB, scopeName: 'shop/web' },
+      ],
+    })
+    expect(codeOf(await lead.browser.call('GET', path))).toEqual([403, 'PERMISSION_DENIED'])
+    // One whose end passed counts no more, before anybody marks it.
+    await endNow(ids[0] ?? '')
+    expect((await owner.browser.call('GET', path)).body.rolesGiven).toMatchObject({
+      total: 1,
+      items: [{ bindingId: ids[1] }],
+    })
+    await restore(ids[0] ?? '')
+    for (const scope of scopes) await takeAway(helper.identityId, 'viewer', scope)
+    expect((await owner.browser.call('GET', path)).body.rolesGiven).toEqual({ total: 0, items: [] })
+  })
+
+  it('count beyond the hundred that are listed, and name the service accounts that hold one', async () => {
+    const path = `/api/v1/identities/${owner.identityId}/responsibilities`
+    const before = (await owner.browser.call('GET', path)).body.rolesGiven
+    expect(before.items).toContainEqual(
+      expect.objectContaining({ identityId: robot, kind: 'service', roleId: 'viewer' }),
+    )
+    const like = (await bindingOf(robot, 'viewer', WEB)) ?? ''
+    const ids = Array.from({ length: 120 }, (_, n) => newId('rlb', now + n))
+    const products = ids.map((_, n) => newId('prd', now + 1000 + n))
+    await meanwhile(
+      `INSERT INTO auth.role_bindings (binding_id, identity_id, role_id, scope_kind, scope_id, state, origin,
+                                       created_at, created_by_operation_id)
+       SELECT n.id, b.identity_id, b.role_id, 'product', n.product, 'active', b.origin, now(), b.created_by_operation_id
+         FROM auth.role_bindings b, unnest($2::text[], $3::text[]) AS n (id, product) WHERE b.binding_id = $1`,
+      [like, ids, products],
+      ids.length,
+    )
+    const after = (await owner.browser.call('GET', path)).body.rolesGiven
+    expect([after.total, after.items.length]).toEqual([before.total + 120, 100])
+    expect(ids).toContain(after.items[0].bindingId)
+    expect(after.items[0].scopeName).toBeNull()
+    await meanwhile('DELETE FROM auth.role_bindings WHERE binding_id = ANY($1)', [ids], ids.length)
   })
 })
 

@@ -95,10 +95,13 @@ describe('disabling a person who is responsible for service accounts', () => {
     mountApp(`/access/people/${LEAVER}`, w)
     const dialog = await openDisable(user)
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('could not be read')
+    // Not known is not none.
+    expect(dialog).toHaveTextContent('The roles this person gave to others could not be read.')
     await user.click(within(dialog).getByLabelText('Stolen account: end everything at once'))
     await user.click(within(dialog).getByRole('button', { name: 'Disable person' }))
     await waitFor(() => expect(disables(w)).toHaveLength(1))
     expect(disables(w)[0]?.body).toEqual({ endEverything: true })
+    expect(await screen.findByText(/Roles they gave to others were not taken away/)).toBeVisible()
   })
 
   it('says that the people to choose from could not be read, instead of offering only to end it', async () => {
@@ -164,6 +167,90 @@ describe('disabling a person who is responsible for service accounts', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Disable person' }))
     await waitFor(() => expect(disables(w)).toHaveLength(1))
     expect(disables(w)[0]?.body).toEqual({})
+  })
+})
+
+describe('the roles a person gave to others', () => {
+  const role = (n: number, over: Record<string, unknown> = {}) => ({
+    bindingId: `rlb_01JZ00000000000000000001${String(n).padStart(2, '0')}`,
+    identityId: NEXT,
+    kind: 'human' as const,
+    label: 'human #7',
+    displayName: `Holder ${n}`,
+    roleId: 'developer' as const,
+    scope: { kind: 'project' as const, projectId: 'prj_01JZ0000000000000000000011' },
+    scopeName: 'shop/platform',
+    createdAt: '2026-12-01T09:00:00Z',
+    expiresAt: null,
+    ...over,
+  })
+
+  it('are named before the person is disabled, block nothing, and are said to stay', async () => {
+    const user = userEvent.setup()
+    const w = world()
+    const items = Array.from({ length: 7 }, (_, n) => role(n))
+    w.left.set(LEAVER, { rolesGiven: { total: 120, items } })
+    mountApp(`/access/people/${LEAVER}`, w)
+    await screen.findByRole('region', { name: 'Roles this person gave' })
+    const dialog = await openDisable(user)
+    expect(dialog).toHaveTextContent('does not take away the 120 roles they gave to others')
+    expect(dialog).toHaveTextContent('If the account was stolen, check what it gave')
+    expect(within(dialog).getAllByText(/^Holder/)).toHaveLength(5)
+    expect(dialog).toHaveTextContent('And 115 more.')
+    expect(screen.getByText(/^The newest 7 of 120/)).toBeInTheDocument()
+    expect(await axeViolations(dialog)).toEqual([])
+    await user.click(within(dialog).getByRole('button', { name: 'Disable person' }))
+    await waitFor(() => expect(disables(w)).toHaveLength(1))
+    expect(disables(w)[0]?.body).toEqual({})
+    expect(await screen.findByText(/Roles they gave to others were not taken away/)).toBeVisible()
+  })
+
+  it('stand on the page of the person, each with a way to whoever holds it', async () => {
+    const w = world()
+    w.left.set(LEAVER, {
+      rolesGiven: {
+        total: 2,
+        items: [
+          role(1),
+          role(2, {
+            identityId: ACCOUNT_A,
+            kind: 'service',
+            displayName: null,
+            label: 'service #4',
+            roleId: 'viewer',
+            scope: { kind: 'global' },
+            scopeName: null,
+            expiresAt: '2027-02-01T09:00:00Z',
+          }),
+        ],
+      },
+    })
+    mountApp(`/access/people/${LEAVER}`, w)
+    const section = await screen.findByRole('region', { name: 'Roles this person gave' })
+    const [first, second] = within(section).getAllByRole('listitem')
+    expect(first).toHaveTextContent(/Holder 1.*Developer.*Project shop\/platform/)
+    expect(within(first as HTMLElement).getByRole('link')).toHaveAttribute(
+      'href',
+      `/access/people/${NEXT}`,
+    )
+    expect(second).toHaveTextContent(/service #4.*Viewer.*Installation.*Since.*Ends/)
+    expect(within(second as HTMLElement).getByRole('link')).toHaveAttribute(
+      'href',
+      `/access/service-accounts/${ACCOUNT_A}`,
+    )
+    expect(section).not.toHaveTextContent('The newest')
+  })
+
+  it('are not mentioned where there are none', async () => {
+    const user = userEvent.setup()
+    mountApp(`/access/people/${NEXT}`, world())
+    const dialog = await openDisable(user)
+    // Read, and nothing left behind.
+    await waitFor(() => expect(within(dialog).queryByRole('checkbox')).toBeNull())
+    expect(dialog).not.toHaveTextContent('gave to others')
+    expect(screen.queryByText('Roles this person gave')).toBeNull()
+    await user.click(within(dialog).getByRole('button', { name: 'Disable person' }))
+    expect(await screen.findByText(/^Disabled\. Every session/)).not.toHaveTextContent('Roles')
   })
 })
 

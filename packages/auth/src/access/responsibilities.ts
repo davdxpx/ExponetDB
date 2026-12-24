@@ -28,13 +28,16 @@ import { coversScope } from './facts.ts'
  *   account that goes on: they may have a copy of the secret. End it, or keep
  *   it on purpose, which is recorded.
  *
- * Nothing here lists only a page: the refusal counts all of them.
+ * Nothing here lists only a page: the refusal counts all of them. The roles the
+ * person gave to others stay as well and ask for no choice (`rolesLeftBehind`).
  */
 export type ResponsibilityChoices = Pick<
   DisableIdentityRequest,
   'serviceAccounts' | 'credentials' | 'endEverything'
 >
 
+/** What needs a choice; the roles they gave need none. */
+type LeftBehind = Omit<Responsibilities, 'rolesGiven'>
 type Account = Responsibilities['serviceAccounts'][number]
 type Credential = Responsibilities['credentials'][number]
 
@@ -84,7 +87,7 @@ export async function readResponsibilities(
   q: Queryable,
   identityId: IdentityId,
   options: { readonly kept?: boolean } = {},
-): Promise<Responsibilities> {
+): Promise<LeftBehind> {
   const accounts = await q.query(
     'auth.responsibilities.accounts',
     `SELECT i.identity_id, i.label_number, i.display_name,
@@ -592,7 +595,7 @@ async function endCredential(
 async function refuseForeignChoices(
   tx: Tx,
   identityId: IdentityId,
-  open: Responsibilities,
+  open: LeftBehind,
   accounts: ReadonlyMap<string, unknown>,
   credentials: ReadonlyMap<string, unknown>,
 ): Promise<void> {

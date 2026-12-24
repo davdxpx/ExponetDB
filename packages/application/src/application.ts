@@ -76,6 +76,7 @@ import {
   reject,
   releaseAfterCooling,
   revokeWindow,
+  rolesLeftBehind,
   roleView,
   type ScopeRole,
   type SessionContext,
@@ -3381,7 +3382,10 @@ export class Application {
     const store = this.#d.auth.store
     await this.#authorize(store, 'access.identity.responsibilities.get', caller, INSTALLATION)
     await getIdentity(store, identityId)
-    return readResponsibilities(store, identityId)
+    return {
+      ...(await readResponsibilities(store, identityId)),
+      rolesGiven: await rolesLeftBehind(store, identityId),
+    }
   }
 
   // ----- planned access changes -----

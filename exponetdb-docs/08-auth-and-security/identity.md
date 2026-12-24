@@ -255,6 +255,13 @@ account went on without anybody answering for it.)
   `ACCOUNTABILITY_LOCK`), so nothing arrives between the check and the
   disabling. More than 1,000 choices of one kind do not fit one request: name
   other people for the accounts to keep first, then use `endEverything`.
+- **The roles they gave stay.** Disabling or erasing a person ends no role they gave to
+  somebody else, also not with `endEverything`: people work with them. (A service account that is
+  ended in the same step keeps its roles on record and can use none.) The same read
+  lists them (`rolesGiven`: live roles of holders who are not disabled, newest first, at
+  most 100, with the whole number). Nothing waits for a decision about them; the dialog
+  that disables somebody says so, also when they could not be read, and the page of the person lists them with
+  a link to each holder, where a role is removed.
 - **A stolen account is ended in one step**: `endEverything: true` disables the
   person and ends all of the above without a list, also what was kept on
   purpose before. It may be repeated.

@@ -231,7 +231,7 @@ export class World {
   /** A cursor for the list read at this path (a list with more entries than one read). */
   readonly cursors = new Map<string, string>()
   /** `GET /identities/{id}/responsibilities` by person; nothing is left behind by the others. */
-  readonly left = new Map<string, Pick<Responsibilities, 'serviceAccounts' | 'credentials'>>()
+  readonly left = new Map<string, Partial<Responsibilities>>()
   permissions: Permission[] = ['access.read', 'access.manage']
   /** Changes answer REAUTH_REQUIRED until the authenticator code was sent. */
   needsProof = false
@@ -342,7 +342,10 @@ export function answer(world: World, input: string | URL | Request, init?: Reque
   if (method === 'GET' && leaves?.[1] !== undefined) {
     return json(200, {
       identityId: leaves[1],
-      ...(world.left.get(leaves[1]) ?? { serviceAccounts: [], credentials: [] }),
+      serviceAccounts: [],
+      credentials: [],
+      rolesGiven: { total: 0, items: [] },
+      ...world.left.get(leaves[1]),
       observedAt: T0,
     })
   }

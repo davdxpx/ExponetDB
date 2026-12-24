@@ -1,7 +1,9 @@
 import {
   type BindingScope,
   type BuiltInRoleId,
+  isBuiltInRoleId,
   type Permission,
+  type Responsibilities,
   roleNeedsApprovalAbove,
   rolePermissions,
 } from '@exponetdb/contracts'
@@ -235,6 +237,66 @@ export async function rolesGivenBy(
       scopeId: row.textOrNull('scope_id'),
     }
   })
+}
+
+/**
+ * Every live role a person gave to somebody else who is not disabled, newest first: what stays when
+ * the person goes (identity.md §7). At most `ROLES_GIVEN_SHOWN` of them, with the whole number.
+ */
+export async function rolesLeftBehind(
+  q: Queryable,
+  giver: IdentityId,
+): Promise<Responsibilities['rolesGiven']> {
+  const { rows } = await q.query(
+    'auth.reach.left_behind',
+    `SELECT b.binding_id, b.identity_id, b.role_id, b.scope_kind, b.scope_id,
+            to_char(b.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at,
+            to_char(b.expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS expires_at,
+            i.kind, i.label_number, i.display_name,
+            CASE b.scope_kind WHEN 'target' THEN ct.path
+                              WHEN 'product' THEN cp.slug
+                              WHEN 'project' THEN cp.slug || '/' || cj.slug
+                              WHEN 'environment' THEN cp.slug || '/' || ce.slug END AS scope_name,
+            (count(*) OVER ())::int AS total
+       FROM auth.role_bindings b
+       JOIN operations.operations o ON o.operation_id = b.created_by_operation_id
+       JOIN auth.identities i ON i.identity_id = b.identity_id ${CHAIN_JOINS}
+      WHERE o.actor_id = $1 AND b.identity_id <> $1 AND i.state IN ('invited', 'active')
+        AND ${liveBinding('b')}
+      ORDER BY b.created_at DESC, b.binding_id DESC LIMIT ${ROLES_GIVEN_SHOWN}`,
+    [giver],
+  )
+  return {
+    total: rows[0]?.int('total') ?? 0,
+    items: rows.map((row) => {
+      const bindingId = row.text('binding_id')
+      const identityId = row.text('identity_id')
+      const roleId = row.text('role_id')
+      const kind = row.text('kind')
+      const scope = bindingScope(row.text('scope_kind'), row.textOrNull('scope_id'))
+      if (
+        !isId('rlb', bindingId) ||
+        !isId('idn', identityId) ||
+        !isBuiltInRoleId(roleId) ||
+        (kind !== 'human' && kind !== 'service') ||
+        scope === undefined
+      ) {
+        throw new AuthError('INTERNAL')
+      }
+      return {
+        bindingId,
+        identityId,
+        kind,
+        label: `${kind} #${row.int('label_number')}`,
+        displayName: row.textOrNull('display_name'),
+        roleId,
+        scope,
+        scopeName: row.textOrNull('scope_name'),
+        createdAt: row.text('created_at'),
+        expiresAt: row.textOrNull('expires_at'),
+      }
+    }),
+  }
 }
 
 /** Whether the person has a live role that reaches something in the scope, and is active. */

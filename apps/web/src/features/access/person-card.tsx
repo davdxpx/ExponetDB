@@ -40,6 +40,7 @@ import {
   scopeText,
 } from './people-model.ts'
 import { ReasonField } from './reason-field.tsx'
+import { RolesGivenHint, RolesGivenSection } from './roles-given.tsx'
 import { ActionFailed, actionFailed, type StatusLine } from './status.tsx'
 
 /**
@@ -145,6 +146,7 @@ export function PersonDetail({
       </DetailSection>
 
       <AnswersFor identityId={identity.id} />
+      <RolesGivenSection identityId={identity.id} />
 
       {canManage && isYou ? (
         // Your own lifecycle is decided by another owner or administrator, never from here.
@@ -387,9 +389,16 @@ function LeavingDialog({
         void action.refresh(accessKeys.serviceAccounts)
         setReason('')
         setChoices(NO_CHOICES)
-        line.say(live ? t('people.disable.done') : t('people.leaving.decide.done'))
+        line.say(
+          !live
+            ? t('people.leaving.decide.done')
+            : left?.rolesGiven.total === 0
+              ? t('people.disable.done')
+              : `${t('people.disable.done')} ${t('people.given.afterwards')}`,
+        )
       }}
     >
+      {live ? <RolesGivenHint identityId={identity.id} /> : null}
       <LeavingChoicesFields identityId={identity.id} choices={choices} onChange={setChoices} />
       <ReasonField id={reasonId} value={reason} onChange={setReason} maxLength={1000} />
     </ConfirmDialog>

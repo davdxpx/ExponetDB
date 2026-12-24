@@ -3414,6 +3414,21 @@ export type Responsibilities = {
   }>
   readonly identityId: string
   readonly observedAt: string
+  readonly rolesGiven: {
+    readonly items: ReadonlyArray<{
+      readonly bindingId: string
+      readonly createdAt: string
+      readonly displayName: string | null
+      readonly expiresAt: string | null
+      readonly identityId: string
+      readonly kind: "human" | "service"
+      readonly label: string
+      readonly roleId: RoleId
+      readonly scope: BindingScope
+      readonly scopeName: string | null
+    }>
+    readonly total: number
+  }
   readonly serviceAccounts: ReadonlyArray<{
     readonly activeGrants: number
     readonly activeKeys: number

@@ -481,7 +481,9 @@ service account. A role outside answers `NOT_FOUND`, like an unknown one.
 **Nothing goes by itself**: when somebody loses a role that manages access, the
 roles they gave stay. The plan of the removal names them (`analysis.rolesGiven`,
 at most 100, `moreRolesGiven` when there are more), so that whoever takes the
-role away can decide about those too.
+role away can decide about those too. Before a person is disabled,
+the roles they gave to holders who are not disabled are named as well
+([identity.md §7](./identity.md#7-identity-lifecycle-and-erasure)).
 
 **The list.** `GET /products/{productId}/roles` and `GET
 /projects/{projectId}/roles` (permission `access.manage` at that scope) show

@@ -110,16 +110,16 @@ async function drive() {
   }
 }
 
-async function bindRole(identityId: string, roleId: string, scope: object) {
-  await owner.reauth()
-  const planned = await owner.browser.call('POST', '/api/v1/role-bindings', {
+async function bindRole(identityId: string, roleId: string, scope: object, by: Person = owner) {
+  await by.reauth()
+  const planned = await by.browser.call('POST', '/api/v1/role-bindings', {
     identityId,
     roleId,
     scope,
   })
   expect(planned.status, planned.text).toBe(201)
-  await owner.reauth()
-  const applied = await owner.browser.call('POST', `/api/v1/plans/${planned.body.id}/apply`, {})
+  await by.reauth()
+  const applied = await by.browser.call('POST', `/api/v1/plans/${planned.body.id}/apply`, {})
   expect(applied.status, applied.text).toBe(202)
   await drive()
 }
@@ -231,6 +231,53 @@ describe('what a person leaves behind', () => {
       expect(await works(account.secret)).toBe(false)
     }
     expect((await stolen.browser.call('GET', '/api/v1/me')).status).toBe(401)
+  })
+
+  it('names the live roles the person gave to others, which stay also when everything is ended', async () => {
+    const giver = await invitePerson('giver@example.test', 'admin')
+    const holder = await invitePerson('holder@example.test', 'viewer')
+    const gone = await invitePerson('gone@example.test', 'viewer')
+    const given = async () => {
+      const read = await owner.browser.call(
+        'GET',
+        `/api/v1/identities/${giver.identityId}/responsibilities`,
+      )
+      return ResponsibilitiesSchema.parse(read.body).rolesGiven
+    }
+    // The roles the owner gave, also to the giver, are none of theirs.
+    expect(await given()).toEqual({ total: 0, items: [] })
+    await bindRole(holder.identityId, 'auditor', { kind: 'global' }, giver)
+    await bindRole(holder.identityId, 'developer', { kind: 'global' }, giver)
+    await bindRole(gone.identityId, 'auditor', { kind: 'global' }, giver)
+    expect((await given()).total).toBe(3)
+    expect((await disable(gone, {})).status).toBe(200)
+
+    const before = await given()
+    expect(before).toMatchObject({
+      total: 2,
+      items: [
+        { identityId: holder.identityId, kind: 'human', roleId: 'developer', scopeName: null },
+        { identityId: holder.identityId, roleId: 'auditor', scopeName: null, expiresAt: null },
+      ],
+    })
+    // Nothing waits for a decision about them, and nothing ends them.
+    expect((await disable(giver, { endEverything: true })).status).toBe(200)
+    expect(await given()).toEqual(before)
+    const me = await holder.browser.call('GET', '/api/v1/me')
+    expect(me.status).toBe(200)
+    expect(me.text).toContain('"developer"')
+
+    // One that was taken away is not listed any more.
+    await owner.reauth()
+    const removal = await owner.browser.call(
+      'DELETE',
+      `/api/v1/role-bindings/${before.items[0]?.bindingId}`,
+    )
+    expect(removal.status, removal.text).toBe(201)
+    await owner.reauth()
+    await owner.browser.call('POST', `/api/v1/plans/${removal.body.id}/apply`, {})
+    await drive()
+    expect((await given()).items.map((r) => r.roleId)).toEqual(['auditor'])
   })
 
   it('what a person leaves behind is read only with access.read; an owner is ended only by an owner', async () => {

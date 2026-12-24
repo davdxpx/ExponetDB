@@ -151,6 +151,8 @@ export function responsibilitiesQuery(client: ApiClient, identityId: string) {
     queryFn: ({ signal }) =>
       client.operation('getIdentityResponsibilities', { params: { identityId }, signal }),
     enabled: isIdentityId(identityId),
+    // A role somebody holds from this person can end on another page.
+    refetchInterval: (query) => pollUnless(query.state.error),
   })
 }
 
