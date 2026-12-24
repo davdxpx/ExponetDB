@@ -111,6 +111,21 @@ describe('a run that failed on the target', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Explain' }))
     const block = await failedBlock()
     expect(block.querySelector('[data-sqlstate]')).toHaveAttribute('data-sqlstate', '42P01')
+    // The meaning of the code, in words.
+    expect(
+      within(block).getByText(/A table or view the statement names does not exist/),
+    ).toBeVisible()
+  })
+
+  it('words a missing privilege for the role that reads, not for a migration', async () => {
+    const w = world()
+    failing(w, { sqlstate: '42501' })
+    await runFailing(w)
+    const block = await failedBlock()
+    expect(
+      within(block).getByText(/The role that reads for ExponetDB lacks a privilege/),
+    ).toBeVisible()
+    expect(within(block).queryByText(/execution role/)).toBeNull()
   })
 
   it.each([

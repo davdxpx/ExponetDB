@@ -907,9 +907,19 @@ for the target (its default `by_tier` is `humans_only` for prod,
 Sensitive columns are masked unless the person has `data.read_sensitive`.
 
 **[OBSERVED]** (Wave 8 Phase 11, `apps/web/src/features/sql/`) The SQL
-section is built as decided above, in Studio's layout: a side panel (saved
-queries, own history), query tabs per target, the lazy CodeMirror editor
-(OD-40) and, below it, the result or the classification. The tabs' unsent
+section is built as decided above: query tabs per target over one frame that
+holds the mode, the lazy CodeMirror editor (OD-40) and, below the text, the row
+limit, Explain and Run; then the rules of a read in words (read-only, one
+statement, the row limit chosen, recorded in the audit log under the person's
+account; on production that a rule can limit reads), the number of hidden and
+direction characters when the text holds any, and the result or the classification. The saved
+queries, the own history and the templates stand beside it, on a phone below
+it, so the editor always comes first. The editor marks a statement only when
+there is something to look at: in Query mode a `SELECT` the read path admits is
+no finding, although the classification calls every `SELECT` procedural (in a
+draft it stays one: a view in it can run code, and no read check follows). An explained read
+opens with its cost in words; the figures stand alone only where the plan has no
+words. A failed run says what its SQLSTATE means before the code. The tabs' unsent
 text (never a result) is kept in this browser's `localStorage` per person and
 target id (`exdb.sql.tabs.<identityId>.<targetId>`; a key of the older
 by-target shape is never read and is removed when seen); sign-out (the account
@@ -952,7 +962,7 @@ There is no formatter: the only maintained PostgreSQL formatter depends on a
 Python-2.0 package the shipped-license gate refuses ([OD-48](../00-product/open-decisions.md#od-48-a-sql-formatter-in-the-web-app-given-its-license-closure)).
 `Mod+Enter` (run) and `Mod+S` (save) are registered shortcuts (group "SQL
 editor") and appear in the shortcut sheet, with platform-aware hints on the
-buttons. **[OBSERVED]** (Wave 8 completion) A row limit beside Run (100 to
+buttons (not at phone width). **[OBSERVED]** (Wave 8 completion) A row limit beside Run (100 to
 5,000, kept per browser, sent as `maxRows`); a failed run shows the
 SQLSTATE the server sends and copies code, SQLSTATE and catalog message
 (a refusal for a table name without its schema says that first, with the

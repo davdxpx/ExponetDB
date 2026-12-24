@@ -9,9 +9,9 @@ export const sqlMessages = {
   'sql.mode.query': 'Query',
   'sql.mode.draft': 'Draft a change',
   'sql.mode.queryHint':
-    'Query mode runs one read-only statement on this target when you press Run. The server decides whether you may read here.',
+    'Reads only: one statement at a time, at most {count} rows. Every read is recorded in the audit log under your account.',
   'sql.mode.draftHint':
-    'Draft mode never runs anything. The server classifies the text as you type; Create migration turns it into a bundle draft whose plan you review before anything is applied.',
+    'Nothing runs from here. Create migration makes a draft whose plan you review before anything is applied.',
   'sql.run.run': 'Run',
   'sql.run.runSelected': 'Run selected',
   'sql.run.rowLimit': 'Row limit',
@@ -23,12 +23,12 @@ export const sqlMessages = {
   'sql.run.heldSelection': 'The selected text was not sent.',
   'sql.run.heldStatement': 'Statement {n} of {count}, which starts on line {line}, was not sent.',
   'sql.run.explain': 'Explain',
-  'sql.run.analyze': 'Include actual times (runs the query)',
+  'sql.run.analyze': 'Explain with actual times (runs the query)',
   'sql.run.cancel': 'Cancel the query',
   'sql.production.query':
-    'Production target: a read sees production data. Data reads on production may be limited to people by the target setting; the server says so if it refuses.',
+    'This is production data. A rule can limit reads here to people or switch them off; the server says so if it refuses.',
   'sql.production.draft':
-    'Production target: a plan from this draft needs the same change verified on the evidence environment first, and an approval where the policy asks for one.',
+    'On production the plan needs the same change verified on the evidence environment first, and an approval where the policy asks for one.',
 
   // Tabs.
   'sql.tabs.label': 'Query tabs',
@@ -42,10 +42,8 @@ export const sqlMessages = {
   'sql.editor.what': 'SQL editor',
   'sql.editor.labelQuery': 'SQL query',
   'sql.editor.labelDraft': 'SQL draft of a change',
-  'sql.editor.placeholderQuery': 'Write one read-only statement, then press Run.',
+  'sql.editor.placeholderQuery': 'Write one read-only query.',
   'sql.editor.placeholderDraft': 'Write the change as SQL. Nothing runs from here.',
-  'sql.editor.hiddenNote':
-    'Hidden and direction characters are shown as code points in the editor.',
   'sql.completion.detail': 'In {schema}: {kind}',
 
   // Where a tab's text came from.
@@ -53,9 +51,10 @@ export const sqlMessages = {
   'sql.link.title': 'Opened from a link, not run',
   'sql.link.body':
     'A link put this text here. Nothing was run. Read all of it before you run or draft it: a link can hide a statement far down the text.',
-  'sql.link.size': '{lines} lines, {characters} characters.',
+  'sql.link.size':
+    '{lines, plural, one {# line} other {# lines}}, {characters, plural, one {# character} other {# characters}}.',
   'sql.link.hidden':
-    'The text holds {count} hidden, control or direction characters. The editor shows each one as its code point.',
+    'The text holds {count, plural, one {# hidden, control or direction character} other {# hidden, control or direction characters}}. The editor shows each one as its code point.',
   'sql.link.tooLongTitle': 'Link text not opened',
   'sql.link.tooLong':
     'The text in the link has {length} characters, more than the {max} a link may open. It was not opened and not run.',
@@ -75,7 +74,9 @@ export const sqlMessages = {
   // The result.
   'sql.result.title': 'Result',
   'sql.result.what': 'Query result',
-  'sql.result.idle': 'Run a query to see its result here. Nothing runs until you press Run.',
+  'sql.result.idleTitle': 'Nothing has run yet',
+  'sql.result.idle':
+    'Explain says what a read costs. Run shows its rows. Nothing runs until you press one of them.',
   'sql.result.meta': '{rows} rows in {ms} ms.',
   'sql.result.truncatedRows':
     'The result was cut at the {cap} row limit. The rows shown are not all the rows.',
@@ -86,9 +87,9 @@ export const sqlMessages = {
   'sql.result.truncatedLowered':
     'You asked for at most {requested} rows; the server limits this read to {cap}.',
   'sql.result.masked':
-    '{count} columns are masked by the target setting: their values are hidden, not NULL.',
+    '{count, plural, one {# column is} other {# columns are}} masked by the target setting. Hidden values are not NULL.',
   'sql.result.rls':
-    'Row-level security is enabled on {count} relations. The reader bypasses it, so this result is complete; application users see less.',
+    'Row-level security is enabled on {count, plural, one {# relation} other {# relations}}. The reader bypasses it, so this result is complete; application users see less.',
   'sql.result.gridLabel': 'Result of the last query',
   'sql.explain.what': 'Query plan',
   'sql.explain.totalCost': 'Total cost',
@@ -123,6 +124,8 @@ export const sqlMessages = {
 
   // A failed run.
   'sql.error.sqlstate': 'PostgreSQL error code (SQLSTATE): {sqlstate}',
+  'sql.error.privilege':
+    'The role that reads for ExponetDB lacks a privilege the statement needs (insufficient privilege).',
   'sql.error.copy': 'Copy error',
   'sql.error.copied': 'Copied the error code and message.',
   'sql.error.copyFailed': 'Could not copy. Select the text and copy it yourself.',
@@ -163,7 +166,7 @@ export const sqlMessages = {
   'sql.class.draftReadsOnly':
     'This text only reads: Query mode runs it. As a draft it would become a migration that changes nothing.',
   'sql.class.readPathRefusedNoReason': 'Not admitted on the read path.',
-  'sql.class.counts': '{count} statements.',
+  'sql.class.counts': '{count, plural, one {# statement} other {# statements}}.',
   'sql.class.listLabel': 'Statements',
   'sql.class.statement': 'Statement {n}, lines {from} to {to}',
   'sql.class.noClass':
@@ -246,6 +249,8 @@ export const sqlMessages = {
   'sql.list.more': 'Show more',
   'sql.history.title': 'History',
   'sql.history.what': 'Query history',
+  'sql.history.emptyTitle': 'No read of yours yet',
+  'sql.history.empty': 'What you run or explain on this database is listed here.',
   'sql.history.note':
     'Your own reads of this target from the audit. Statements are redacted; opening one never runs it.',
   'sql.history.query': 'Query',
@@ -260,6 +265,8 @@ export const sqlMessages = {
   'sql.history.open': 'Open in a new tab',
   'sql.saved.title': 'Saved',
   'sql.saved.what': 'Saved queries',
+  'sql.saved.emptyTitle': 'No saved query yet',
+  'sql.saved.empty': 'Save query keeps the text of a tab here, for you or for a project.',
   'sql.saved.name': 'Saved query name',
   'sql.saved.personal': 'Only you',
   'sql.saved.project': 'Shared in the scope',
@@ -306,7 +313,6 @@ export const sqlMessages = {
     'Starting points for common work. Opening one puts its text in a new tab and never runs it.',
   'sql.templates.queryGroup': 'Queries',
   'sql.templates.draftGroup': 'Changes to draft',
-  'sql.templates.open': 'Open in a new tab',
   'sql.template.version.title': 'PostgreSQL version',
   'sql.template.version.description': 'The version of PostgreSQL this target runs.',
   'sql.template.sessions.title': 'Active sessions by state',

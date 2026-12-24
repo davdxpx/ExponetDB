@@ -116,7 +116,7 @@ describe('opening a template', () => {
     await editor()
     const panel = await openTemplates(user)
     const version = panel.querySelector('[data-template="version"]') as HTMLElement
-    await user.click(within(version).getByRole('button', { name: 'Open in a new tab' }))
+    await user.click(within(version).getByRole('button'))
     const area = await editor()
     expect(area).toHaveValue('SELECT pg_catalog.version() AS version;')
     expect(area).toHaveAttribute('data-mode', 'query')
@@ -138,7 +138,7 @@ describe('opening a template', () => {
     await editor()
     const panel = await openTemplates(user)
     const sessions = panel.querySelector('[data-template="sessions"]') as HTMLElement
-    await user.click(within(sessions).getByRole('button', { name: 'Open in a new tab' }))
+    await user.click(within(sessions).getByRole('button'))
     await editor()
     expect(w.calls('POST', '/queries')).toEqual([])
     await user.click(screen.getByRole('button', { name: /^Run/ }))
@@ -156,7 +156,7 @@ describe('opening a template', () => {
     await editor()
     const panel = await openTemplates(user)
     const create = panel.querySelector('[data-template="create-table"]') as HTMLElement
-    await user.click(within(create).getByRole('button', { name: 'Open in a new tab' }))
+    await user.click(within(create).getByRole('button'))
     const area = await editor()
     expect(area).toHaveAttribute('data-mode', 'draft')
     expect(area.value).toMatch(/^CREATE TABLE public\.example \(/)
@@ -176,7 +176,7 @@ describe('opening a template', () => {
     const panel = await openTemplates(user)
     for (const id of ['extensions', 'add-column']) {
       const row = panel.querySelector(`[data-template="${id}"]`) as HTMLElement
-      await user.click(within(row).getByRole('button', { name: 'Open in a new tab' }))
+      await user.click(within(row).getByRole('button'))
     }
     expect(document.querySelectorAll('nav[aria-label="Query tabs"] li')).toHaveLength(3)
     expect(
@@ -192,7 +192,7 @@ describe('opening a template', () => {
     await editor()
     const panel = await openTemplates(user)
     const row = panel.querySelector('[data-template="extensions"]') as HTMLElement
-    await user.click(within(row).getByRole('button', { name: 'Open in a new tab' }))
+    await user.click(within(row).getByRole('button'))
     await editor()
     cleanup()
     mountSql(SQL, world())
@@ -210,9 +210,8 @@ describe('opening a template', () => {
     tab.focus()
     await user.keyboard('{Enter}')
     const panel = document.querySelector('[data-block="sql-templates"]') as HTMLElement
-    const first = within(panel).getAllByRole('button', { name: 'Open in a new tab' })[0]
-    expect(first).toBeDefined()
-    first?.focus()
+    const first = within(panel).getByRole('button', { name: 'PostgreSQL version' })
+    first.focus()
     await user.keyboard('{Enter}')
     expect(await editor()).toHaveValue('SELECT pg_catalog.version() AS version;')
   })

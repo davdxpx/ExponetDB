@@ -177,7 +177,7 @@ describe('the row limit', () => {
     mountSql(SQL, w)
     type(await editor(), 'SELECT 1')
     await userEvent.click(screen.getByRole('button', { name: 'Explain' }))
-    await screen.findByText('Total cost')
+    await screen.findByText('A light read.')
     expect(w.calls('POST', '/explain')[0]?.body).not.toHaveProperty('maxRows')
   })
 

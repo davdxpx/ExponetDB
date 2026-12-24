@@ -21,7 +21,12 @@ export function ShortcutHint(props: { readonly shortcut: ShortcutId }): ReactNod
   if (binding.type !== 'chord') return null
   // The registry names the Enter chord `enter`; the key component shows the key's own symbol.
   const key = binding.key === 'enter' ? 'Enter' : binding.key
-  return <KeyboardShortcut keys={[apple ? '⌘' : 'Ctrl', key]} variant="inline" />
+  // A phone has no such keys, and its buttons no room for them.
+  return (
+    <span className="inline-flex max-sm:hidden">
+      <KeyboardShortcut keys={[apple ? '⌘' : 'Ctrl', key]} variant="inline" />
+    </span>
+  )
 }
 
 /** The `aria-keyshortcuts` value of a registered chord for the platform: `Control+Enter`, `Meta+S`. */

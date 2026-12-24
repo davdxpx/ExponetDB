@@ -173,7 +173,7 @@ function ClassificationReady(props: {
                   statement.classes.map((c) => <ClassificationBadge key={c} classification={c} />)
                 )}
               </div>
-              {statement.procedural ? (
+              {statement.procedural && !(props.mode === 'query' && statement.readOnlyPath) ? (
                 <p className="text-foreground-light">{t('sql.class.procedural')}</p>
               ) : null}
               {/* Whether a statement may run on the read path says nothing about a draft. */}

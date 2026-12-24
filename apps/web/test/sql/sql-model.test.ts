@@ -88,7 +88,7 @@ describe('positions', () => {
   it('marks every statement that needs a look over its range, and nothing for another text', () => {
     const text = 'SELECT 1;\n\nDROP TABLE public.t'
     const result = classifyText(text)
-    const marks = classificationDiagnostics(text, text, result, WORDS)
+    const marks = classificationDiagnostics(text, text, result, WORDS, 'query')
     // A plain read is not a finding (UXT-1 round 2 F-18): only the DROP is marked.
     expect(marks).toEqual([
       {
@@ -100,16 +100,25 @@ describe('positions', () => {
         message: 'S2 DROP TABLE write, destructive',
       },
     ])
-    expect(classificationDiagnostics(`${text} `, text, result, WORDS)).toEqual([])
+    expect(classificationDiagnostics(`${text} `, text, result, WORDS, 'query')).toEqual([])
   })
 
   it('marks a statement without a class as a warning, never as information', () => {
     const text = 'SELECT f()'
     const base = classifyText(text)
     const result = { ...base, statements: base.statements.map((s) => ({ ...s, classes: [] })) }
-    const [mark] = classificationDiagnostics(text, text, result, WORDS)
+    const [mark] = classificationDiagnostics(text, text, result, WORDS, 'query')
     expect(mark?.severity).toBe('warning')
     expect(mark?.message).toBe('S1 SELECT none')
+  })
+
+  it('takes a SELECT the read path admits as a plain read in Query mode, not in a draft', () => {
+    // The server calls every SELECT procedural: a view in it could run any code.
+    const text = 'SELECT * FROM public.v'
+    const result = classifyText(text)
+    expect(result.statements[0]).toMatchObject({ procedural: true, readOnlyPath: true })
+    expect(classificationDiagnostics(text, text, result, WORDS, 'query')).toEqual([])
+    expect(classificationDiagnostics(text, text, result, WORDS, 'draft')).toHaveLength(1)
   })
 
   it('marks a parse error at its position', () => {
@@ -119,7 +128,7 @@ describe('positions', () => {
       status: 'parse_error' as const,
       parseError: { reason: 'syntax' as const, position: { line: 2, column: 1, offset: 7 } },
     }
-    expect(classificationDiagnostics(text, text, result, WORDS)).toEqual([
+    expect(classificationDiagnostics(text, text, result, WORDS, 'query')).toEqual([
       { line: 2, column: 1, severity: 'error', message: 'parse' },
     ])
   })

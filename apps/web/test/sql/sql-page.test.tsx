@@ -86,7 +86,7 @@ describe('the SQL workspace', () => {
     const area = await editor()
     expect(area).toHaveAttribute('data-mode', 'query')
     expect(screen.getByRole('button', { name: /^Run/ })).toBeInTheDocument()
-    expect(screen.getByText(/Nothing runs until you press Run/)).toBeInTheDocument()
+    expect(screen.getByText(/Nothing runs until you press one of them/)).toBeInTheDocument()
     expect(document.querySelector('[data-production-cue]')).toBeNull()
     expect(w.calls('POST', '/queries')).toEqual([])
     expect(await axeViolations()).toEqual([])
@@ -119,7 +119,7 @@ describe('the SQL workspace', () => {
     await editor()
     const cue = document.querySelector('[data-production-cue]')
     expect(cue).not.toBeNull()
-    expect(cue?.textContent).toMatch(/Production target/)
+    expect(cue?.textContent).toMatch(/production data/)
     expect(await axeViolations()).toEqual([])
   })
 
@@ -144,7 +144,7 @@ describe('the SQL workspace', () => {
     expect(screen.getByText('2 rows in 5 ms.')).toBeInTheDocument()
     expect(screen.getByText(/cut at the 1,000 row limit/)).toBeInTheDocument()
     expect(screen.getByText(/masked by the target setting/)).toBeInTheDocument()
-    expect(screen.getByText(/Row-level security is enabled on 1 relations/)).toBeInTheDocument()
+    expect(screen.getByText(/Row-level security is enabled on 1 relation\./)).toBeInTheDocument()
     const sent = w.calls('POST', '/queries')
     expect(sent).toHaveLength(1)
     const body = sent[0]?.body as { sql: string; queryId: string }
@@ -311,8 +311,7 @@ describe('the SQL workspace', () => {
     const area = await editor()
     type(area, 'SELECT * FROM public.orders')
     await userEvent.click(screen.getByRole('button', { name: 'Explain' }))
-    expect(await screen.findByText('Total cost')).toBeInTheDocument()
-    expect(screen.getByText('A light read.')).toBeInTheDocument()
+    expect(await screen.findByText('A light read.')).toBeInTheDocument()
     expect(screen.getByText('About 100 rows come back.')).toBeInTheDocument()
     expect(w.calls('POST', '/explain')).toHaveLength(1)
     expect(w.calls('POST', '/queries')).toEqual([])
@@ -320,13 +319,27 @@ describe('the SQL workspace', () => {
 })
 
 describe('the read states around the editor', () => {
+  it('shows the figures of a plan it has no words for', async () => {
+    const w = world()
+    const answer = w.explain
+    w.explain = (body) => {
+      const known = answer(body)
+      return { ...known, body: { ...(known.body as object), plan: [] } }
+    }
+    mountSql(SQL, w)
+    type(await editor(), 'SELECT 1')
+    await userEvent.click(screen.getByRole('button', { name: 'Explain' }))
+    expect(await screen.findByText('Total cost')).toBeInTheDocument()
+    expect(document.querySelector('[data-slot="plan-words"]')).toBeNull()
+  })
+
   it('shows the saved list loading while its read runs', async () => {
     const w = world()
     w.holds.set('GET /api/v1/saved-queries', new Promise(() => {}))
     mountSql(SQL, w)
     await editor()
     expect(await screen.findByText(/Loading saved queries/)).toBeInTheDocument()
-    expect(screen.queryByText(/found no saved queries/)).toBeNull()
+    expect(screen.queryByText('No saved query yet')).toBeNull()
   })
 
   it('does not classify a text over 64 KiB and says nothing is known about it', async () => {
@@ -353,6 +366,26 @@ describe('the read states around the editor', () => {
     await userEvent.click(screen.getByRole('button', { name: /^Run/ }))
     await screen.findByTestId('grid')
     expect(await axeViolations()).toEqual([])
+  })
+})
+
+describe('what the page says before a run', () => {
+  it('states the read-only rule, the chosen row limit and the record, in words', async () => {
+    mountSql(SQL, world())
+    await editor()
+    const rules = document.querySelector('[data-block="sql-rules"]')
+    expect(rules?.textContent).toMatch(/Reads only: one statement at a time, at most 1,000 rows\./)
+    expect(rules?.textContent).toMatch(
+      /Every read is recorded in the audit log under your account\./,
+    )
+  })
+
+  it('counts characters a person cannot see in text they pasted', async () => {
+    mountSql(SQL, world())
+    const area = await editor()
+    expect(document.querySelector('[data-hidden-count]')).toBeNull()
+    fireEvent.change(area, { target: { value: 'SELECT 1\u200b' } })
+    expect(document.querySelector('[data-hidden-count]')).toHaveAttribute('data-hidden-count', '1')
   })
 })
 
@@ -458,7 +491,7 @@ describe('history', () => {
     await editor()
     await userEvent.click(screen.getByRole('tab', { name: 'History' }))
     expect(await screen.findByText(/Could not read query history/)).toBeInTheDocument()
-    expect(screen.queryByText(/found no query history/)).toBeNull()
+    expect(screen.queryByText('No read of yours yet')).toBeNull()
   })
 
   it('shows an empty history only after a successful read', async () => {
@@ -466,7 +499,7 @@ describe('history', () => {
     mountSql(SQL, w)
     await editor()
     await userEvent.click(screen.getByRole('tab', { name: 'History' }))
-    expect(await screen.findByText(/found no query history/)).toBeInTheDocument()
+    expect(await screen.findByText('No read of yours yet')).toBeInTheDocument()
   })
 })
 
@@ -479,7 +512,7 @@ describe('a partial list in the side panel', () => {
     }
     mountSql(SQL, w)
     expect(await screen.findByRole('button', { name: 'Show more' })).toBeInTheDocument()
-    expect(screen.queryByText(/found no saved queries/)).toBeNull()
+    expect(screen.queryByText('No saved query yet')).toBeNull()
   })
 
   it('shows a partial history as partial: it offers the rest and never says there is none', async () => {
@@ -492,7 +525,7 @@ describe('a partial list in the side panel', () => {
     await editor()
     await userEvent.click(screen.getByRole('tab', { name: 'History' }))
     expect(await screen.findByRole('button', { name: 'Show more' })).toBeInTheDocument()
-    expect(screen.queryByText(/found no query history/)).toBeNull()
+    expect(screen.queryByText('No read of yours yet')).toBeNull()
   })
 })
 
@@ -523,7 +556,7 @@ describe('saved queries', () => {
     w.saved = { status: 500, body: { code: 'INTERNAL', message: 'Store down.' } }
     mountSql(SQL, w)
     expect(await screen.findByText(/Could not read saved queries/)).toBeInTheDocument()
-    expect(screen.queryByText(/found no saved queries/)).toBeNull()
+    expect(screen.queryByText('No saved query yet')).toBeNull()
   })
 
   it('saves a new query through the dialog and never runs it', async () => {

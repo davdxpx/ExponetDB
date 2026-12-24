@@ -4,6 +4,7 @@ import { type CellValue, cellFromWire, ExplainView, type GridColumn } from '@exp
 import {
   Admonition,
   ClassificationBadge,
+  EmptyState,
   FailedReadState,
   formatCount,
   LoadingState,
@@ -13,6 +14,7 @@ import {
 import { lazy, type ReactNode, Suspense, useMemo, useState } from 'react'
 import { t } from '../../lib/i18n/i18n.ts'
 import { ROW_LIMITS } from '../../lib/storage/sql-prefs.ts'
+import { sqlstateMeaning } from '../plans/sqlstate.ts'
 import { nounPhrase } from '../target/phrases.ts'
 import { planWords } from './plan-words.ts'
 import { PlanWordsView } from './plan-words-view.tsx'
@@ -115,7 +117,13 @@ function ResultBody(props: {
   const { run } = props
   switch (run.kind) {
     case 'idle':
-      return <p className="text-sm text-foreground-light">{t('sql.result.idle')}</p>
+      return (
+        <EmptyState
+          className="py-8"
+          title={t('sql.result.idleTitle')}
+          description={t('sql.result.idle')}
+        />
+      )
     case 'blocked':
       return (
         <div className="flex flex-col gap-3">
@@ -229,8 +237,20 @@ function FailureFacts(props: {
     if (done) toast.success(t('sql.error.copied'))
     else toast.error(t('sql.error.copyFailed'))
   }
+  // `42501` is worded for a migration there; here another role reads.
+  const meaning =
+    sqlstate === undefined
+      ? undefined
+      : sqlstate === '42501'
+        ? 'sql.error.privilege'
+        : sqlstateMeaning(sqlstate)
   return (
     <div className="flex flex-col gap-2 px-4 pb-3" data-block="sql-failure-facts">
+      {meaning === undefined ? null : (
+        <p className="m-0 text-sm font-medium" data-sqlstate-meaning="true">
+          {t(meaning)}
+        </p>
+      )}
       {sqlstate === undefined ? null : (
         <p className="m-0 text-sm" data-sqlstate={sqlstate}>
           {t('sql.error.sqlstate', { sqlstate })}
@@ -419,29 +439,35 @@ function ExplainResultView(props: {
   const words = useMemo(() => planWords(result.plan), [result.plan])
   return (
     <div className="flex min-w-0 flex-col gap-3">
-      {words === undefined ? null : <PlanWordsView words={words} />}
-      <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
-        <dt className="text-foreground-light">{t('sql.explain.totalCost')}</dt>
-        <dd className="m-0">{formatCount(summary.totalCost)}</dd>
-        <dt className="text-foreground-light">{t('sql.explain.planRows')}</dt>
-        <dd className="m-0">{formatCount(summary.planRows)}</dd>
-        <dt className="text-foreground-light">{t('sql.explain.duration')}</dt>
-        <dd className="m-0">{t('sql.explain.ms', { ms: formatCount(result.durationMs) })}</dd>
-        <dt className="text-foreground-light">{t('sql.explain.seqScans')}</dt>
-        <dd className="m-0">
-          {summary.sequentialScans.length === 0 ? (
-            t('sql.explain.none')
-          ) : (
-            <ul className="m-0 flex list-none flex-wrap gap-2 p-0">
-              {summary.sequentialScans.slice(0, 20).map((relation) => (
-                <li key={relation}>
-                  <UntrustedName name={relation} maxCodePoints={80} label="relation" />
-                </li>
-              ))}
-            </ul>
-          )}
-        </dd>
-      </dl>
+      {/* The words stand for the figures, which the plan below repeats; a plan without words shows them. */}
+      {words === undefined ? (
+        <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
+          <dt className="text-foreground-light">{t('sql.explain.totalCost')}</dt>
+          <dd className="m-0">{formatCount(summary.totalCost)}</dd>
+          <dt className="text-foreground-light">{t('sql.explain.planRows')}</dt>
+          <dd className="m-0">{formatCount(summary.planRows)}</dd>
+          <dt className="text-foreground-light">{t('sql.explain.duration')}</dt>
+          <dd className="m-0">{t('sql.explain.ms', { ms: formatCount(result.durationMs) })}</dd>
+          <dt className="text-foreground-light">{t('sql.explain.seqScans')}</dt>
+          <dd className="m-0">
+            {summary.sequentialScans.length === 0 ? (
+              t('sql.explain.none')
+            ) : (
+              <ul className="m-0 flex list-none flex-wrap gap-2 p-0">
+                {summary.sequentialScans.slice(0, 20).map((relation) => (
+                  <li key={relation}>
+                    <UntrustedName name={relation} maxCodePoints={80} label="relation" />
+                  </li>
+                ))}
+              </ul>
+            )}
+          </dd>
+        </dl>
+      ) : (
+        <div className="rounded-lg border border-default bg-surface-100 p-4">
+          <PlanWordsView words={words} />
+        </div>
+      )}
       <ExplainView
         plan={{ state: 'ready', value: result.plan, source: 'live', observedAt: props.receivedAt }}
         headingLevel={3}

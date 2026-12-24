@@ -224,7 +224,8 @@ export function classifyText(sql: string, major: 16 | 17 | 18 = 17): SqlClassifi
         kind: read ? 'SelectStmt' : 'DropStmt',
         label: read ? 'SELECT' : body.split(/\s+/).slice(0, 2).join(' ').toUpperCase(),
         classes,
-        procedural: false,
+        // As the server: every top-level SELECT is procedural, a plain one too.
+        procedural: read,
         readOnlyPath: read,
         readOnlyRefusal: read ? null : { code: 'QUERY_NOT_READ_ONLY', reason: 'statement_class' },
         migrationRefusal: null,

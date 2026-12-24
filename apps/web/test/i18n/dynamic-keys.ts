@@ -183,6 +183,10 @@ export const DYNAMIC_KEY_CALLS: Readonly<
     calls: 1,
     reason: 'a key looked up in a literal key map of this module (OBJECT_KINDS)',
   },
+  'src/features/sql/results-panel.tsx': {
+    calls: 1,
+    reason: 'the meaning of a SQLSTATE, whose key literals are in plans/sqlstate.ts',
+  },
   'src/features/sql/side-panel.tsx': {
     calls: 2,
     reason: 'fields of the SQL templates, whose key literals are in sql/templates.ts',

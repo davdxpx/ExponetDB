@@ -379,11 +379,19 @@ const SERIOUS: readonly StatementClass[] = [
  * changes something is a warning; a statement with no class at all (or one the
  * analysis cannot see into) is a warning too, because the absence of a class
  * is never a statement of safety; only a statement the read path admits is
- * informational.
+ * informational. The server calls every top-level `SELECT` procedural, because
+ * code it reaches could do anything. In Query mode one that the read path
+ * admits is a plain read all the same: it names built-in functions only, and
+ * the target refuses the views and foreign tables the parser cannot see. A
+ * draft has no such check, so there it stays a warning.
  */
-export function statementSeverity(statement: ClassifiedStatement): SqlDiagnosticSeverity {
+export function statementSeverity(
+  statement: ClassifiedStatement,
+  mode: SqlMode,
+): SqlDiagnosticSeverity {
   if (statement.classes.some((c) => SERIOUS.includes(c))) return 'warning'
-  if (statement.classes.length === 0 || statement.procedural) return 'warning'
+  if (statement.classes.length === 0) return 'warning'
+  if (statement.procedural && !(mode === 'query' && statement.readOnlyPath)) return 'warning'
   return 'info'
 }
 
@@ -413,6 +421,7 @@ export function classificationDiagnostics(
   classifiedText: string,
   result: SqlClassification,
   words: DiagnosticTexts,
+  mode: SqlMode,
 ): SqlDiagnostic[] {
   if (classifiedText !== text) return []
   const out: SqlDiagnostic[] = []
@@ -427,7 +436,7 @@ export function classificationDiagnostics(
   for (const statement of result.statements) {
     const from = lineColumnAt(text, statement.start.offset)
     const to = lineColumnAt(text, statement.end.offset)
-    const severity = statementSeverity(statement)
+    const severity = statementSeverity(statement, mode)
     // A plain read is nothing to flag: no marker and no "1 problem" for `SELECT 1` (UXT-1
     // round 2 F-18). The classification panel still lists every statement.
     if (severity === 'info') continue

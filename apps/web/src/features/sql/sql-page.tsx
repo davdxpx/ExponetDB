@@ -9,15 +9,7 @@ import {
   SelectValue,
 } from '@exponetdb/ui'
 import type { EditorHandle, SqlDiagnostic } from '@exponetdb/ui-data'
-import {
-  Admonition,
-  formatCount,
-  LoadingState,
-  MarkedCode,
-  TierChip,
-  takeCodePoints,
-  useShortcut,
-} from '@exponetdb/ui-patterns'
+import { Admonition, formatCount, LoadingState, useShortcut } from '@exponetdb/ui-patterns'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRouterState } from '@tanstack/react-router'
 import {
@@ -61,7 +53,7 @@ import {
   WriteExplanation,
 } from './results-panel.tsx'
 import { SaveDialog, type SaveInput } from './save-dialog.tsx'
-import { RenameDialog, type SavedChange, SavedMenu, useSavedChanges } from './saved-menu.tsx'
+import { RenameDialog, type SavedChange, useSavedChanges } from './saved-menu.tsx'
 import { ShortcutHint, useAriaKeyShortcuts } from './shortcut-hint.tsx'
 import { SidePanel } from './side-panel.tsx'
 import {
@@ -93,6 +85,7 @@ import {
   utf8Bytes,
 } from './sql-model.ts'
 import { loadTabs, saveTabs } from './tab-storage.ts'
+import { TabStrip } from './tab-strip.tsx'
 import type { SqlTemplate } from './templates.ts'
 
 /**
@@ -126,7 +119,6 @@ const SqlEditor = lazy(async () => {
 const IDLE: RunState = { kind: 'idle' }
 const NO_CANCEL: CancelState = { kind: 'none' }
 const CLASSIFY_DEBOUNCE_MS = 400
-const TAB_TITLE_MAX = 28
 
 type LinkNote = { readonly kind: 'too_long'; readonly length: number } | undefined
 
@@ -289,14 +281,20 @@ export function SqlBody(props: {
   const diagnostics = useMemo<readonly SqlDiagnostic[]>(
     () =>
       classView.state === 'ready'
-        ? classificationDiagnostics(tab.sql, classView.text, classView.value, {
-            statement: (index, label, classes) =>
-              t('sql.diag.statement', { n: index, label, classes }),
-            noClass: t('sql.diag.noClass'),
-            parseError: t('sql.diag.parseError'),
-          })
+        ? classificationDiagnostics(
+            tab.sql,
+            classView.text,
+            classView.value,
+            {
+              statement: (index, label, classes) =>
+                t('sql.diag.statement', { n: index, label, classes }),
+              noClass: t('sql.diag.noClass'),
+              parseError: t('sql.diag.parseError'),
+            },
+            tab.mode,
+          )
         : [],
-    [classView, tab.sql],
+    [classView, tab.sql, tab.mode],
   )
   const liveVerdict = classView.state === 'ready' ? queryVerdict(classView.value) : undefined
 
@@ -567,25 +565,10 @@ export function SqlBody(props: {
 
   return (
     <div
-      className="grid min-w-0 gap-6 lg:grid-cols-[16rem_minmax(0,1fr)]"
+      className="grid min-w-0 gap-6 lg:grid-cols-[minmax(0,1fr)_17rem]"
       data-page="sql"
       data-mode={tab.mode}
     >
-      <SidePanel
-        canRead={canRead}
-        path={route.path}
-        projectId={target.projectId}
-        onOpenText={(sql, origin) => openTab(newTab('query', normalizeBreaks(sql), origin))}
-        onOpenSaved={(saved) =>
-          openTab(newTab('query', normalizeBreaks(saved.sql), 'saved', savedRefOf(saved)))
-        }
-        onOpenTemplate={(template: SqlTemplate) =>
-          openTab(newTab(template.mode, normalizeBreaks(template.sql), 'template'))
-        }
-        onSavedChanged={(change) =>
-          setTabs((current) => applySavedChange(current, change.before, change.after))
-        }
-      />
       <div className="flex min-w-0 flex-col gap-4">
         {linkNote === undefined ? null : (
           <Admonition
@@ -613,114 +596,6 @@ export function SqlBody(props: {
           onVisibility={(saved, visibility) => void changeVisibility(saved, visibility)}
           onCopy={() => openSaveDialog('copy')}
         />
-        <div className="flex flex-wrap items-center gap-2" data-block="sql-toolbar">
-          <fieldset className="flex items-center gap-1 rounded-md border border-default p-0.5">
-            <legend className="sr-only">{t('sql.mode.label')}</legend>
-            <ModeButton current={tab.mode} mode="query" onSelect={setMode} />
-            <ModeButton current={tab.mode} mode="draft" onSelect={setMode} />
-          </fieldset>
-          {tab.mode === 'query' ? (
-            <>
-              <Button
-                variant="primary"
-                size="tiny"
-                onClick={() => void startRun('query')}
-                disabled={!canRead || run.kind === 'running'}
-                iconRight={<ShortcutHint shortcut="sql.run" />}
-                aria-keyshortcuts={runKeys}
-              >
-                {hasSelection ? t('sql.run.runSelected') : t('sql.run.run')}
-              </Button>
-              <Button
-                variant="default"
-                size="tiny"
-                onClick={() => void startRun('explain')}
-                disabled={!canRead || run.kind === 'running'}
-              >
-                {t('sql.run.explain')}
-              </Button>
-              <div className="flex items-center gap-1.5">
-                <Label htmlFor={rowLimitId} className="text-xs">
-                  {t('sql.run.rowLimit')}
-                </Label>
-                <Select value={String(rowLimit)} onValueChange={changeRowLimit}>
-                  <SelectTrigger id={rowLimitId} size="tiny" className="w-32">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {ROW_LIMITS.map((limit) => (
-                      <SelectItem key={limit} value={String(limit)}>
-                        {t('sql.run.rowLimitOption', { count: formatCount(limit) })}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <label className="flex items-center gap-1.5 text-xs">
-                <input
-                  type="checkbox"
-                  checked={analyze}
-                  onChange={(event) => setAnalyze(event.target.checked)}
-                />
-                {t('sql.run.analyze')}
-              </label>
-              {run.kind === 'running' ? (
-                <Button
-                  variant="outline"
-                  size="tiny"
-                  onClick={() => void cancelRun()}
-                  disabled={run.cancel.kind === 'requested'}
-                >
-                  {t('sql.run.cancel')}
-                </Button>
-              ) : null}
-            </>
-          ) : (
-            <Button
-              variant="primary"
-              size="tiny"
-              onClick={() => setDraftOpen(tab.id)}
-              disabled={tab.sql.trim().length === 0}
-            >
-              {t('sql.draft.create')}
-            </Button>
-          )}
-          <Button
-            variant="default"
-            size="tiny"
-            onClick={save}
-            disabled={tab.sql.trim().length === 0}
-            iconRight={<ShortcutHint shortcut="sql.save" />}
-            aria-keyshortcuts={saveKeys}
-          >
-            {tab.saved?.owned === true ? t('sql.save.update') : t('sql.save.open')}
-          </Button>
-        </div>
-        {tab.mode === 'query' && !canRead ? (
-          <p className="text-xs text-foreground-light" data-read-not-permitted="true">
-            {t('sql.read.notPermitted', { tier: target.tier })}
-          </p>
-        ) : null}
-        {tab.mode === 'query' &&
-        !hasSelection &&
-        classView.state === 'ready' &&
-        classView.value.status === 'parsed' &&
-        classView.value.statements.length > 1 ? (
-          <p className="text-xs text-foreground-lighter" data-multi-statement-hint="true">
-            {t('sql.run.multiHint', { count: classView.value.statements.length })}
-          </p>
-        ) : null}
-        {prod ? (
-          <p className="flex flex-wrap items-center gap-2 text-sm" data-production-cue="true">
-            <TierChip tier="prod" />
-            <span>
-              {tab.mode === 'query' ? t('sql.production.query') : t('sql.production.draft')}
-            </span>
-          </p>
-        ) : null}
-        <p className="text-xs text-foreground-lighter">
-          {tab.mode === 'query' ? t('sql.mode.queryHint') : t('sql.mode.draftHint')}
-        </p>
         <OriginNote
           tab={tab}
           onDismiss={() => setTabs((current) => updateTab(current, tab.id, { origin: 'new' }))}
@@ -734,28 +609,143 @@ export function SqlBody(props: {
             onDismiss={() => setSaveNote(undefined)}
           />
         )}
-        <Suspense fallback={<LoadingState what={nounPhrase('sql.editor.what')} lines={8} />}>
-          <SqlEditor
-            key={tab.id}
-            ref={editorRef}
-            value={tab.sql}
-            onChange={changeText}
-            mode={tab.mode}
-            diagnostics={diagnostics}
-            completion={completion}
-            {...(tab.mode === 'query' ? { onRun: () => void startRun('query') } : {})}
-            onSelectionChange={setHasSelection}
-            label={tab.mode === 'query' ? t('sql.editor.labelQuery') : t('sql.editor.labelDraft')}
-            minLines={10}
-            maxLines={28}
-            placeholder={
-              tab.mode === 'query'
-                ? t('sql.editor.placeholderQuery')
-                : t('sql.editor.placeholderDraft')
-            }
-          />
-        </Suspense>
-        <p className="text-xs text-foreground-lighter">{t('sql.editor.hiddenNote')}</p>
+        <div
+          className="flex min-w-0 flex-col overflow-hidden rounded-lg border border-control bg-surface-100"
+          data-block="sql-workspace"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-default p-2">
+            <fieldset className="flex items-center gap-1 rounded-md border border-default p-0.5">
+              <legend className="sr-only">{t('sql.mode.label')}</legend>
+              <ModeButton current={tab.mode} mode="query" onSelect={setMode} />
+              <ModeButton current={tab.mode} mode="draft" onSelect={setMode} />
+            </fieldset>
+            <Button
+              variant="text"
+              size="tiny"
+              onClick={save}
+              disabled={tab.sql.trim().length === 0}
+              iconRight={<ShortcutHint shortcut="sql.save" />}
+              aria-keyshortcuts={saveKeys}
+            >
+              {tab.saved?.owned === true ? t('sql.save.update') : t('sql.save.open')}
+            </Button>
+          </div>
+          <Suspense fallback={<LoadingState what={nounPhrase('sql.editor.what')} lines={8} />}>
+            <SqlEditor
+              key={tab.id}
+              ref={editorRef}
+              className="rounded-none border-0"
+              value={tab.sql}
+              onChange={changeText}
+              mode={tab.mode}
+              diagnostics={diagnostics}
+              completion={completion}
+              {...(tab.mode === 'query' ? { onRun: () => void startRun('query') } : {})}
+              onSelectionChange={setHasSelection}
+              label={tab.mode === 'query' ? t('sql.editor.labelQuery') : t('sql.editor.labelDraft')}
+              minLines={10}
+              maxLines={28}
+              placeholder={
+                tab.mode === 'query'
+                  ? t('sql.editor.placeholderQuery')
+                  : t('sql.editor.placeholderDraft')
+              }
+            />
+          </Suspense>
+          <div
+            className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-default p-2"
+            data-block="sql-toolbar"
+          >
+            {tab.mode === 'query' ? (
+              <>
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                  <div className="flex items-center gap-1.5">
+                    <Label htmlFor={rowLimitId} className="text-xs">
+                      {t('sql.run.rowLimit')}
+                    </Label>
+                    <Select value={String(rowLimit)} onValueChange={changeRowLimit}>
+                      <SelectTrigger id={rowLimitId} size="tiny" className="w-28">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {ROW_LIMITS.map((limit) => (
+                          <SelectItem key={limit} value={String(limit)}>
+                            {t('sql.run.rowLimitOption', { count: formatCount(limit) })}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <label className="flex items-center gap-1.5 text-xs">
+                    <input
+                      type="checkbox"
+                      checked={analyze}
+                      onChange={(event) => setAnalyze(event.target.checked)}
+                    />
+                    {t('sql.run.analyze')}
+                  </label>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 max-sm:w-full max-sm:*:flex-1">
+                  <Button
+                    variant="outline"
+                    size="tiny"
+                    onClick={() => void startRun('explain')}
+                    disabled={!canRead || run.kind === 'running'}
+                  >
+                    {t('sql.run.explain')}
+                  </Button>
+                  <Button
+                    variant="primary"
+                    size="tiny"
+                    onClick={() => void startRun('query')}
+                    disabled={!canRead || run.kind === 'running'}
+                    iconRight={<ShortcutHint shortcut="sql.run" />}
+                    aria-keyshortcuts={runKeys}
+                  >
+                    {hasSelection ? t('sql.run.runSelected') : t('sql.run.run')}
+                  </Button>
+                </div>
+              </>
+            ) : (
+              <Button
+                variant="primary"
+                size="tiny"
+                className="ml-auto max-sm:w-full"
+                onClick={() => setDraftOpen(tab.id)}
+                disabled={tab.sql.trim().length === 0}
+              >
+                {t('sql.draft.create')}
+              </Button>
+            )}
+          </div>
+        </div>
+        <div className="flex flex-col gap-1 text-xs text-foreground-light">
+          <p data-block="sql-rules">
+            {tab.mode === 'query'
+              ? t('sql.mode.queryHint', { count: formatCount(rowLimit) })
+              : t('sql.mode.draftHint')}
+          </p>
+          {prod ? (
+            <p data-production-cue="true">
+              {tab.mode === 'query' ? t('sql.production.query') : t('sql.production.draft')}
+            </p>
+          ) : null}
+          {tab.mode === 'query' && !canRead ? (
+            <p className="text-foreground" data-read-not-permitted="true">
+              {t('sql.read.notPermitted', { tier: target.tier })}
+            </p>
+          ) : null}
+          {tab.mode === 'query' &&
+          !hasSelection &&
+          classView.state === 'ready' &&
+          classView.value.status === 'parsed' &&
+          classView.value.statements.length > 1 ? (
+            <p className="text-foreground" data-multi-statement-hint="true">
+              {t('sql.run.multiHint', { count: classView.value.statements.length })}
+            </p>
+          ) : null}
+          <HiddenNote tab={tab} />
+        </div>
         {tab.mode === 'query' ? (
           <>
             {liveVerdict?.kind === 'write' && run.kind !== 'blocked' ? (
@@ -800,6 +790,21 @@ export function SqlBody(props: {
           </>
         )}
       </div>
+      <SidePanel
+        canRead={canRead}
+        path={route.path}
+        projectId={target.projectId}
+        onOpenText={(sql, origin) => openTab(newTab('query', normalizeBreaks(sql), origin))}
+        onOpenSaved={(saved) =>
+          openTab(newTab('query', normalizeBreaks(saved.sql), 'saved', savedRefOf(saved)))
+        }
+        onOpenTemplate={(template: SqlTemplate) =>
+          openTab(newTab(template.mode, normalizeBreaks(template.sql), 'template'))
+        }
+        onSavedChanged={(change) =>
+          setTabs((current) => applySavedChange(current, change.before, change.after))
+        }
+      />
       {saveOpen ? (
         <SaveDialog
           open={saveOpen}
@@ -844,8 +849,9 @@ function ModeButton(props: {
   const selected = props.current === props.mode
   return (
     <Button
-      variant={selected ? 'default' : 'text'}
+      variant="text"
       size="tiny"
+      className={selected ? 'bg-surface-300' : 'text-foreground-light'}
       aria-pressed={selected}
       onClick={() => props.onSelect(props.mode)}
     >
@@ -854,103 +860,15 @@ function ModeButton(props: {
   )
 }
 
-/** The first line of a tab's text as its title (untrusted text, shown marked). */
-function tabTitle(tab: SqlTab): string {
-  if (tab.saved !== undefined) return tab.saved.name
-  const first = tab.sql
-    .split('\n')
-    .find((line) => line.trim().length > 0)
-    ?.trim()
-  return first === undefined || first.length === 0
-    ? tab.mode === 'query'
-      ? t('sql.tabs.newQuery')
-      : t('sql.tabs.newDraft')
-    : first
-}
-
-/**
- * A tab's title inside its button: cut at 28 code points and marked like any
- * untrusted text (hidden and direction characters by code point), with no
- * control of its own, because a button may not hold another one.
- */
-function TabTitle(props: { readonly text: string }): ReactNode {
-  const cut = takeCodePoints(props.text, TAB_TITLE_MAX)
+/** Characters a person cannot see. The note of a text that was opened from elsewhere says it itself. */
+function HiddenNote(props: { readonly tab: SqlTab }): ReactNode {
+  const { sql, origin } = props.tab
+  const hidden = useMemo(() => hiddenCharacterCount(sql), [sql])
+  if (origin !== 'new' || hidden === 0) return null
   return (
-    <span className="min-w-0 truncate">
-      <MarkedCode text={cut.head} className="bg-transparent p-0 font-sans text-xs" />
-      {cut.truncated ? <span aria-hidden="true">…</span> : null}
-    </span>
-  )
-}
-
-function TabStrip(props: {
-  readonly tabs: TabsState
-  readonly onSelect: (id: string) => void
-  readonly onClose: (id: string) => void
-  readonly onNew: () => void
-  /** The actions of the saved query of the selected tab (its owner only). */
-  readonly onRename: () => void
-  readonly onVisibility: (saved: SavedRef, visibility: SavedRef['visibility']) => void
-  readonly onCopy: () => void
-}): ReactNode {
-  return (
-    <nav
-      aria-label={t('sql.tabs.label')}
-      className="flex min-w-0 items-center gap-2 border-b border-default pb-2"
-    >
-      <ul className="m-0 flex min-w-0 list-none items-center gap-1 overflow-x-auto p-0">
-        {props.tabs.tabs.map((tab, index) => {
-          const selected = tab.id === props.tabs.active
-          return (
-            <li
-              key={tab.id}
-              className="flex shrink-0 items-center rounded-md border border-default data-[selected=true]:bg-surface-200"
-              data-selected={selected}
-              data-origin={tab.origin}
-            >
-              <Button
-                variant="text"
-                size="tiny"
-                aria-current={selected ? 'true' : undefined}
-                onClick={() => props.onSelect(tab.id)}
-                className="max-w-[14rem]"
-              >
-                <span className="sr-only">
-                  {t('sql.tabs.position', {
-                    n: index + 1,
-                    mode: tab.mode === 'query' ? t('sql.mode.query') : t('sql.mode.draft'),
-                  })}
-                </span>
-                <TabTitle text={tabTitle(tab)} />
-              </Button>
-              {selected && tab.saved?.owned === true ? (
-                <SavedMenu
-                  iconOnly
-                  label={t('sql.tabs.savedMenu', { n: index + 1 })}
-                  visibility={tab.saved.visibility}
-                  onRename={props.onRename}
-                  onVisibility={(visibility) => {
-                    if (tab.saved !== undefined) props.onVisibility(tab.saved, visibility)
-                  }}
-                  onCopy={props.onCopy}
-                />
-              ) : null}
-              <Button
-                variant="text"
-                size="tiny"
-                aria-label={t('sql.tabs.close', { n: index + 1 })}
-                onClick={() => props.onClose(tab.id)}
-              >
-                <span aria-hidden="true">×</span>
-              </Button>
-            </li>
-          )
-        })}
-      </ul>
-      <Button variant="outline" size="tiny" onClick={props.onNew}>
-        {t('sql.tabs.new')}
-      </Button>
-    </nav>
+    <p className="text-foreground" data-hidden-count={hidden}>
+      {t('sql.link.hidden', { count: hidden })}
+    </p>
   )
 }
 

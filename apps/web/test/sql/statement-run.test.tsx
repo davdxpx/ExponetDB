@@ -148,7 +148,7 @@ describe('running one statement of several', () => {
     await ready(area, 3)
     select(area, THREE.indexOf('SELECT 3'), THREE.indexOf('SELECT 3'))
     await userEvent.click(screen.getByRole('button', { name: 'Explain' }))
-    await screen.findByText('Total cost')
+    await screen.findByText('A light read.')
     expect(bodyOf<RunBody>(w.calls('POST', '/explain')[0])?.sql).toBe('SELECT 3')
     expect(screen.getByText(/Sent statement 3 of 3/)).toBeInTheDocument()
   })

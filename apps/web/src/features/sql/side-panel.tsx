@@ -2,6 +2,7 @@ import type { QueryHistoryEntry, SavedQuery } from '@exponetdb/sdk/operations'
 import { Button, Tabs, TabsContent, TabsList, TabsTrigger } from '@exponetdb/ui'
 import {
   ConfirmDialog,
+  EmptyState,
   formatCount,
   ObservedTime,
   type Readable,
@@ -60,6 +61,10 @@ function usePaged<T>(
     more: () => void query.fetchNextPage(),
   }
 }
+
+/** One frame around a list, its entries parted by lines. */
+const LIST =
+  'm-0 flex list-none flex-col divide-y divide-default overflow-hidden rounded-lg border border-default bg-surface-100 p-0'
 
 type SideTab = 'saved' | 'history' | 'templates'
 
@@ -143,10 +148,19 @@ function HistoryList(props: {
         onRefresh={read.refetch}
         busy={read.busy}
         headingLevel={3}
-        empty={{ isEmpty: (value) => value.items.length === 0 }}
+        empty={{
+          isEmpty: (value) => value.items.length === 0,
+          content: (
+            <EmptyState
+              className="px-3 py-6"
+              title={t('sql.history.emptyTitle')}
+              description={t('sql.history.empty')}
+            />
+          ),
+        }}
         ready={(value) => (
           <div className="flex flex-col gap-2">
-            <ul className="m-0 flex list-none flex-col gap-2 p-0">
+            <ul className={LIST}>
               {value.items.map((entry) => (
                 <HistoryItem key={entry.queryId} entry={entry} onOpen={props.onOpen} />
               ))}
@@ -178,10 +192,7 @@ function HistoryItem(props: {
     t('sql.history.client', { client: entry.client, caller: entry.callerClass }),
   ].filter((fact): fact is string => fact !== null)
   return (
-    <li
-      className="flex flex-col gap-1 rounded-md border border-default p-2 text-sm"
-      data-history={entry.queryId}
-    >
+    <li className="flex flex-col gap-1.5 p-3 text-sm" data-history={entry.queryId}>
       <div className="flex flex-wrap items-center gap-x-2 text-xs text-foreground-light">
         <ObservedTime observedAt={entry.occurredAt} />
         <span>{facts.join(' · ')}</span>
@@ -221,10 +232,19 @@ function SavedList(props: {
         onRefresh={read.refetch}
         busy={read.busy}
         headingLevel={3}
-        empty={{ isEmpty: (value) => value.items.length === 0 }}
+        empty={{
+          isEmpty: (value) => value.items.length === 0,
+          content: (
+            <EmptyState
+              className="px-3 py-6"
+              title={t('sql.saved.emptyTitle')}
+              description={t('sql.saved.empty')}
+            />
+          ),
+        }}
         ready={(value) => (
           <div className="flex flex-col gap-2">
-            <ul className="m-0 flex list-none flex-col gap-2 p-0">
+            <ul className={LIST}>
               {value.items.map((saved) => (
                 <SavedItem
                   key={saved.id}
@@ -320,10 +340,7 @@ function SavedItem(props: {
     }
   }
   return (
-    <li
-      className="flex flex-col gap-1 rounded-md border border-default p-2 text-sm"
-      data-saved={saved.id}
-    >
+    <li className="flex flex-col gap-1.5 p-3 text-sm" data-saved={saved.id}>
       <span id={nameId}>
         <UntrustedName
           name={saved.name}
@@ -443,7 +460,7 @@ function TemplateGroup(props: {
       <h3 id={headingId} className="m-0 text-xs font-medium">
         {props.heading}
       </h3>
-      <ul className="m-0 flex list-none flex-col gap-2 p-0">
+      <ul className={LIST}>
         {props.templates.map((template) => (
           <TemplateItem key={template.id} template={template} onOpen={props.onOpen} />
         ))}
@@ -458,26 +475,23 @@ function TemplateItem(props: {
 }): ReactNode {
   const { template } = props
   const titleId = useId()
+  const descriptionId = useId()
   return (
-    <li
-      className="flex flex-col gap-1 rounded-md border border-default p-2 text-sm"
-      data-template={template.id}
-      data-template-mode={template.mode}
-    >
-      <span id={titleId} className="font-medium">
-        {t(template.titleKey)}
-      </span>
-      <p className="m-0 text-xs text-foreground-light">{t(template.descriptionKey)}</p>
-      <div>
-        <Button
-          variant="outline"
-          size="tiny"
-          aria-describedby={titleId}
-          onClick={() => props.onOpen(template)}
-        >
-          {t('sql.templates.open')}
-        </Button>
-      </div>
+    <li data-template={template.id} data-template-mode={template.mode}>
+      <button
+        type="button"
+        aria-labelledby={titleId}
+        aria-describedby={descriptionId}
+        onClick={() => props.onOpen(template)}
+        className="flex w-full cursor-pointer flex-col gap-0.5 px-3 py-2 text-left hover:bg-surface-200 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-foreground"
+      >
+        <span id={titleId} className="text-sm font-medium">
+          {t(template.titleKey)}
+        </span>
+        <span id={descriptionId} className="text-xs text-foreground-light">
+          {t(template.descriptionKey)}
+        </span>
+      </button>
     </li>
   )
 }
