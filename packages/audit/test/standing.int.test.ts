@@ -25,7 +25,12 @@ let db: MigratedTestDatabase
 let worker: ControlStore
 let serve: ControlStore
 
+/**
+ * The database's time, as a check takes it: a `Date`, so cut to milliseconds. Whatever was written
+ * before the call is a full millisecond older, and so is before this time also after the cut.
+ */
 const now = async () => {
+  await worker.query('test.wait', 'SELECT pg_sleep(0.001)')
   const { rows } = await worker.query('test.now', 'SELECT clock_timestamp() AS now')
   return rows[0]?.date('now') ?? new Date(Number.NaN)
 }
@@ -87,6 +92,7 @@ describe('a break found by a worker check', () => {
       foundAt,
       confirmedAt: foundAt,
     })
+    await now()
     expect(await chain('full', 'sequence_gap')).toEqual(foundAt)
     const [again] = await standingBreaks(serve)
     expect(again).toMatchObject({ reason: 'sequence_gap', foundAt })
@@ -216,6 +222,25 @@ describe('a break found by a worker check', () => {
     expect(await standing()).toHaveLength(2)
   })
 
+  it('found in the millisecond a passing check started is never settled by that check', async () => {
+    const at = (time: string) =>
+      db.asSuperuser((c) =>
+        c.query('UPDATE control.maintenance_tasks SET last_finished_at = $1::timestamptz', [time]),
+      )
+    const started = async (time: string) => {
+      const { rows } = await worker.query('test.started', 'SELECT $1::timestamptz AS at', [time])
+      return rows[0]?.date('at') ?? new Date(Number.NaN)
+    }
+    await chain('full', 'hash_mismatch')
+    // The start loses its microseconds. Rounded up, it would settle what was found after it.
+    await at('2026-12-24T12:00:00.123950Z')
+    expect(await settleChainBreaks(worker, 9, await started('2026-12-24T12:00:00.123900Z'))).toBe(0)
+    // Found just before the start it stays too: too long is safe, and the next check settles it.
+    await at('2026-12-24T12:00:00.123400Z')
+    expect(await settleChainBreaks(worker, 9, await started('2026-12-24T12:00:00.123900Z'))).toBe(0)
+    expect(await settleChainBreaks(worker, 9, await started('2026-12-24T12:00:00.124000Z'))).toBe(1)
+  })
+
   it('names the first stored checkpoint that disagrees with its event', async () => {
     const set = (hash: string) =>
       db.asSuperuser(async (c) => {
@@ -260,6 +285,8 @@ describe('a break found by a worker check', () => {
     await registerTasks(worker, ['audit.verify_full'])
     await claimDueTask(worker, owner, ['audit.verify_full'], 300)
     const since = await now()
+    // A run that starts in the same millisecond counts as before it.
+    await now()
     // Asked during a run that started before: its end sets the next run, so asking again helps.
     await makeTaskDue(worker, 'audit.verify_full', since)
     await finishTask(worker, 'audit.verify_full', owner, 'succeeded', null, 3600)
