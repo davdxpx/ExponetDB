@@ -171,7 +171,7 @@ exit codes are in [`README.md`](./README.md).
 | [`backup overview`](#backup-overview) | remote | read | Backup protection of every cluster you may read: state, measured RPO, last physical backup checked and drills. |
 | [`backup list`](#backup-list) | remote | read | A cluster’s backups from the catalog mirror, with its protection, repositories and WAL coverage. |
 | [`backup repositories`](#backup-repositories) | remote | read | The backup repositories of a cluster: ownership, lock capability, engine advisory and reconciliation. |
-| [`backup policy show`](#backup-policy-show) | remote | read | The active backup policy of a cluster: schedules, retention, objectives, drill cadence. |
+| [`backup policy show`](#backup-policy-show) | remote | read | The active backup policy of a cluster: objectives, drill cadence, and the noted backup times and retention. |
 | [`backup runs`](#backup-runs) | remote | read | Engine runs of a cluster: backups, verifies, expiry, restores and discards. |
 | [`backup adopt`](#backup-adopt) | remote | plan | Plan adopting an existing backup repository for read-only observation (nothing changes on the host or in the bucket). |
 | [`backup ownership`](#backup-ownership) | remote | plan | Plan what ExponetDB may do with an adopted repository (adopted_runs: start runs with the host configuration). |
@@ -3128,7 +3128,9 @@ Runs: against the server; effect: read; action: `backup.repository.list`; scopes
 
 ### backup policy show
 
-The active backup policy of a cluster: schedules, retention, objectives, drill cadence.
+The active backup policy of a cluster: objectives, drill cadence, and the noted backup times and retention.
+
+ExponetDB never starts or deletes a backup by itself: timers on the database server must do that, and a person sets them up there. The schedules, the retention and the archive timeout of a policy are notes and change nothing.
 
 ```text
 exponetdb backup policy show <cluster>
@@ -3284,7 +3286,7 @@ exponetdb backup record-check bkr_01J… --subject deletion_lock --outcome passe
 
 Plan a new revision of a cluster’s backup policy (high: a person applies it with a fresh re-authentication).
 
-The file holds schedules (kind, repository, five-field UTC cron, enabled), retention, the archive timeout, the RPO and RTO objectives, the drill cadence and the size floor.
+The file holds schedules (kind, repository, five-field UTC cron, enabled), retention, the archive timeout, the RPO and RTO objectives, the drill cadence and the size floor. ExponetDB never starts or deletes a backup by itself: timers on the database server must do that, and a person sets them up there. The schedules, the retention and the archive timeout of a policy are notes and change nothing.
 
 ```text
 exponetdb backup policy set <cluster> [flags]
