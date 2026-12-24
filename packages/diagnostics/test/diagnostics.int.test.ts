@@ -815,6 +815,24 @@ describe('health sampler', () => {
   }, 240_000)
 
   describe('a database with a connection limit of its own', () => {
+    // The turn on the shared server can take over a minute (`withQuietServer`), which is why each
+    // test has 240 s: that is the suites' wait, not the sampler's. The samples have a limit of their
+    // own, so one that hangs fails here with its own message and is not taken for a busy server.
+    const SAMPLES_MS = 15_000
+    const inTime = async <T>(samples: Promise<T>): Promise<T> => {
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const late = new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(
+          () => reject(new Error(`the samples took longer than ${SAMPLES_MS} ms`)),
+          SAMPLES_MS,
+        )
+      })
+      try {
+        return await Promise.race([samples, late])
+      } finally {
+        clearTimeout(timer)
+      }
+    }
     const sampleWith = async (
       limit: number,
       held: number,
@@ -837,8 +855,10 @@ describe('health sampler', () => {
       await runAsSuperuser(pg17, 'postgres', [`ALTER DATABASE ${name} CONNECTION LIMIT ${limit}`])
       try {
         return await withQuietServer(pg17, () =>
-          Promise.all(
-            Array.from({ length: samples }, () => sampleTarget(healthDeps({ connector }), t)),
+          inTime(
+            Promise.all(
+              Array.from({ length: samples }, () => sampleTarget(healthDeps({ connector }), t)),
+            ),
           ),
         )
       } finally {
@@ -858,7 +878,7 @@ describe('health sampler', () => {
           values: { clientBackends: 3, usableSlots: 4, databaseLimit: true },
         }),
       )
-    }, 60_000)
+    }, 240_000)
 
     it('names it also when both sessions took the last place from each other', async () => {
       const refusal = () =>
@@ -869,25 +889,25 @@ describe('health sampler', () => {
       })
       expect(o?.result.state).toBe('unreachable')
       expect(names(o)).toContain('connections_high')
-    }, 60_000)
+    }, 240_000)
 
     it('reads as unreachable when others hold every connection', async () => {
       const [o] = await sampleWith(4, 4, 1)
       expect(o?.result.state).toBe('unreachable')
       expect(names(o)).not.toContain('connections_high')
-    }, 60_000)
+    }, 240_000)
 
     it('stays healthy when others leave two', async () => {
       const [o] = await sampleWith(4, 2, 1)
       expect([o?.result.state, names(o)]).toEqual(['healthy', []])
-    }, 60_000)
+    }, 240_000)
 
     it("never takes ExponetDB's own sessions for a full database, six samples at once", async () => {
       const all = await sampleWith(6, 0, 6)
       expect(all.map((o) => [o?.result.state, names(o)])).toEqual(
         Array.from({ length: 6 }, () => ['healthy', []]),
       )
-    }, 60_000)
+    }, 240_000)
   })
 
   it('never shows a target as healthy when a pooler path passes SELECT 1 but hangs parameterized queries', async () => {
