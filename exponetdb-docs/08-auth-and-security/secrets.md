@@ -216,11 +216,12 @@ naming the key id. Therefore:
   recorded in the deployment records.
 - **If every copy is gone** (RB-14): keep the old Control Store read-only for its
   audit and history; set up a new installation (new keyring, `control-store
-  migrate`, owner enrollment), register the servers and clusters again, submit
-  new credentials for the ExponetDB roles (set by a person on each cluster),
-  enroll the nodes again, and adopt each target's ledger (registration finds the
-  `exponetdb` schema; the ledger in the target is the truth). Nothing on the
-  targets is lost: their ledgers live in the targets.
+  migrate`, owner enrollment). Nothing on the targets is lost: applications go
+  on, and the ledgers live in the targets. **[OBSERVED]** (2026-12-24, corrects what
+  this step promised) The new installation cannot take them over: they carry the
+  identity marker of the old one, and `target.register` refuses them
+  (`foreign_installation`), changing nothing. No command hands a database over to
+  another installation. **[PLANNED]**
 
 ## 6. Future
 
