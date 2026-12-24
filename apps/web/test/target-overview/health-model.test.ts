@@ -171,7 +171,10 @@ describe('the rest of the history model', () => {
 
 describe('the migration matrix', () => {
   it('orders the columns by evidence rank and marks the page target', () => {
-    const columns = matrixColumns(streamFixture(), 'shop/platform/staging')
+    // Ranks that contradict the server's order: the order it sends holds.
+    const read = streamFixture()
+    const environments = read.environments.map((e) => ({ ...e, rank: 10 - e.rank }))
+    const columns = matrixColumns({ ...read, environments }, 'shop/platform/staging')
     expect(columns.map((c) => c.slug)).toEqual(['development', 'staging', 'production'])
     expect(columns.filter((c) => c.current).map((c) => c.slug)).toEqual(['staging'])
     expect(columns.find((c) => c.slug === 'production')?.mirrorObservedAt).toBeNull()
