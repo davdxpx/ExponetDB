@@ -27,6 +27,7 @@ const stream = (bundles: readonly (readonly [string, Record<string, string>])[])
   baselines: [],
   environments: [],
   bundleCount: bundles.length,
+  truncated: false,
   bundles: bundles.map(([name, states], index) => ({
     migrationId: `${MIGRATION}${index}`,
     name,
@@ -35,6 +36,12 @@ const stream = (bundles: readonly (readonly [string, Record<string, string>])[])
     dependsOn: [],
     states: Object.entries(states).map(([environment, state]) => ({ environment, state })),
   })),
+})
+
+/** An environment whose ledger holds rows that are no bundle of the stream. */
+const outside = (entriesOutsideStream: number, baselineId: string) => ({
+  slug: 'staging',
+  mirror: { entriesOutsideStream, baselineId },
 })
 
 const page = (items: readonly unknown[], nextCursor: string | null = null) => ({
@@ -134,7 +141,7 @@ describe('the search over everything', () => {
       ['Servers, clusters and agents', /orders host.*Server/],
       ['Servers, clusters and agents', /orders host.*Node agent/],
       ['Migrations', /add-orders-index/],
-      ['Connected applications', /Orders assistant/],
+      ['OAuth clients', /Orders assistant/],
       ['People and service accounts', /Ada Orders/],
       ['Open findings', /no index on customer_id/],
     ] as const) {
@@ -303,6 +310,21 @@ describe('the migrations it finds', () => {
     expect(await within(again.dialog).findByRole('alert')).toHaveTextContent(
       'Could not be searched: Migrations. A match may exist there.',
     )
+  })
+
+  it.each([
+    ['more bundles than one answer lists', { truncated: true }, true],
+    ['imported entries it only counts', { environments: [outside(2, 'baseline:start')] }, true],
+    ['the baseline alone', { environments: [outside(1, 'baseline:start')] }, false],
+  ])('says whether migrations are missing for %s', async (_case, over, said) => {
+    const world = fleet()
+    world.answers.set(STREAM, () => ({ ...stream([]), ...over }))
+    const { dialog } = await open(world, 'invoices')
+    const note = /Only part could be read of: Migrations\. A match may be missing\./
+    expect(
+      await within(dialog).findByText(said ? note : 'Nothing matches your search.'),
+    ).toBeInTheDocument()
+    if (!said) expect(dialog).not.toHaveTextContent(note)
   })
 
   it('does not ask for the migrations of a project it may read in one database only', async () => {

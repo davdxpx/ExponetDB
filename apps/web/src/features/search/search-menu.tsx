@@ -218,6 +218,7 @@ function Results({ result }: { readonly result: SearchResult }): ReactNode {
             icon={Cable}
             name={app.name}
             detail={app.clientId}
+            badge={app.state === 'active' ? undefined : t('search.inactive')}
           />
         ))}
       </Group>

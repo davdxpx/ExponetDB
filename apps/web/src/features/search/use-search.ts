@@ -1,4 +1,4 @@
-import type { TargetSummary } from '@exponetdb/sdk/operations'
+import type { MigrationStream, TargetSummary } from '@exponetdb/sdk/operations'
 import { useQueries, useQuery } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
 import type { ApiClient, ResponseOf } from '../../lib/api/client.ts'
@@ -146,6 +146,18 @@ function streamQuery(client: ApiClient, projectId: string, enabled: boolean) {
     staleTime: FRESH_MS,
     retry: false,
   }
+}
+
+/** Whether a stream leaves migrations out: more than one answer lists, or some it only counts. */
+function partial(stream: MigrationStream): boolean {
+  return (
+    stream.truncated ||
+    stream.environments.some(
+      // The baseline itself is one row outside the stream; it is no migration.
+      ({ mirror }) =>
+        mirror !== null && mirror.entriesOutsideStream > (mirror.baselineId === null ? 0 : 1),
+    )
+  )
 }
 
 function findingsQuery(client: ApiClient) {
@@ -319,7 +331,9 @@ export function useSearch(typed: string, me: Me, first: readonly string[]): Sear
               data: streamReads.every((read) => read.data !== undefined) ? streamReads : undefined,
               isError: streamReads.some((read) => read.isError),
             },
-            cut: streams.skipped > 0,
+            cut:
+              streams.skipped > 0 ||
+              streamReads.some(({ data }) => data !== undefined && partial(data)),
           },
         ]),
     ...objectReads.map(({ route, read }) => ({
@@ -440,7 +454,11 @@ export function useSearch(typed: string, me: Me, first: readonly string[]): Sear
     skipped: main === undefined ? 0 : plan.skipped,
     suspended: main === undefined ? 0 : plan.suspended,
     short:
-      id === undefined && term !== '' && (!lists || (main === undefined && readable.length > 0)),
+      id === undefined &&
+      term !== '' &&
+      (!lists ||
+        (main === undefined && readable.length > 0) ||
+        (term.length < SCHEMA_MIN && withStream.length > 0)),
     guessed:
       main !== undefined &&
       searched.length > 0 &&

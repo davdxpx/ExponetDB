@@ -219,19 +219,24 @@ export interface MigrationHit {
   readonly score: number
 }
 
-/** States without a row in the history of the database: the migration is not there to be shown. */
-const NOT_IN_HISTORY: readonly string[] = ['not_applied', 'unknown']
+/** The states of a migration that its row in the history of a database shows. */
+const IN_HISTORY: readonly string[] = ['applied', 'verified', 'failed', 'reverted']
 
 /**
  * The migrations of a project that fit, by name or id. A hit opens the history of the nearest
- * database that has it, else the list of what is not applied there yet.
+ * database that has it, else the list of what is not applied yet. An environment named in the
+ * search is the one it opens. A database whose record differs or is missing comes last: there the
+ * page may not show the migration.
  */
 export function migrationHits(
   term: string,
   { routes }: SearchedProject,
   stream: MigrationStream,
 ): readonly MigrationHit[] {
-  const [nearest] = routes
+  const words = wordsOf(term)
+  const named = routes.filter((route) => words.includes(route.environment))
+  const places = named.length > 0 ? named : routes
+  const [nearest] = places
   if (nearest === undefined) return []
   return stream.bundles.flatMap((bundle) => {
     const score = scoreOf(term, bundle.name, [
@@ -241,21 +246,27 @@ export function migrationHits(
     if (score === undefined) return []
     // The words are all the name of a place: every migration of it would fit.
     const own = [bundle.name.toLowerCase(), bundle.migrationId.toLowerCase()]
-    if (!wordsOf(term).some((word) => own.some((text) => text.includes(word)))) return []
-    const has = routes.find((route) =>
-      bundle.states.some(
-        (cell) => cell.environment === route.environment && !NOT_IN_HISTORY.includes(cell.state),
-      ),
-    )
+    if (!words.some((word) => own.some((text) => text.includes(word)))) return []
+    const inState = (states: readonly string[]) =>
+      places.find((place) =>
+        bundle.states.some(
+          (cell) => cell.environment === place.environment && states.includes(cell.state),
+        ),
+      )
+    const has = inState(IN_HISTORY)
+    const pending = has === undefined ? inState(['not_applied']) : undefined
+    const differs = pending === undefined ? inState(['divergent']) : undefined
+    const history = has ?? differs
+    const route = history ?? pending ?? nearest
     return [
       {
         id: bundle.migrationId,
         name: bundle.name,
-        route: has ?? nearest,
+        route,
         href: targetHref(
-          has ?? nearest,
+          route,
           `/migrations${stringifySearch(
-            has === undefined ? { view: 'pending' } : { q: bundle.migrationId },
+            history === undefined ? { view: 'pending' } : { q: bundle.migrationId },
           )}`,
         ),
         score,

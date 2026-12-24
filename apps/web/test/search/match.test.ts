@@ -251,4 +251,36 @@ describe('the migrations that fit', () => {
     expect(found('staging')).toEqual([])
     expect(found('orders missing')).toEqual([])
   })
+
+  it('opens the database that shows it, or the environment that was named', () => {
+    const places = ['production', 'staging'].map((environment) => ({
+      ...route,
+      environment,
+      path: `shop/app/${environment}`,
+    }))
+    const opened = (term: string, production: string, staging: string) => {
+      const [hit] = migrationHits(term, { id: 'prj_1', routes: places }, {
+        bundles: [
+          {
+            migrationId: id,
+            name: 'add-orders-index',
+            states: [
+              { environment: 'production', state: production },
+              { environment: 'staging', state: staging },
+            ],
+          },
+        ],
+      } as unknown as MigrationStream)
+      return hit?.href.replace('/t/shop/app/', '').replace(id, 'ID')
+    }
+    expect(opened('orders', 'verified', 'verified')).toBe('production/migrations?q=ID')
+    expect(opened('orders', 'not_applied', 'verified')).toBe('staging/migrations?q=ID')
+    // A record that differs may be a row that is gone from the database.
+    expect(opened('orders', 'divergent', 'verified')).toBe('staging/migrations?q=ID')
+    expect(opened('orders', 'divergent', 'unknown')).toBe('production/migrations?q=ID')
+    expect(opened('orders', 'unknown', 'not_applied')).toBe('staging/migrations?view=pending')
+    expect(opened('production orders', 'not_applied', 'verified')).toBe(
+      'production/migrations?view=pending',
+    )
+  })
 })
