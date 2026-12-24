@@ -23,7 +23,6 @@ import {
   human,
   newPlan,
   serveActor,
-  sleep,
   stores,
   syntheticKind,
   target,
@@ -268,8 +267,13 @@ describe('the worker loop', () => {
     const gate = new Promise<void>((resolve) => {
       release = resolve
     })
+    let entered: () => void = () => undefined
+    const started = new Promise<void>((resolve) => {
+      entered = resolve
+    })
     const slow = syntheticKind('synthetic.slow', {
       execute: async () => {
+        entered()
         await gate
         return 'applied'
       },
@@ -278,7 +282,8 @@ describe('the worker loop', () => {
     const first = await queue(slow, [`target:${tgt}:maintenance`])
     const waiting = await queue(second, [`target:${tgt}:schema`])
     const running = run(slow)
-    await sleep(200)
+    // Only a started operation holds its domain; a fixed wait is too short on a busy machine.
+    await started
     const blocked = await run(second)
     expect(blocked).toEqual({ status: 'waiting', operationId: waiting, blockingOperationId: first })
     expect((await readOperation(as('exdb_worker'), waiting))?.state).toBe('queued')
@@ -490,15 +495,21 @@ describe('a recovery operation closes the needs_attention operation that holds i
     const gate = new Promise<void>((resolve) => {
       release = resolve
     })
+    let entered: () => void = () => undefined
+    const started = new Promise<void>((resolve) => {
+      entered = resolve
+    })
     const holder = syntheticKind('synthetic.holder', {
       execute: async () => {
+        entered()
         await gate
         return 'applied'
       },
     })
     const holding = await queue(holder, [`target:${other}:schema`])
     const running = run(holder)
-    await sleep(200)
+    // Only a started operation holds its domain; a fixed wait is too short on a busy machine.
+    await started
     const waitKind = syntheticKind('synthetic.fixwait')
     const waiting = await queue(
       waitKind,
@@ -792,6 +803,32 @@ describe('an unknown outcome is reconciled again later', () => {
       operation: { operationId: id, state: 'failed', applyOutcome: 'not_applied' },
     })
     expect(await heldLocks(as('exdb_worker'), id)).toEqual([])
+  })
+
+  it('names the reason of the latest look while the outcome stays unknown', async () => {
+    const reasons = ['no_answer', 'agent_return_failed']
+    const kind = syntheticKind('synthetic.latereason', {
+      execute: async () => 'unknown',
+      reconcile: async () => ({ outcome: 'unknown', reason: reasons.shift() ?? 'none' }),
+    })
+    const id = await queue(kind, [`target:${target()}:schema`])
+    const shown = async () => {
+      const { rows } = await db.asSuperuser((c) =>
+        c.query(
+          `SELECT detail->>'errorCode' AS code, detail->>'reason' AS reason
+             FROM operations.operation_events
+            WHERE operation_id = $1 AND detail ? 'errorCode' ORDER BY event_id DESC LIMIT 1`,
+          [id],
+        ),
+      )
+      return rows[0]
+    }
+    await run(kind)
+    expect(await shown()).toEqual({ code: 'OUTCOME_UNKNOWN', reason: 'no_answer' })
+    await age(id, 310)
+    await run(kind)
+    expect(await shown()).toEqual({ code: 'OUTCOME_UNKNOWN', reason: 'agent_return_failed' })
+    expect(await readOperation(as('exdb_worker'), id)).toMatchObject({ state: 'needs_attention' })
   })
 
   it('keeps needing attention, unleased, while the outcome stays unknown, and backs off', async () => {

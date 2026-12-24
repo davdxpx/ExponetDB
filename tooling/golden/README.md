@@ -40,6 +40,7 @@ implementation.
 | `node-enrollment.json` | enrollment token `exdbt1`, redeem and bind keys, enrollment and renewal proofs (Wave 5) | [`protocol.md` §7.3, §7.4](../../exponetdb-docs/07-node-agent/protocol.md#73-enrollment-token-exdbt1) |
 | `node-result.json` | node result signature `nr1` (Wave 5) | [`protocol.md` §7.5](../../exponetdb-docs/07-node-agent/protocol.md#75-node-result-signature-nr1) |
 | `agent-release.json` | node agent release manifest and signature `ar1` | [`protocol.md` §7.7](../../exponetdb-docs/07-node-agent/protocol.md#77-release-manifest-and-signature-ar1) |
+| `node-files.json` | JSON members of the files the node agent reads strictly, per format version; checked by `agent/node/packaging/manifest` only | [ADR-0042 §6](../../exponetdb-docs/01-architecture/adr/0042-agent-updates-through-exponetdb.md) |
 | `node-sealed.json` | sealed value `ns1` (HPKE base mode, Wave 5) | [`protocol.md` §7.6](../../exponetdb-docs/07-node-agent/protocol.md#76-sealed-value-ns1) |
 
 ## How the expected values were derived

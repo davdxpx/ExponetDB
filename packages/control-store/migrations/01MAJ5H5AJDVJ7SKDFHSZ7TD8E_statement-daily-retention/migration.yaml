@@ -1,0 +1,21 @@
+schema: exponetdb.migration/v1
+id: 01MAJ5H5AJDVJ7SKDFHSZ7TD8E
+name: statement-daily-retention
+description: |
+  The daily aggregates of statements are kept 400 days (data-retention.md §1),
+  but nothing removed them: the trigger statement_daily_no_delete refused every
+  delete. It now refuses a delete of a day of the last 90 days only, the lower
+  bound of the retention, and two new triggers refuse to move a row to another
+  day and to truncate the table. Neither the worker nor serve may delete from
+  the table: the worker calls observation.prune_statement_daily, which deletes at most the
+  given number of expired rows and skips a row another transaction holds.
+  Additive: the trigger keeps its name and no frozen bundle changes.
+dependsOn:
+  - 01MAJ5FAQJM8GBDVYMZYF86400
+execution:
+  transactional: true
+compatibility:
+  declared: additive
+verification:
+  expectations: auto
+  runtimeChecks: verify.sql

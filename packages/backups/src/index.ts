@@ -1,6 +1,7 @@
 export * from './activation.ts'
 export * from './auto-refresh.ts'
 export * from './census.ts'
+export * from './checks.ts'
 export * from './cron.ts'
 export * from './dependencies.ts'
 export * from './errors.ts'

@@ -346,6 +346,8 @@ export function handOverMode(managementMode: string): HandOverMode {
 export const STAGED_WAIT_MS = 86_400_000
 /** The worker's credential round (the task `registry.credentials.verify`). */
 export const CREDENTIAL_ROUND_MS = 30_000
+/** How often the worker looks for new first passwords (the task `registry.credentials.verify_new`). */
+export const NEW_CREDENTIAL_ROUND_MS = 5_000
 /** A staged hand-over is tried at every round this long after its submission… */
 export const STAGED_FAST_MS = 10 * 60_000
 /** …and then once in each window of this length. */
@@ -405,6 +407,49 @@ export async function verifyPendingCredentials(
     // One credential that cannot be decided never holds up the others
     // (correction review): it stays pending and is reported with its error.
     try {
+      out.push(await verifyOne(deps, credential))
+    } catch (error) {
+      out.push({ credentialId: credential.credentialId, state: 'error', error })
+    }
+  }
+  return out
+}
+
+/**
+ * The first login with a role's first password within seconds, for the person who entered it:
+ * every pending credential of the last round's length that is not in `tried` (the memory of this
+ * process, kept to that age). One login each; whatever stays pending is the round's. A refused
+ * one fails for good here as it does there. (Two workers at the same moment, or a refusal that
+ * could not be recorded, cost one more login.) A password handed over by hand for a node-managed
+ * cluster counts as a first one: it is not staged, even while another version is active.
+ *
+ * Two kinds are left to the round, which alone sets how often a refused password is tried: a
+ * staged rotation (the cluster is expected to refuse it until the person changes it there) and a
+ * credential another owner decides. The age is the database's, which wrote `submitted_at`.
+ */
+export async function verifyNewCredentials(
+  deps: VerificationTaskDeps,
+  tried: Set<string>,
+  limit = 20,
+): Promise<{ readonly credentialId: string; readonly state: string; readonly error?: unknown }[]> {
+  const { rows } = await deps.store.query(
+    'registry.credentials.new',
+    `SELECT ${CREDENTIAL_COLUMNS} FROM registry.credentials c
+      WHERE c.state = 'pending'
+        AND c.submitted_at > clock_timestamp() - make_interval(secs => $1)
+      ORDER BY c.submitted_at LIMIT $2`,
+    [(deps.roundMs ?? CREDENTIAL_ROUND_MS) / 1000, Math.min(Math.max(1, limit), 200)],
+  )
+  const recent = rows.map(credentialFrom)
+  const ids = new Set(recent.map((c) => c.credentialId))
+  for (const id of tried) if (!ids.has(id)) tried.delete(id)
+  const out: { credentialId: string; state: string; error?: unknown }[] = []
+  for (const credential of recent) {
+    if (tried.has(credential.credentialId)) continue
+    tried.add(credential.credentialId)
+    try {
+      if (await hasOtherActive(deps.store, credential)) continue
+      if ((await deps.owned?.(deps.store, credential)) !== undefined) continue
       out.push(await verifyOne(deps, credential))
     } catch (error) {
       out.push({ credentialId: credential.credentialId, state: 'error', error })

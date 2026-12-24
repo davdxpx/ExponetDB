@@ -77,8 +77,8 @@ adding it remotely needs a separate decision. These rules hold:
 | `postgres.roles.apply@2` | apply | agent (SQL compiled in the capability, identifiers escaped, verifiers bound as literals by the escaper) | idempotent | verification: re-inspect equals desired; `@1` retired |
 | `postgres.hba.inspect@2` | read | agent (file digest: helper) | — | `pg_hba_file_rules` (options by export class, errors as fixed text); `@1` retired |
 | `postgres.hba.apply@2` | apply | helper (write file from plan content to the configured `hba_file`, keep previous), agent (check `pg_hba_file_rules` for errors **before** reload; on error restore previous file and fail) | idempotent | ExponetDB-managed lines inside marked blocks; foreign lines preserved as-is and shown in plans by export class; `@1` retired |
-| `postgres.extensions.inspect@1` | read | agent | — | per database: installed extensions (version, schema), available versions |
-| `postgres.extensions.apply@1` | apply | agent (`CREATE EXTENSION … SCHEMA … VERSION …` / `ALTER EXTENSION … UPDATE TO …`; no `CASCADE` unless the plan lists every dependent extension) | idempotent | requires the package (see packages) |
+| `postgres.extensions.inspect@2` | read | agent | — | per database: installed extensions (version, schema), available versions, the enabled event triggers by name and whether the server keeps them from running (§5); the Control Plane no longer asks for `@1`, which has no word on them |
+| `postgres.extensions.apply@2` | apply | agent (`CREATE EXTENSION … SCHEMA … VERSION …` / `ALTER EXTENSION … UPDATE TO …`; no `CASCADE` unless the plan lists every dependent extension) | idempotent | requires the package (see packages); no event trigger of the database runs for it, and the result names the ones that did not (§5); `@1` is still answered, for an earlier Control Plane |
 | `postgres.databases.apply@1` | apply | agent (`CREATE DATABASE … OWNER … TEMPLATE template0 ENCODING … LOCALE_PROVIDER …`) | idempotent | dropping databases is not a V1 capability |
 
 ### Packages and system
@@ -119,6 +119,18 @@ the chosen backup engine package, `libpq5`. Anything else is outside scope (C-3)
 | `restore.execute@2` | apply (starts a run) | helper (as `@1`) | observable | as `@1`, then the node scans every table of every restored database and counts its rows (check `census`): no table at all, or a table that cannot be read, fails the restore. A drill needs it ([`restore.md`](../09-backups-and-restore/restore.md#2-restore-plan)) |
 | `restore.verify@1` | apply (read on scratch; starts a run) | helper | idempotent | `amcheck` on indexes, probes, row counts of configured tables; the fingerprint and ledger head are compared by the Control Plane from the inputs the run reports |
 | `restore.discard@1` | apply | helper (stop temporary cluster, remove scratch directory) | idempotent | stops a server only when the process named in `postmaster.pid` serves this directory; refuses while that is unclear or the server cannot be asked |
+
+### The agent itself ([ADR-0042](../01-architecture/adr/0042-agent-updates-through-exponetdb.md))
+
+| Capability | Kind | Path | Reconcile | Notes |
+|---|---|---|---|---|
+| `agent.update.start@1` | apply | agent (downloads the release from the gateway), helper (copies and checks it, records the update, starts the guard) | observable (`agent.update.status@1`) | the job names a version and the digest of its signed manifest, nothing else; the update has the job's id. The answer says that the switch is ordered, never that it happened |
+| `agent.update.status@1` | read | agent (its own version), helper (its own version and the record) | — | the last update: id, both versions, manifest digest, state, reason, closed; `null` before the first |
+| `agent.update.confirm@1` | apply | helper | idempotent | only the helper of the version on trial, for this id and manifest, while the guard watches |
+
+An agent offers the three only when release keys are built into it and the host
+has the layout of ADR-0042 §1. Only `node.agent.update` creates these jobs
+([`control-plane.md` §9.10](./control-plane.md#910-updating-the-agent-nodeagentupdate)).
 
 Promoting a restored scratch cluster to serve a target is a **placement move**
 (registry operation, **[PLANNED]**), not a node capability.
@@ -305,7 +317,8 @@ Capabilities outside Wave 5 (backups and restore, `packages.apply_update`,
   never changed. No step sets `SUPERUSER`. A verifier travels only sealed
   (`ns1`, field `verifier`); a plaintext value is refused by the schema.
 - **Extensions.** Steps `create` (with a schema) and `update`, in order;
-  never `CASCADE`.
+  never `CASCADE`. `@2` states the enabled event triggers of the database
+  (the first 64 names) and, after a change, which of them did not run.
 - **Packages.** Audit and planning only; the helper restricts both to the
   allowlist, and a PostgreSQL major change is never planned.
 - **`config.update`.** Agent-owned state only (job keys, gateway address),
@@ -430,7 +443,46 @@ Capabilities outside Wave 5 (backups and restore, `packages.apply_update`,
   never depends on the cluster's configuration.
 - **Extensions.** One transaction, in order, never `CASCADE`; a version the
   server does not offer (a missing package) is refused before anything
-  changes.
+  changes. **[DECIDED]** (2026-12-23) No event trigger of the database runs
+  for the change: on PostgreSQL 17 and later the session keeps them off; on
+  PostgreSQL 16, which has no setting for it, an enabled one refuses the
+  change before anything is written, naming it, and none can be enabled
+  until the transaction ends. An event trigger that sets up new objects (one that
+  grants rights or enables row security) therefore does nothing for the
+  objects of an extension: the plan names the ones that do not run (the
+  statement of the job records them too), and a person makes up for them. An
+  event trigger enabled after the plan was made makes it stale. The Control Plane uses only `@2`, so extension
+  operations accepted before a server update that brings it are finished, or
+  planned again after it. On PostgreSQL 16 this includes the event triggers an
+  extension brought along (pgaudit has some): a person disables them for the
+  change, and one that a step of the change creates runs for the steps after
+  it, so such an extension comes last or in a change of its own.
+- **What a session takes from a database.** Every session of the agent, the
+  helper and the replication steps sets these itself, with the startup, so
+  that a value stored for the database or a role does not apply:
+  `search_path`, `role`, `local_preload_libraries`, `row_security`,
+  `standard_conforming_strings`, the transaction defaults (isolation,
+  read-only, deferrable), `statement_timeout`, `lock_timeout`,
+  `idle_in_transaction_session_timeout`, `idle_session_timeout` and, from PostgreSQL 17 on,
+  `transaction_timeout` and `event_triggers` (login triggers too). Other
+  settings (`TimeZone`, for example) keep the stored value. A server that
+  refuses `event_triggers` gets a session only when it says that it is older
+  than 17 (`session_replication_role`, the only switch there, leaves `ALWAYS`
+  and `REPLICA` event triggers running and is not used); it logs that refusal once per start of the server and of the
+  agent or helper. `pg_dump`, `pg_dumpall` and pgBackRest for a backup get
+  `role`, `local_preload_libraries` and, from 17 on, `event_triggers`; the
+  last is left out for a role that is no superuser, and for pgBackRest when
+  the host's configuration names another role (`pg1-user`). `pg_upgrade`
+  runs both of its servers without event triggers (the old one from 17 on),
+  and `vacuumdb` after it gets all three; a `role` stored for a database can
+  still end `pg_upgrade`, which then changes nothing in the old server.
+- **Limits.** PostgreSQL has no switch for functions behind index
+  expressions, views and generated columns: `ANALYZE`, `REINDEX`, a restore
+  or the update of an extension runs those the statement needs. The script
+  of an extension comes from a package on the host and is trusted. It runs
+  with its schema in the search path, so an extension not written for that
+  belongs in a schema that only superusers can create objects in; the node
+  itself never calls a function of an extension by an unqualified name.
 - **Logs.** PostgreSQL's log is the end (8 MiB) of the Debian log file of
   the cluster; the agent's and the helper's come from the journal through
   the helper. Lines are filtered by time and severity and redacted on the

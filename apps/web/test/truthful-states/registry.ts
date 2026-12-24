@@ -162,6 +162,18 @@ export const COVERAGE: Record<string, Coverage> = {
     tests: ['target-pages/findings.test.tsx', TARGET_PAGES],
   },
   'src/features/wave9/performance-page.tsx': { tests: ['wave9/performance.test.tsx'] },
+  'src/features/wave9/activity-page.tsx': { tests: ['wave9/activity.test.tsx'] },
+  'src/features/wave9/growth-page.tsx': { tests: ['wave9/growth.test.tsx'] },
+  'src/features/wave9/observing-page.tsx': { tests: ['wave9/observing.test.tsx'] },
+  'src/features/wave9/role-limits-page.tsx': { tests: ['wave9/role-limits.test.tsx'] },
+  'src/features/wave9/statement-page.tsx': { tests: ['wave9/statement.test.tsx'] },
+  'src/features/wave9/statement-advice.tsx': {
+    tests: ['wave9/statement-advice.test.tsx'],
+    exempt: {
+      partial:
+        'GET …/advice answers one object about one statement; what limits it is a note of the answer, shown with it.',
+    },
+  },
   'src/features/wave9/advisors-page.tsx': { tests: ['wave9/advisors.test.tsx'] },
   'src/features/wave9/backups-page.tsx': { tests: ['wave9/backups.test.tsx'] },
   'src/features/wave9/backup-actions.tsx': { tests: ['wave9/backups.test.tsx'] },
@@ -241,6 +253,7 @@ export const COVERAGE: Record<string, Coverage> = {
     },
   },
   'src/features/schema/browse-panel.tsx': { tests: ['schema/browse.test.tsx'] },
+  'src/features/schema/data-page.tsx': { tests: ['schema/data-page.test.tsx'] },
   'src/features/schema/object-detail.tsx': { tests: SCHEMA },
   'src/features/schema/object-list.tsx': { tests: SCHEMA },
   'src/features/schema/schema-page.tsx': { tests: SCHEMA },

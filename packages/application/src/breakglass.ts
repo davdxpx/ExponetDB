@@ -989,7 +989,11 @@ export class BreakGlassUseCases {
         observedAt: rows[0]?.text('now'),
         ...(replayed ? { replayed: true } : {}),
       })
-      if (!replayed) await this.#completeIdempotent(tx, caller, idempotency, result)
+      // Only that the key was used is ever read; the list of grants could outgrow the key's row, and
+      // an emergency stop must not fail on that.
+      if (!replayed) {
+        await this.#completeIdempotent(tx, caller, idempotency, { revoked: revoked.length })
+      }
       return result
     })
   }

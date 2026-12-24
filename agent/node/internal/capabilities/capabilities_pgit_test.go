@@ -301,7 +301,7 @@ func TestCatalogCoversTheContract(t *testing.T) {
 		"postgres.config.inspect@2", "postgres.config.plan@2", "postgres.config.apply@2", "postgres.hba.inspect@2",
 		"postgres.hba.apply@2", "postgres.tls.inspect@1", "postgres.tls.plan@1", "postgres.tls.rotate@1",
 		"postgres.roles.inspect@2", "postgres.roles.plan@2", "postgres.roles.apply@2", "postgres.extensions.inspect@1",
-		"postgres.extensions.apply@1", "system.health@1", "system.reboot_required@1", "disk.stats@1", "memory.stats@1",
+		"postgres.extensions.apply@1", "postgres.extensions.inspect@2", "postgres.extensions.apply@2", "system.health@1", "system.reboot_required@1", "disk.stats@1", "memory.stats@1",
 		"cpu.stats@1", "service.status@1", "log.inspect@2", "wal.status@1", "wal.archive_status@1", "packages.audit@1",
 		"packages.plan_update@1",
 		// Wave 9 Part B (ADR-0037).
@@ -386,6 +386,55 @@ func TestRestartIsObservable(t *testing.T) {
 		}
 		if again := text(h.must("postgres.status@1", obj("cluster", cl)), "postmasterStartTime"); again != started {
 			t.Fatalf("the postmaster restarted: %s, then %s", started, again)
+		}
+	})
+}
+
+// What the heartbeat says of a real server: its numbers while it runs, and that
+// it is stopped once it is.
+func TestServicesFollowsARealServer(t *testing.T) {
+	eachMajor(t, func(t *testing.T, h *harness) {
+		look := func() protocol.HeartbeatRequestCluster {
+			t.Helper()
+			for _, c := range Services(h.env)(context.Background()) {
+				if c.LocalName == h.in.LocalName {
+					return c
+				}
+			}
+			t.Fatal("the instance is not reported")
+			return protocol.HeartbeatRequestCluster{}
+		}
+		control := func(action string) {
+			t.Helper()
+			major, name, _ := strings.Cut(h.in.LocalName, "/")
+			if out, err := exec.Command("pg_ctlcluster", major, name, action).CombinedOutput(); err != nil {
+				t.Fatalf("%s: %v: %s", action, err, out)
+			}
+		}
+		if c := look(); c.ServiceState != "running" || c.WALDirectoryBytes < 1<<20 || c.PendingRestart {
+			t.Fatalf("%+v", c)
+		}
+		h.sql(`ALTER SYSTEM SET max_connections = 137`)
+		h.sql(`SELECT pg_reload_conf()`)
+		restore := func() {
+			h.sql(`ALTER SYSTEM RESET max_connections`)
+			h.sql(`SELECT pg_reload_conf()`)
+		}
+		for deadline := time.Now().Add(10 * time.Second); !look().PendingRestart; time.Sleep(50 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				restore()
+				t.Fatal("the pending restart is not reported")
+			}
+		}
+		restore()
+		control("stop")
+		stopped := look()
+		control("start")
+		if stopped.ServiceState != "stopped" || stopped.WALDirectoryBytes != 0 {
+			t.Fatalf("%+v", stopped)
+		}
+		if c := look(); c.ServiceState != "running" || c.WALDirectoryBytes == 0 {
+			t.Fatalf("%+v", c)
 		}
 	})
 }

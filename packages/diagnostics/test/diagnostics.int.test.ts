@@ -223,6 +223,144 @@ describe('schema reads', () => {
     expect(cached.snapshot.fingerprint).toBe(live.snapshot.fingerprint)
   })
 
+  /** Makes every stored read too old, and holds the next live one until `open` is called. */
+  async function held() {
+    await h.db.asSuperuser(async (c) => {
+      await c.query('BEGIN')
+      await c.query('SET LOCAL session_replication_role = replica')
+      await c.query(
+        `UPDATE observation.schema_snapshots SET taken_at = taken_at - interval '1 hour'`,
+      )
+      await c.query('COMMIT')
+    })
+    const real = h.serveConnector.forTarget.bind(h.serveConnector)
+    let open = (_: 'read' | 'fail') => {}
+    const gate = new Promise<'read' | 'fail'>((r) => {
+      open = r
+    })
+    const connector = vi
+      .spyOn(h.serveConnector, 'forTarget')
+      .mockImplementationOnce(async (...args) => {
+        if ((await gate) === 'fail') throw new Error('no way there')
+        return real(...args)
+      })
+    // Counts who has found that no stored read is young enough, and asks for a live one next.
+    const query = h.serve.query.bind(h.serve)
+    let asked = 0
+    const queries = vi.spyOn(h.serve, 'query').mockImplementation(async (...args) => {
+      const result = await query(...args)
+      if (args[0] === 'observation.snapshots.latest') asked += 1
+      return result
+    })
+    const page = [1, 2, 3, 4].map(() => currentSchema(snapshotDeps(), target))
+    try {
+      await vi.waitFor(() => expect(asked).toBe(4), { timeout: 10_000, interval: 5 })
+      await new Promise((r) => setTimeout(r, 20))
+      expect(connector).toHaveBeenCalledTimes(1)
+    } catch (error) {
+      open('read')
+      await Promise.allSettled(page)
+      connector.mockRestore()
+      throw error
+    } finally {
+      queries.mockRestore()
+    }
+    return { open, page, connector }
+  }
+
+  it('reads once for all views that ask while a read is under way, and an always live one reads for itself', async () => {
+    const { open, page, connector } = await held()
+    try {
+      const always = await currentSchema(snapshotDeps(), target, 0)
+      open('read')
+      const shown = new Set((await Promise.all(page)).map((s) => s.snapshot.snapshotId))
+      expect(shown.size).toBe(1)
+      expect(shown.has(always.snapshot.snapshotId)).toBe(false)
+      expect(connector).toHaveBeenCalledTimes(2)
+      // The next one uses the stored read.
+      expect((await currentSchema(snapshotDeps(), target)).source).toBe('cached')
+      expect(connector).toHaveBeenCalledTimes(2)
+    } finally {
+      open('read')
+      connector.mockRestore()
+    }
+  })
+
+  it('never lets a drift check join a read that began before it', async () => {
+    const { open, page, connector } = await held()
+    try {
+      // As `serve`, with the very store and connector of the views.
+      const { check } = await runDriftCheck(snapshotDeps(), await fresh(target), 'schedule')
+      expect(connector).toHaveBeenCalledTimes(2)
+      expect(connector.mock.calls[1]?.[2]).toContain('drift_check')
+      open('read')
+      const [view] = await Promise.all(page)
+      expect(check.snapshotId).toMatch(/^smp_/)
+      expect(check.snapshotId).not.toBe(view?.snapshot.snapshotId)
+      // The tests of the list of checks count from none.
+      await h.db.asSuperuser(async (c) => {
+        await c.query('BEGIN')
+        await c.query('SET LOCAL session_replication_role = replica')
+        await c.query('DELETE FROM observation.drift_checks WHERE check_id = $1', [check.checkId])
+        await c.query('COMMIT')
+      })
+    } finally {
+      open('read')
+      connector.mockRestore()
+    }
+  })
+
+  it('goes on for the others when one view no longer waits', async () => {
+    const { open, page, connector } = await held()
+    try {
+      const [first, ...others] = page
+      const gaveUp = Promise.race([first, Promise.reject(new Error('gave up'))])
+      await expect(gaveUp).rejects.toThrow('gave up')
+      open('read')
+      const shown = new Set((await Promise.all(others)).map((s) => s.snapshot.snapshotId))
+      expect(shown.size).toBe(1)
+      expect(connector).toHaveBeenCalledTimes(1)
+    } finally {
+      open('read')
+      connector.mockRestore()
+    }
+  })
+
+  it('tells all who wait that the read failed, and keeps nothing of it', async () => {
+    const { open, page, connector } = await held()
+    try {
+      open('fail')
+      for (const r of await Promise.allSettled(page)) {
+        expect(r).toMatchObject({ status: 'rejected', reason: { message: 'no way there' } })
+      }
+      expect((await currentSchema(snapshotDeps(), target)).source).toBe('live')
+      expect(connector).toHaveBeenCalledTimes(2)
+    } finally {
+      connector.mockRestore()
+    }
+  })
+
+  it('finds that no stored read is young enough without going through all of them', async () => {
+    let text = ''
+    let values: readonly unknown[] = []
+    await latestSnapshot(
+      {
+        query: async (_name: string, statement: string, params: readonly unknown[]) => {
+          text = statement
+          values = params
+          return { rows: [], rowCount: 0 }
+        },
+      } as never,
+      target,
+      { maxAgeMs: 30_000 },
+    )
+    const plan = await h.db.asSuperuser(async (c) => {
+      await c.query('SET enable_seqscan = off')
+      return (await c.query(`EXPLAIN ${text}`, [...values])).rows
+    })
+    expect(JSON.stringify(plan)).toMatch(/Index Cond: [^"]*taken_at/)
+  })
+
   it('shows managed schemas with counts and the excluded schema as unmanaged', async () => {
     const view = schemaOverviewView(target, await currentSchema(snapshotDeps(), target))
     const byName = new Map(view.schemas.map((s) => [s.name, s]))

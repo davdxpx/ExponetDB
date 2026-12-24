@@ -3,6 +3,7 @@ import { ActionClassSchema, ActionIdSchema } from '../actions.ts'
 import {
   EnvironmentIdSchema,
   entityId,
+  GrantIdSchema,
   IdentityIdSchema,
   JsonValueSchema,
   MigrationIdSchema,
@@ -247,10 +248,20 @@ export const AccessReviewItemSchema = z
     }),
     lastUsedAt: z.null(),
     lastUseRecorded: z.literal(false),
-    flags: z.array(z.enum(['no_end', 'global_scope', 'owner_role', 'service_account'])).meta({
-      description:
-        'Why a reviewer should look: no end, the global scope, the owner role, a machine identity.',
-    }),
+    flags: z
+      .array(
+        z.enum([
+          'no_end',
+          'global_scope',
+          'owner_role',
+          'service_account',
+          'no_responsible_person',
+        ]),
+      )
+      .meta({
+        description:
+          'Why a reviewer should look: no end, the global scope, the owner role, a machine identity, a machine identity whose responsible person is no longer active (additive).',
+      }),
   })
   .meta({ id: 'AccessReviewItem' })
 
@@ -362,6 +373,10 @@ export const PolicyRuleViewSchema = z
         operationId: OperationIdSchema.nullable(),
       }),
     ),
+    takesTargetSettings: z.boolean().optional().meta({
+      description:
+        'Whether a setting of one target can change what this rule decides. When false, a plan for such a setting is refused and an existing one has no effect.',
+    }),
   })
   .meta({ id: 'PolicyRule' })
 
@@ -396,7 +411,8 @@ export const ApprovalRulesViewSchema = z
         }),
         source: z.enum(['default', 'setting']),
         targetOverrides: z.int().min(0).meta({
-          description: 'Targets with their own setting of this rule (may require more or fewer).',
+          description:
+            'Targets with their own setting of this rule (may require more or fewer); 0 for a rule that takes none.',
         }),
       }),
     ),
@@ -603,9 +619,92 @@ export const InvitationResponseSchema = z
   })
   .meta({ id: 'Invitation' })
 
-export const DisableIdentityRequestSchema = z.strictObject({
-  reason: untrustedText(1000, 'Why; recorded in the audit, permanent.').optional(),
-})
+/** What a person set up for a service account: an API key, a machine grant or keys of its client. */
+const ServiceCredentialIdSchema = z.union([entityId('key'), GrantIdSchema, entityId('cli')])
+
+/** At most this many choices in one request; a person with more uses `endEverything`. */
+const MAX_RESPONSIBILITY_CHOICES = 1000
+
+export const DisableIdentityRequestSchema = z
+  .strictObject({
+    reason: untrustedText(1000, 'Why; recorded in the audit, permanent.').optional(),
+    serviceAccounts: z
+      .array(
+        z.discriminatedUnion('action', [
+          z.strictObject({ serviceAccountId: IdentityIdSchema, action: z.literal('end') }),
+          z.strictObject({
+            serviceAccountId: IdentityIdSchema,
+            action: z.literal('transfer'),
+            responsibleIdentityId: IdentityIdSchema,
+          }),
+        ]),
+      )
+      .max(MAX_RESPONSIBILITY_CHOICES)
+      .optional()
+      .meta({
+        description:
+          'One choice for each active service account the person is responsible for (additive): `end` disables the account with its keys and grants, `transfer` names another responsible person. A missing choice refuses the request with RESPONSIBILITIES_OPEN.',
+      }),
+    credentials: z
+      .array(z.strictObject({ id: ServiceCredentialIdSchema, action: z.enum(['end', 'keep']) }))
+      .max(MAX_RESPONSIBILITY_CHOICES)
+      .optional()
+      .meta({
+        description:
+          'One choice for each live API key, machine grant or client (its public keys they registered) the person set up on an account that goes on (additive): they may have a copy of the secret. `keep` is recorded, also in the audit. Ending client keys removes them; a client without a key left is disabled.',
+      }),
+    endEverything: z.literal(true).optional().meta({
+      description:
+        'The one step for a stolen account (additive): disables the person and ends every service account they are responsible for and every key, client key and grant they set up. Needs no list, may be repeated, and never comes with single choices.',
+    }),
+  })
+  .refine(
+    (body) =>
+      body.endEverything !== true ||
+      (body.serviceAccounts === undefined && body.credentials === undefined),
+    { path: ['endEverything'], message: 'endEverything does not combine with single choices.' },
+  )
+
+/** What a person would leave behind (`GET /identities/{identityId}/responsibilities`). */
+export const ResponsibilitiesSchema = z
+  .object({
+    identityId: IdentityIdSchema,
+    serviceAccounts: z
+      .array(
+        z.object({
+          id: IdentityIdSchema,
+          label: IdentityLabelSchema,
+          displayName: untrustedText(128, 'Display name of the service account.').nullable(),
+          activeKeys: z.int().min(0),
+          activeGrants: z.int().min(0),
+          lastUsedAt: TimestampSchema.nullable().meta({
+            description: 'Last use of one of its API keys (coarse); grants record none here.',
+          }),
+        }),
+      )
+      .meta({ description: 'Every active service account the person is responsible for.' }),
+    credentials: z
+      .array(
+        z.object({
+          id: ServiceCredentialIdSchema,
+          kind: z.enum(['api_key', 'machine_grant', 'client_keys']).meta({
+            description:
+              '`client_keys`: public keys the person registered for the client of the account, with or without a grant; whoever holds the private key can use the next grant too.',
+          }),
+          label: untrustedText(64, 'Label of the key.').nullable(),
+          serviceAccountId: IdentityIdSchema,
+          serviceAccountLabel: IdentityLabelSchema,
+          serviceAccountName: untrustedText(128, 'Name of the service account.').nullable(),
+          expiresAt: TimestampSchema.nullable().meta({ description: 'Null for client keys.' }),
+        }),
+      )
+      .meta({
+        description:
+          'Every live API key, machine grant and client key the person set up, on any active service account; without those kept on purpose after they left.',
+      }),
+    observedAt: TimestampSchema,
+  })
+  .meta({ id: 'Responsibilities' })
 
 /** Bounds of a time-bound role binding (authorization.md §3.2; maturation F-2). */
 export const ROLE_BINDING_EXPIRY = {
@@ -712,6 +811,8 @@ export const SessionRevokeResultSchema = z
   .meta({ id: 'SessionRevokeResult' })
 
 export type FactorSummaryView = z.infer<typeof FactorSummarySchema>
+export type DisableIdentityRequest = z.infer<typeof DisableIdentityRequestSchema>
+export type Responsibilities = z.infer<typeof ResponsibilitiesSchema>
 export type IdentityView = z.infer<typeof IdentityViewSchema>
 export type RoleBindingView = z.infer<typeof RoleBindingViewSchema>
 export type AccessReviewItem = z.infer<typeof AccessReviewItemSchema>

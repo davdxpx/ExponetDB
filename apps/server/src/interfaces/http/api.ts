@@ -40,6 +40,7 @@ import {
   BackupIdSchema,
   BackupPolicyBodySchema,
   BackupRepositoryAdoptRequestSchema,
+  BackupRepositoryCheckRequestSchema,
   BackupRepositoryIdSchema,
   BackupRepositoryOfflineKeyAttestRequestSchema,
   BackupRepositoryOwnershipRequestSchema,
@@ -166,6 +167,7 @@ import {
   ServerIdSchema,
   ServerRetireRequestSchema,
   ServiceAccountCreateRequestSchema,
+  ServiceAccountResponsibleRequestSchema,
   ServiceClientKeysRequestSchema,
   SessionIdSchema,
   Sha256DigestSchema,
@@ -414,6 +416,11 @@ export async function legacyRequest<T>(run: () => Promise<T>): Promise<T> {
   }
 }
 
+function storageRange(call: Parameters<Handler>[1]): '30d' | '90d' | '1y' | undefined {
+  const range = field(call.query, 'range')
+  return range === '30d' || range === '90d' || range === '1y' ? range : undefined
+}
+
 export const HANDLERS: Readonly<Record<string, Handler>> = {
   // ----- /auth: sign-in and enrollment (public ceremonies) -----
   loginPasskeyOptions: async (app, call) => outcome(await app.loginPasskeyOptions(call.meta)),
@@ -576,7 +583,7 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
     return value(
       await app.identities(caller(call), {
         state: state === undefined ? undefined : IdentityStateSchema.parse(state),
-        limit: limitOf(call.query),
+        ...pageOf(call.query),
       }),
     )
   },
@@ -625,7 +632,14 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
         call.meta,
         caller(call),
         IdentityIdSchema.parse(field(call.params, 'identityId')),
-        DisableIdentityRequestSchema.parse(call.body).reason,
+        DisableIdentityRequestSchema.parse(call.body),
+      ),
+    ),
+  getIdentityResponsibilities: async (app, call) =>
+    value(
+      await app.responsibilities(
+        caller(call),
+        IdentityIdSchema.parse(field(call.params, 'identityId')),
       ),
     ),
   planIdentityEnable: async (app, call) =>
@@ -976,7 +990,7 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
       await app.grants(caller(call), {
         identity: identity === undefined ? undefined : IdentityIdSchema.parse(identity),
         state: state === undefined ? undefined : GrantStateSchema.parse(state),
-        limit: limitOf(call.query),
+        ...pageOf(call.query),
       }),
     )
   },
@@ -994,9 +1008,7 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
     if (state !== undefined && parsed === undefined) {
       throw new HttpRefusal('VALIDATION_FAILED')
     }
-    return value(
-      await app.oauthClients(caller(call), { state: parsed, limit: limitOf(call.query) }),
-    )
+    return value(await app.oauthClients(caller(call), { state: parsed, ...pageOf(call.query) }))
   },
   getOAuthClient: async (app, call) =>
     value(
@@ -1041,7 +1053,12 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
     ),
   // ----- /api/v1: service accounts and API keys (Wave 3B) -----
   listServiceAccounts: async (app, call) =>
-    value(await app.serviceAccounts(caller(call), { limit: limitOf(call.query) })),
+    value(
+      await app.serviceAccounts(caller(call), {
+        ...pageOf(call.query),
+        ...(field(call.query, 'leftBehind') === 'only' ? { leftBehind: true } : {}),
+      }),
+    ),
   getServiceAccount: async (app, call) =>
     value(
       await app.serviceAccount(
@@ -1058,6 +1075,15 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
       }),
     )
   },
+  changeServiceAccountResponsible: async (app, call) =>
+    value(
+      await app.changeServiceAccountResponsible(
+        call.meta,
+        caller(call),
+        IdentityIdSchema.parse(field(call.params, 'identityId')),
+        ServiceAccountResponsibleRequestSchema.parse(call.body),
+      ),
+    ),
   registerServiceAccountClient: async (app, call) =>
     value(
       await app.registerServiceAccountClient(
@@ -1098,7 +1124,7 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
       await app.apiKeys(caller(call), {
         serviceAccount:
           serviceAccount === undefined ? undefined : IdentityIdSchema.parse(serviceAccount),
-        limit: limitOf(call.query),
+        ...pageOf(call.query),
       }),
     )
   },
@@ -1851,6 +1877,14 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
         idempotency(call),
       ),
     ),
+  planNodeAgentUpdate: async (app, call) =>
+    value(
+      await app.nodes.planAgentUpdate(
+        caller(call),
+        NodeIdSchema.parse(field(call.params, 'nodeId')),
+        idempotency(call),
+      ),
+    ),
   planNodeDecommissioning: async (app, call) =>
     value(
       await app.nodes.planDecommissioning(
@@ -1915,6 +1949,15 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
         caller(call),
         BackupRepositoryIdSchema.parse(field(call.params, 'repositoryId')),
         BackupRepositoryOfflineKeyAttestRequestSchema.parse(call.body),
+        idempotency(call),
+      ),
+    ),
+  planBackupRepositoryCheck: async (app, call) =>
+    value(
+      await app.backups.planRepositoryCheck(
+        caller(call),
+        BackupRepositoryIdSchema.parse(field(call.params, 'repositoryId')),
+        BackupRepositoryCheckRequestSchema.parse(call.body),
         idempotency(call),
       ),
     ),
@@ -2206,6 +2249,50 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
       }),
     )
   },
+  getStatementHistory: async (app, call) => {
+    const range = field(call.query, 'range')
+    return value(
+      await app.performance.statementHistory(caller(call), target(call), {
+        queryId: String(field(call.params, 'pgQueryId')),
+        range:
+          range === '24h' || range === '7d' || range === '30d' || range === '1y'
+            ? range
+            : undefined,
+        role: optionalText(call.query, 'role'),
+      }),
+    )
+  },
+  getStatementAdvice: async (app, call) =>
+    value(
+      await app.performance.statementAdvice(caller(call), target(call), {
+        queryId: String(field(call.params, 'pgQueryId')),
+        role: optionalText(call.query, 'role'),
+      }),
+    ),
+  getActivityHistory: async (app, call) => {
+    const range = field(call.query, 'range')
+    return value(
+      await app.performance.activityHistory(
+        caller(call),
+        target(call),
+        range === '24h' || range === '7d' || range === '30d' || range === '90d' ? range : undefined,
+      ),
+    )
+  },
+  getRoleLimits: async (app, call) =>
+    value(await app.performance.roleLimits(caller(call), target(call))),
+  getObservationCost: async (app, call) =>
+    value(await app.performance.observationCost(caller(call), target(call))),
+  getStorageHistory: async (app, call) =>
+    value(await app.performance.storageHistory(caller(call), target(call), storageRange(call))),
+  getTableHistory: async (app, call) =>
+    value(
+      await app.performance.tableHistory(caller(call), target(call), {
+        schema: String(field(call.query, 'schema')),
+        table: String(field(call.query, 'table')),
+        range: storageRange(call),
+      }),
+    ),
   getTableStats: async (app, call) => {
     const limit = field(call.query, 'limit')
     return value(
