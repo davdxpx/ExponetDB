@@ -352,9 +352,12 @@ the server and, where the Control Store can, by its guards as well
   | identity (`idn`: second step, re-authentication, enrollment TOTP) | 3rd failure | 10 | 15 min |
 
   The password step locks its buckets' rows and counts the attempt as a
-  failure **before** the password is checked (a right password gives it
-  back), so concurrent guesses take turns and a burst cannot pass the check
-  before the first failure is recorded.
+  failure **before** the password is checked, right or wrong, so concurrent guesses take turns and a burst cannot pass the check
+  before the first failure is recorded. **[DECIDED]** (2026-12-24) Only the
+  finished sign-in gives the attempt back: the account bucket is cleared, the
+  client bucket loses this one attempt. The limit is therefore the same for
+  a right and a wrong password; whoever starts the second step several times
+  without finishing it waits like after a wrong password.
   A blocked bucket answers `RATE_LIMITED` with `Retry-After` before any
   credential is checked, except the identity bucket at the second step,
   which fails like a wrong code. A lock of an identity's bucket notifies

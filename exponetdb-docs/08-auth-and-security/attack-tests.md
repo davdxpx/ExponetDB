@@ -21,6 +21,7 @@ A token, a session, a key or a second factor in the wrong hands.
 | A session cookie is moved to another kind of device, or used after a recovery ended every session | the session does not answer | `packages/auth/test/login.int.test.ts` "is bound to the device family and ends with the session epoch" |
 | A session is planted before the sign-in | a new one is issued | `apps/server/test/http-auth.int.test.ts` "never adopts a planted session value (no fixation) and rotates on re-authentication" |
 | A recorded passkey answer is sent again, or comes from another site | refused | `packages/auth/test/login.int.test.ts` "refuses a replayed challenge, a missing user verification and another origin" |
+| The limit on sign-ins is to tell a right password from a wrong one before the second step | both are counted alike; only a finished sign-in ends the count | `packages/auth/test/login.int.test.ts` "counts the password step alike for a right and a wrong password, until the sign-in is finished" |
 | A code from the authenticator app is used twice | refused | `packages/auth/test/login.int.test.ts` "never accepts the same TOTP code twice" |
 | An API key is found long after it was made | it has an end, at most 365 days away, and can be revoked | `packages/auth/test/oauth-service.int.test.ts` "needs an expiry within 365 days and ends at revocation and at expiry" |
 | A forged statement of a service account | refused | `packages/auth/test/oauth-service.int.test.ts` "refuses forged, foreign, expired and unbounded assertions" |
