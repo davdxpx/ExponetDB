@@ -10,7 +10,7 @@ import {
   type OAuthClientId,
   systemClock,
 } from '@exponetdb/kernel'
-import { initPki, nodePolicySubject, planNodeOperation } from '@exponetdb/nodes'
+import { initPki, mapDrillNode, nodePolicySubject, planNodeOperation } from '@exponetdb/nodes'
 import { createLogger, MetricsRegistry } from '@exponetdb/observability'
 import {
   claimNextOperation,
@@ -21,7 +21,7 @@ import {
   processNextOperation,
   WORKER_ACTOR,
 } from '@exponetdb/operations'
-import { applyRegistryPlan } from '@exponetdb/registry'
+import { applyRegistryPlan, registryChains } from '@exponetdb/registry'
 import {
   generateKeyringText,
   type Keyring,
@@ -543,6 +543,45 @@ describe('production approval of node operations (F2)', () => {
     )
     expect(await nodePolicySubject(store, { serverId: w.serverId })).toEqual({})
   })
+
+  it.each(['membership', 'drill policy'] as const)(
+    'counts a server as production by its %s alone, wherever its tier is asked for',
+    async (reason) => {
+      const production = await registryWorld(db)
+      await placeTarget(db, production, 'prod')
+      const { w, node } = await setup('nonprod')
+      const store = storeOf(db, 'exdb_serve')
+      const tiers = async () => [
+        (await owner.browser.call('GET', `/api/v1/servers/${w.serverId}`)).body.derivedTier,
+        (await registryChains(store).server(w.serverId))?.tier,
+        (await nodePolicySubject(store, { serverId: w.serverId })).tier,
+      ]
+      const drillThere = () =>
+        mapDrillNode(store, production.clusterId, node.nodeId, systemClock.nowMs(), '17/main')
+      expect(await tiers()).toEqual(['nonprod', 'nonprod', 'nonprod'])
+      expect((await drillThere()).node.serverId).toBe(w.serverId)
+      if (reason === 'membership') {
+        await asReplica(
+          `INSERT INTO registry.cluster_members (added_by_operation_id, cluster_id, server_id, added_at)
+           SELECT created_by_operation_id, cluster_id, $2, now() FROM registry.clusters WHERE cluster_id = $1`,
+          [production.clusterId, w.serverId],
+        )
+        // Its agent reports no copy, as while PostgreSQL is down there: still no place for a drill.
+        await expect(drillThere()).rejects.toMatchObject({
+          details: { reason: 'drill_node_holds_cluster' },
+        })
+      } else {
+        await asReplica(
+          `INSERT INTO backups.policies (policy_id, cluster_id, revision, state, body, operation_id)
+           SELECT $3, cluster_id, 1, 'active', jsonb_build_object('drillNodeId', $2::text), created_by_operation_id
+             FROM registry.clusters WHERE cluster_id = $1`,
+          [production.clusterId, node.nodeId, newId('bpl', Date.now())],
+        )
+      }
+      expect(await tiers()).toEqual(['prod', 'prod', 'prod'])
+      await node.stop()
+    },
+  )
 
   it('creates no apply job when the cluster became production while the operation ran its reads', async () => {
     const { w, node } = await setup('nonprod')

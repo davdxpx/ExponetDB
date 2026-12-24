@@ -262,6 +262,8 @@ function ClusterBackups({
             <div className="flex flex-col gap-3">
               <PolicyFacts policy={value.policy} />
               <PlanPolicy
+                // The form starts from the policy in force, also after a new revision.
+                key={value.policy?.id ?? 'none'}
                 clusterId={clusterId}
                 policy={value.policy}
                 repositories={summaries}
@@ -428,6 +430,7 @@ const CHECK_REASONS = {
   backup_damaged: 'wave9.check.reason.damaged',
   backup_check_failed: 'wave9.check.reason.problem',
   backup_not_read: 'wave9.check.reason.notRead',
+  gave_way: 'wave9.check.reason.gaveWay',
 } as const
 
 /**
@@ -612,6 +615,46 @@ function DrillCounts({ counts }: { readonly counts: Drill['counts'] }): ReactNod
   )
 }
 
+/** The comparison with the running source cluster, and what the place of the drill proves. */
+function DrillCompared({ comparison }: { readonly comparison: Drill['comparison'] }): ReactNode {
+  if (comparison == null) return null
+  const { outcome, detail, host, provesServerLoss, source } = comparison
+  return (
+    <ul className="m-0 mt-1 flex flex-col gap-0.5 pl-0" data-comparison={outcome}>
+      <li className={outcome === 'failed' ? 'list-none text-destructive' : 'list-none'}>
+        {outcome === 'passed'
+          ? t('wave9.list.drill.compared.passed')
+          : outcome === 'failed'
+            ? t('wave9.list.drill.compared.failed')
+            : t('wave9.list.drill.compared.notRun')}
+      </li>
+      {source === null ? null : (
+        <li className="list-none text-foreground-light tabular-nums">
+          {t('wave9.list.drill.source', {
+            tables: formatCount(source.tables),
+            rows: formatCount(source.estimatedRows),
+          })}
+        </li>
+      )}
+      {outcome === 'passed' || detail === null ? null : (
+        <li className="list-none text-foreground-light">
+          <UntrustedName name={detail} />
+        </li>
+      )}
+      <li className="list-none text-foreground-light">{placeText(host, provesServerLoss)}</li>
+    </ul>
+  )
+}
+
+/** Where a drill ran, and what that proves about the loss of the cluster's server. */
+function placeText(host: 'source' | 'other', provesServerLoss: boolean | undefined): string {
+  if (host === 'source') return t('wave9.list.drill.sameServer')
+  if (provesServerLoss === undefined) return t('wave9.list.drill.otherServer')
+  return provesServerLoss
+    ? t('wave9.list.drill.otherServerProof')
+    : t('wave9.list.drill.otherServerDisk')
+}
+
 function DrillsTable({ drills }: { readonly drills: readonly Drill[] }): ReactNode {
   return (
     <div className="min-w-0 overflow-x-auto">
@@ -655,6 +698,7 @@ function DrillsTable({ drills }: { readonly drills: readonly Drill[] }): ReactNo
                 </TableCell>
                 <TableCell className="align-top text-xs" data-counts="">
                   <DrillCounts counts={drill.counts} />
+                  <DrillCompared comparison={drill.comparison} />
                 </TableCell>
                 <TableCell className="align-top text-sm">
                   {drill.outcome === 'passed' && drill.measuredRtoSeconds !== null ? (

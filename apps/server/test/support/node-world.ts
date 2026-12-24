@@ -436,6 +436,8 @@ type Completion = Parameters<AgentGateway['complete']>[2]
 export interface SimulatedNodeOptions {
   /** Capability keys the node does not offer (an older agent). */
   readonly without?: readonly string[]
+  /** Its host has no PostgreSQL cluster. */
+  readonly holdsNoCluster?: boolean
   /** The reason the node rejects a job with before it starts it, as an agent that cannot run any. */
   readonly rejects?: () => string | undefined
 }
@@ -550,16 +552,19 @@ export async function simulatedNode(
           return { name, major: Number(major) }
         },
       ),
-      clusters: [
-        {
-          localName: '17/main',
-          port: 5432,
-          version: '17.6',
-          systemIdentifier: w.systemIdentifier,
-          dataDirectory: '/var/lib/postgresql/17/main',
-          running: true,
-        },
-      ],
+      clusters:
+        options.holdsNoCluster === true
+          ? []
+          : [
+              {
+                localName: '17/main',
+                port: 5432,
+                version: '17.6',
+                systemIdentifier: w.systemIdentifier,
+                dataDirectory: '/var/lib/postgresql/17/main',
+                running: true,
+              },
+            ],
       host,
       clock: { agentTime: new Date().toISOString() },
       journal: { inFlight: [] },

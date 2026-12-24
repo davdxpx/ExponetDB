@@ -55,6 +55,7 @@ const (
 	childEnvRun  = "EXDB_PGLAB_ENGINE_RUN"
 	labPort      = 55390
 	pubPort      = 55391
+	diskFullMark = "test-disk-full"
 	labRepo      = "bkr_01M70000000000000000000001"
 	labRestic    = "bkr_01M70000000000000000000002"
 )
@@ -65,6 +66,16 @@ func TestPglabEngineChild(t *testing.T) {
 	runs, run := os.Getenv(childEnvRuns), os.Getenv(childEnvRun)
 	if runs == "" {
 		t.Skip("only as a lab run's child")
+	}
+	// The disk of a marked lab is full as soon as the restored server runs.
+	if _, err := os.Stat(filepath.Dir(runs) + "/" + diskFullMark); err == nil {
+		spaceWatchEvery = 50 * time.Millisecond
+		freeSpace = func(path string) (int64, error) {
+			if _, err := os.Stat(path + "/postmaster.pid"); err == nil {
+				return 0, nil
+			}
+			return 1 << 40, nil
+		}
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
@@ -380,7 +391,7 @@ func (l *lab) mode(repo, m string) {
 // wait polls run.status until the run ends and returns the final status.
 func (l *lab) wait(runID string, startResult canon.Object, timeout time.Duration) canon.Object {
 	l.t.Helper()
-	runDir := l.dir + "/engine/runs/" + runID
+	runDir := l.h.paths().Engine + "/runs/" + runID
 	data, err := os.ReadFile(runDir + "/record.json")
 	if err != nil {
 		l.t.Fatal(err)
@@ -722,6 +733,29 @@ func TestPglab(t *testing.T) {
 		t.Fatal("the scratch cluster still runs")
 	}
 
+	// The disk runs low during the replay: the drill stops its server and fails, and what it
+	// restored can be discarded at once.
+	if err := os.WriteFile(dir+"/engine/"+diskFullMark, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runLowDisk := "run_01M70000000000000000000R09"
+	fullArgs := append(canon.Object{}, execArgs...)
+	fullArgs[2].Value = canon.String(runLowDisk)
+	st = l.wait(runLowDisk, l.must(OpRestoreExecute, "restore.execute@2", fullArgs), 5*time.Minute)
+	if str(st, "state") != "failed" || !strings.Contains(str(st, "excerpt"), errDrillSpace.Error()) {
+		t.Fatalf("a drill on a full disk: %v", st)
+	}
+	if err := os.Remove(dir + "/engine/" + diskFullMark); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(dir + "/engine/scratch/" + runLowDisk + "/postmaster.pid"); !os.IsNotExist(err) {
+		t.Fatal("the stopped drill's server still runs")
+	}
+	l.must(OpRestoreDiscard, "restore.discard", canon.Object{{Name: "runId", Value: canon.String(runLowDisk)}})
+	if _, err := os.Lstat(dir + "/engine/scratch/" + runLowDisk); !os.IsNotExist(err) {
+		t.Fatal("the stopped drill's copy is still there")
+	}
+
 	// 6. restore.verify@1 again on the stopped scratch cluster.
 	runReverify := "run_01M70000000000000000000R02"
 	st = l.wait(runReverify, l.must(OpRestoreVerify, "restore.verify", canon.Object{{Name: "runId", Value: canon.String(runRestore)},
@@ -744,6 +778,8 @@ func TestPglab(t *testing.T) {
 	}
 	t.Logf("publisher slot confirmed_flush_lsn before and after the drill: %s", slotBefore)
 	fmt.Fprintf(&l.log, "C-2: publisher slot confirmed_flush_lsn %s unchanged, 0 replication connections\n", slotBefore)
+
+	l.onAnotherHost(execArgs)
 
 	// 7. Expiry: owned only; a retention that would drop a kept label is
 	// refused before the engine runs; a safe one runs.
@@ -792,13 +828,7 @@ func TestPglab(t *testing.T) {
 	}
 	// A copy whose pid file names the running source cluster, as after a reboot: that one stays up.
 	source := strings.TrimSpace(l.sql("postgres", "SELECT split_part(pg_read_file('postmaster.pid'), E'\\n', 1)"))
-	runStale := "run_01M70000000000000000000R09"
-	stale := dir + "/engine/scratch/" + runStale
-	staleArgs := append(canon.Object{}, execArgs...)
-	staleArgs[2].Value = canon.String(runStale)
-	// Its backup was expired above, so the run fails: only its record is needed.
-	l.wait(runStale, l.must(OpRestoreExecute, "restore.execute@2", staleArgs), 5*time.Minute)
-	l.must(OpRestoreDiscard, "restore.discard", canon.Object{{Name: "runId", Value: canon.String(runStale)}})
+	stale := dir + "/engine/scratch/" + runLowDisk
 	if err := os.Mkdir(stale, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -813,7 +843,7 @@ func TestPglab(t *testing.T) {
 	if err := os.Chown(stale, l.uid, l.gid); err != nil {
 		t.Fatal(err)
 	}
-	d := l.must(OpRestoreDiscard, "restore.discard", canon.Object{{Name: "runId", Value: canon.String(runStale)}})
+	d := l.must(OpRestoreDiscard, "restore.discard", canon.Object{{Name: "runId", Value: canon.String(runLowDisk)}})
 	if !boolOf(d, "removed") || boolOf(d, "wasRunning") {
 		t.Fatalf("discard of a stale copy: %v", d)
 	}

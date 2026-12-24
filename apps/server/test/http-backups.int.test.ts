@@ -1,9 +1,9 @@
 import { operationView } from '@exponetdb/application'
-import { RestoreDrillKind } from '@exponetdb/backups'
+import { backupDependencies, maintainDrillFindings, RestoreDrillKind } from '@exponetdb/backups'
 import { type MigratedTestDatabase, migratedTestDatabase } from '@exponetdb/control-store/testing'
 import { canonicalize, type JsonObject, newId, systemClock } from '@exponetdb/kernel'
 import { computePlanHash, sha256Hex } from '@exponetdb/kernel/hash'
-import { initPki } from '@exponetdb/nodes'
+import { initPki, nodePolicySubject } from '@exponetdb/nodes'
 import { createLogger, MetricsRegistry } from '@exponetdb/observability'
 import {
   type DispatchAdmission,
@@ -12,6 +12,7 @@ import {
   processNextOperation,
   readPlan,
 } from '@exponetdb/operations'
+import { registryChains } from '@exponetdb/registry'
 import {
   generateKeyringText,
   type Keyring,
@@ -56,7 +57,7 @@ import {
  * it answers. Real PostgreSQL 17. No engine runs here: the node's answers
  * are fixtures; `packages/backups/test/runbook.lab.test.ts` runs pgBackRest.
  *
- * Installation activation: backups on nonprod, restores into scratch only.
+ * Installation activation: backups on nonprod, restores into scratch only, the weekly drill.
  */
 
 let db: MigratedTestDatabase
@@ -69,7 +70,11 @@ let registry: KindRegistry
 let admit: DispatchAdmission
 let kinds: readonly OperationKind[]
 
-const EXECUTION: BackupExecutionConfig = { backups: 'nonprod', restores: 'scratch' }
+const EXECUTION: BackupExecutionConfig = {
+  backups: 'nonprod',
+  restores: 'scratch',
+  drills: 'weekly',
+}
 
 const STATUS = {
   running: true,
@@ -85,6 +90,8 @@ const INCREMENTAL = '20261020-010000F_20261027-010000I'
 
 /** What the simulated host's engine knows: its backups and the runs it started. */
 interface Host {
+  /** Free bytes where a restore would write. */
+  available?: number
   systemIdentifier: string
   labels: string[]
   runs: Map<string, { purpose: string; startJobId: string; label: string | null }>
@@ -110,6 +117,24 @@ interface Host {
   verifyErrors?: number | null
   /** Every run still runs. */
   busy?: boolean
+  /** A restore runs without an end until it is canceled; it started this long ago. */
+  restoreHangs?: number | undefined
+  /** Such a restore fails by itself before anybody cancels it. */
+  restoreBreaks?: boolean
+  /** A restore still runs at this many looks at it. */
+  restoreLooks?: number
+  /** A backup verification runs without an end until it is canceled. */
+  verifyHangs?: boolean
+  canceled?: boolean
+  /** No cancel arrives. */
+  cancelLost?: boolean
+  /** The records say that no cancel was sent: the run ended without one. */
+  cancelUnsent?: boolean
+  /** The cancel stops the run, but the agent states a failure. */
+  cancelInterrupted?: boolean
+  /** The scratch directory cannot be removed. */
+  discardFails?: boolean
+  copyInUse?: boolean
 }
 
 const walSegment = (n: number) => `0000000100000000${n.toString(16).toUpperCase().padStart(8, '0')}`
@@ -296,7 +321,7 @@ function answer(host: Host) {
           runId,
           scratchFree: true,
           port: 55401,
-          spaceAvailableBytes: 10_000_000_000,
+          spaceAvailableBytes: host.available ?? 10_000_000_000,
           spaceRequiredBytes: 200_000_000,
           engineCanRead: true,
           walContinuous: true,
@@ -306,8 +331,34 @@ function answer(host: Host) {
       case 'restore.execute@2':
         startedRowCounts = args['rowCounts']
         host.runs.set(runId, { purpose: 'restore', startJobId: job.jobId, label: null })
-        return started(args)
+        return {
+          ...started(args),
+          startedAt: new Date(Date.now() - (host.restoreHangs ?? 0)).toISOString(),
+        }
+      case 'run.cancel@1':
+        if (
+          (host.restoreHangs === undefined && host.verifyHangs !== true) ||
+          host.canceled === true
+        )
+          return { runId, state: 'already_finished' }
+        if (host.cancelLost === true)
+          return new NodeFailure([], 'helper refused (failed): no answer')
+        host.canceled = true
+        if (host.cancelInterrupted === true)
+          return new NodeFailure(['stop_unit:running'], 'the agent was interrupted')
+        return { runId, state: 'stopping' }
       case 'restore.discard@1':
+        // The agent journals the step before it asks the helper: every refusal may have had an effect.
+        if (host.copyInUse === true)
+          return new NodeFailure(
+            ['remove_scratch:running'],
+            "helper refused (failed): the process in the scratch directory's postmaster.pid may be a server on it; nothing was removed",
+          )
+        if (host.discardFails === true || (host.restoreHangs !== undefined && !host.canceled))
+          return new NodeFailure(
+            ['remove_scratch:running'],
+            'helper refused (failed): it was not removed completely',
+          )
         return { runId, removed: true, wasRunning: true }
       case 'run.status@1':
       case 'run.status@2': {
@@ -318,17 +369,44 @@ function answer(host: Host) {
         if (run.purpose === 'backup' && run.label !== null && !host.labels.includes(run.label)) {
           host.labels.push(run.label)
         }
+        if (run.purpose === 'restore' && (host.restoreLooks ?? 0) > 0) {
+          host.restoreLooks = (host.restoreLooks ?? 0) - 1
+          const ended = statusOf(runId, run, 'succeeded', args)
+          return { ...ended, finishedAt: null, exitCode: null, state: 'running', outcome: null }
+        }
         const status = forMajor(capability, statusOf(runId, run, 'succeeded', args))
-        if (host.busy === true) {
+        const hangs =
+          (run.purpose === 'restore' && host.restoreHangs !== undefined) ||
+          (run.purpose === 'verify' && host.verifyHangs === true)
+        if (hangs && host.restoreBreaks === true)
+          return { ...status, state: 'failed', exitCode: 41, excerpt: 'ERROR: [041]: file-open' }
+        if (hangs && host.canceled === true) {
+          const excerpt =
+            host.cancelUnsent === true
+              ? ''
+              : 'stopped on a cancel request after the engine began its effect'
+          return { ...status, state: 'failed', exitCode: 1, excerpt }
+        }
+        if (host.busy === true || hangs) {
           return { ...status, state: 'running', finishedAt: null, exitCode: null, outcome: null }
         }
-        if (host.verifyErrors === undefined || host.verifyErrors === 0) return status
+        if (
+          run.purpose !== 'verify' ||
+          ((host.verifyErrors ?? 0) === 0 && host.verifyErrors !== null)
+        )
+          return status
         return {
           ...status,
           state: 'failed',
-          outcome: { ...(status['outcome'] as JsonObject), verifyErrors: host.verifyErrors },
+          outcome: {
+            ...(status['outcome'] as JsonObject),
+            verifyErrors: host.verifyErrors ?? null,
+          },
         }
       }
+      case 'postgres.census@1':
+        censusArgs = args
+        return sourceCensus
       default:
         throw new Error(`no answer for ${capability}`)
     }
@@ -353,6 +431,28 @@ let verifiedSnapshot: JsonObject | undefined
 /** What the simulated node counts in the restored cluster; null: it could not finish. */
 let census: JsonObject | null
 let censusOutcome: 'passed' | 'failed'
+/** What the running source cluster states (`postgres.census@1`), and what it was asked. */
+let sourceCensus: JsonObject | NodeFailure
+let censusArgs: JsonObject | undefined
+const sourceOf = (tablesBefore: number): JsonObject => ({
+  nextTransactionId: 50_000,
+  roles: 4,
+  rolesBefore: 3,
+  databases: [
+    {
+      name: 'app',
+      before: true,
+      tables: 14,
+      tablesBefore,
+      estimatedRows: 3600,
+      estimatedRowsBefore: 3500,
+      grants: 5,
+      grantsBefore: 4,
+      policies: 1,
+      policiesBefore: 1,
+    },
+  ],
+})
 const counted = (tables: number, rows: number): JsonObject => ({
   nextTransactionId: 48_211,
   roles: 3,
@@ -571,6 +671,8 @@ async function setup(
   await placeTarget(db, w, tier)
   census = counted(12, 3400)
   censusOutcome = 'passed'
+  sourceCensus = sourceOf(12)
+  censusArgs = undefined
   const host: Host = {
     systemIdentifier: w.systemIdentifier,
     labels: [FULL],
@@ -635,10 +737,57 @@ async function verifyBackup(clusterId: string, backupId: string): Promise<void> 
 }
 
 /** One run of the worker's own task (VC-038): the generator had no caller outside this test. */
-async function findingsPass() {
+async function findingsPass(execution?: BackupExecutionConfig) {
   const task = WORKER_TASKS.find((t) => t.name === 'backups.findings')
   if (task === undefined) throw new Error('the worker has no task backups.findings')
-  await task.run({ store: storeOf(db, 'exdb_worker'), runtime: { clock: systemClock } } as never)
+  await task.run({
+    store: storeOf(db, 'exdb_worker'),
+    runtime: { clock: systemClock },
+    ...(execution === undefined ? {} : { observation: { backupExecution: execution.backups } }),
+  } as never)
+}
+
+/** Takes every other cluster out of the schedule: those of the other tests have no node any more. */
+async function scheduleOnly(w: World): Promise<void> {
+  await db.asSuperuser(async (c) => {
+    await c.query('SET session_replication_role = replica')
+    await c.query(
+      `UPDATE registry.clusters SET state = 'pending', system_identifier = NULL, confirmed_at = NULL
+        WHERE cluster_id <> $1`,
+      [w.clusterId],
+    )
+  })
+}
+
+function observationAt(at: number, execution = EXECUTION) {
+  // The hour of the schedule is moved, not the day: plans live by the database's clock.
+  const clock = { ...systemClock, nowMs: () => at }
+  return {
+    clock,
+    observation: workerObservation(
+      { store: storeOf(db, 'exdb_worker'), keyring, clock, installationId: db.installationId },
+      kinds,
+      POLICY_RULES,
+      '0.0.0-test',
+      createLogger({ role: 'worker', level: 'warn', write: (line) => logLines.push(line) }),
+      execution,
+    ),
+  }
+}
+
+/** One pass of the nightly checks at `at`, composed as `runWorker` composes it; no drill goes first. */
+async function checkPass(
+  at: number,
+  execution: typeof EXECUTION = { ...EXECUTION, restores: 'disabled' },
+): Promise<string | undefined> {
+  const task = WORKER_TASKS.find((t) => t.name === 'backups.scheduled_checks')
+  if (task === undefined) throw new Error('the worker has no task backups.scheduled_checks')
+  const { clock, observation } = observationAt(at, execution)
+  return task.run({
+    store: storeOf(db, 'exdb_worker'),
+    runtime: { clock },
+    observation,
+  } as never)
 }
 
 async function openFindings(clusterId: string): Promise<string[]> {
@@ -664,11 +813,11 @@ const ADOPT = {
   },
 }
 
-async function adopt(w: World): Promise<string> {
-  const { operation } = await planAndApply(
-    `/api/v1/clusters/${w.clusterId}/backup-repositories`,
-    ADOPT,
-  )
+async function adopt(w: World, provider = ADOPT.provider): Promise<string> {
+  const { operation } = await planAndApply(`/api/v1/clusters/${w.clusterId}/backup-repositories`, {
+    ...ADOPT,
+    provider,
+  })
   expect(operation.state).toBe('succeeded')
   const list = await owner.browser.call(
     'GET',
@@ -697,6 +846,18 @@ async function refresh(w: World) {
   ])
   await drive()
   return view(refreshed.body.id)
+}
+
+/** One pass of the worker's schedule of drills at `at`, composed as `runWorker` composes it. */
+async function drillPass(at: number, execution = EXECUTION): Promise<string | undefined> {
+  const task = WORKER_TASKS.find((t) => t.name === 'backups.scheduled_drills')
+  if (task === undefined) throw new Error('the worker has no task backups.scheduled_drills')
+  const { clock, observation } = observationAt(at, execution)
+  return task.run({
+    store: storeOf(db, 'exdb_worker'),
+    runtime: { clock },
+    observation,
+  } as never)
 }
 
 /** One pass of the worker's own catalog refresh (OD-73), composed as `runWorker` composes it. */
@@ -1511,6 +1672,607 @@ describe('backups through REST, the worker and a simulated node', () => {
     60_000,
   )
 
+  /** The newest drill the system started, with what is left of it. */
+  async function newestDrill(clusterId: string) {
+    const { rows } = await db.asSuperuser((c) =>
+      c.query(
+        `SELECT o.operation_id AS id, o.state, x.state AS copy, d.outcome FROM backups.restores x
+           JOIN operations.operations o USING (operation_id) JOIN backups.drills d USING (restore_id)
+          WHERE x.cluster_id = $1 AND o.actor_kind = 'system' ORDER BY o.created_at DESC LIMIT 1`,
+        [clusterId],
+      ),
+    )
+    return rows[0] as { id: string; state: string; copy: string; outcome: string }
+  }
+
+  it('removes the copy a drill of the schedule left behind by itself, at any hour', async () => {
+    const { w, node, host } = await setup('nonprod')
+    await scheduleOnly(w)
+    await adopt(w)
+    await refresh(w)
+    const read = async (path: string) =>
+      (await owner.browser.call('GET', `/api/v1/clusters/${w.clusterId}/${path}`)).body
+    await verifyBackup(w.clusterId, (await read('backups')).backups[0].id)
+    const DAY = 86_400_000
+    const night = Math.floor(systemClock.nowMs() / DAY) * DAY + 3_600_000
+    const discards = () => host.calls.filter((c) => c === 'restore.discard@1').length
+
+    host.discardFails = true
+    expect(await drillPass(night)).toBeUndefined()
+    await drive()
+    expect(await newestDrill(w.clusterId)).toMatchObject({ copy: 'ready', outcome: 'failed' })
+    expect(discards()).toBe(1)
+
+    // The next pass tries again at once, then not before an hour, however often it looks.
+    const now = systemClock.nowMs()
+    expect(await drillPass(now)).toBeUndefined()
+    await drive()
+    expect(discards()).toBe(2)
+    await drillPass(now + 60_000)
+    await drive()
+    expect(discards()).toBe(2)
+    host.discardFails = false
+    // A server may use the copy: the operation says so and what to do, and the copy stays.
+    host.copyInUse = true
+    await db.asSuperuser(async (c) => {
+      await c.query('SET session_replication_role = replica')
+      await c.query(
+        `UPDATE operations.operations SET created_at = created_at - interval '2 hours' WHERE kind = 'restore.discard'`,
+      )
+    })
+    expect(await drillPass(now)).toBeUndefined()
+    await drive()
+    expect(discards()).toBe(3)
+    const { rows: refused } = await db.asSuperuser((c) =>
+      c.query(
+        `SELECT operation_id AS id FROM operations.operations WHERE kind = 'restore.discard' ORDER BY created_at DESC LIMIT 1`,
+      ),
+    )
+    const shown = await owner.browser.call('GET', `/api/v1/operations/${refused[0].id}`)
+    expect(shown.body).toMatchObject({ state: 'failed', applyOutcome: 'not_applied' })
+    expect(JSON.stringify(shown.body)).toContain('copy_in_use')
+    expect(JSON.stringify(shown.body)).toContain('stop it, then discard the copy again')
+    expect(await newestDrill(w.clusterId)).toMatchObject({ copy: 'ready' })
+    host.copyInUse = false
+    // Ten hours later (the node's last sign of life moves with the clock, so the attempts move back).
+    await db.asSuperuser(async (c) => {
+      await c.query('SET session_replication_role = replica')
+      await c.query(
+        `UPDATE operations.operations SET created_at = created_at - interval '10 hours' WHERE kind = 'restore.discard'`,
+      )
+    })
+    expect(await drillPass(now)).toBeUndefined()
+    await drive()
+    expect(discards()).toBe(4)
+    expect(await newestDrill(w.clusterId)).toMatchObject({ copy: 'discarded', outcome: 'failed' })
+
+    // Two nights later, the verification of a drill ends in an error in the middle: its operation
+    // holds the cluster for a person. The copy is removed and the cluster is free again.
+    await db.asSuperuser(async (c) => {
+      await c.query('SET session_replication_role = replica')
+      await c.query(
+        `UPDATE operations.operations SET created_at = created_at - interval '3 days' WHERE kind = 'restore.drill'`,
+      )
+    })
+    expect(await drillPass(night)).toBeUndefined()
+    await drive()
+    const { id } = await newestDrill(w.clusterId)
+    await db.asSuperuser(async (c) => {
+      await c.query('SET session_replication_role = replica')
+      await c.query(
+        `UPDATE operations.operations SET state = 'needs_attention', verification_outcome = 'error'
+          WHERE operation_id = $1`,
+        [id],
+      )
+      await c.query(
+        `INSERT INTO operations.operation_locks (domain_key, operation_id) VALUES ($1, $2)`,
+        [`cluster:${w.clusterId}:backup`, id],
+      )
+      await c.query(
+        `UPDATE backups.restores SET state = 'restoring', discarded_at = NULL, finished_at = NULL WHERE operation_id = $1`,
+        [id],
+      )
+      await c.query(
+        `UPDATE backups.drills SET outcome = 'pending', finished_at = NULL, measured_rto_seconds = NULL
+          WHERE restore_id = (SELECT restore_id FROM backups.restores WHERE operation_id = $1)`,
+        [id],
+      )
+    })
+    // As long as its run could still go on, a person may have it verified again.
+    await drillPass(now)
+    await drive()
+    expect(await newestDrill(w.clusterId)).toMatchObject({ state: 'needs_attention' })
+    await db.asSuperuser(async (c) => {
+      await c.query('SET session_replication_role = replica')
+      await c.query(
+        `UPDATE backups.restores SET created_at = created_at - interval '4 hours' WHERE operation_id = $1`,
+        [id],
+      )
+    })
+    // A person's discard waits for the operation that holds the cluster; it does not stop the pass.
+    const copyIs = (state: string) =>
+      db.asSuperuser(async (c) => {
+        await c.query('SET session_replication_role = replica')
+        await c.query('UPDATE backups.restores SET state = $2 WHERE operation_id = $1', [id, state])
+      })
+    await copyIs('failed')
+    const restoreId = await db.asSuperuser(
+      async (c) =>
+        (await c.query('SELECT restore_id FROM backups.restores WHERE operation_id = $1', [id]))
+          .rows[0]?.restore_id as string,
+    )
+    const waiting = await planAndApply(
+      `/api/v1/clusters/${w.clusterId}/restores/${restoreId}/discard`,
+      {},
+    )
+    expect(waiting.operation.state).toBe('queued')
+    await copyIs('restoring')
+    // Also where the schedule and restores were switched off since.
+    expect(
+      await drillPass(now, { ...EXECUTION, restores: 'disabled', drills: 'disabled' }),
+    ).toBeUndefined()
+    await drive()
+    expect(await newestDrill(w.clusterId)).toEqual({
+      id,
+      state: 'verification_failed',
+      copy: 'discarded',
+      outcome: 'aborted',
+    })
+    await node.stop()
+  })
+
+  it('finishes a drill of the schedule through a short failure of the Control Store', async () => {
+    const { w, node } = await setup('nonprod')
+    await scheduleOnly(w)
+    await adopt(w)
+    await refresh(w)
+    const listed = await owner.browser.call('GET', `/api/v1/clusters/${w.clusterId}/backups`)
+    await verifyBackup(w.clusterId, listed.body.backups[0].id)
+    // Three times something fails, once each: counting the source, the lease during the discard,
+    // and the write of the outcome after the copy is gone.
+    await db.asSuperuser((c) =>
+      c.query(`CREATE SCHEMA drill_test; CREATE SEQUENCE drill_test.census; CREATE SEQUENCE drill_test.lease;
+        CREATE SEQUENCE drill_test.outcome;
+        CREATE FUNCTION drill_test.fail_once() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$
+        BEGIN
+          IF nextval(TG_ARGV[0]) = 1 THEN
+            IF TG_ARGV[0] = 'drill_test.lease' THEN
+              UPDATE operations.operations SET lease_expires_at = clock_timestamp() - interval '1 second'
+               WHERE operation_id = NEW.operation_id;
+            ELSE
+              RAISE EXCEPTION 'outage' USING ERRCODE = '57P01';
+            END IF;
+          END IF;
+          RETURN NEW;
+        END $$;
+        CREATE TRIGGER drill_census BEFORE INSERT ON nodes.jobs FOR EACH ROW
+          WHEN (NEW.capability = 'postgres.census@1') EXECUTE FUNCTION drill_test.fail_once('drill_test.census');
+        CREATE TRIGGER drill_lease AFTER UPDATE ON nodes.jobs FOR EACH ROW
+          WHEN (NEW.capability = 'restore.discard@1') EXECUTE FUNCTION drill_test.fail_once('drill_test.lease');
+        CREATE TRIGGER drill_outcome BEFORE UPDATE ON backups.drills FOR EACH ROW
+          WHEN (NEW.outcome = 'passed') EXECUTE FUNCTION drill_test.fail_once('drill_test.outcome')`),
+    )
+    try {
+      const DAY = 86_400_000
+      await drillPass(Math.floor(systemClock.nowMs() / DAY) * DAY + 3_600_000)
+      await drive()
+      const failures = await db.asSuperuser((c) =>
+        c.query(`SELECT (SELECT last_value FROM drill_test.census)::int AS census,
+          (SELECT last_value FROM drill_test.lease)::int AS lease,
+          (SELECT last_value FROM drill_test.outcome)::int AS outcome`),
+      )
+      // The outcome is written once more, never by the worker that lost the lease.
+      expect(failures.rows[0]).toMatchObject({ outcome: 2 })
+      expect(failures.rows[0]?.census).toBeGreaterThan(1)
+      expect(failures.rows[0]?.lease).toBeGreaterThan(1)
+    } finally {
+      await db.asSuperuser((c) => c.query('DROP SCHEMA drill_test CASCADE'))
+    }
+    const drill = await newestDrill(w.clusterId)
+    expect(drill).toMatchObject({ state: 'succeeded', copy: 'discarded', outcome: 'passed' })
+    const { rows } = await db.asSuperuser((c) =>
+      c.query(
+        `SELECT p ->> 'name' AS name FROM backups.restores, jsonb_array_elements(phases) p WHERE operation_id = $1`,
+        [drill.id],
+      ),
+    )
+    const compared = await db.asSuperuser((c) =>
+      c.query(
+        `SELECT k ->> 'outcome' AS outcome FROM backups.restores, jsonb_array_elements(checks) k
+          WHERE operation_id = $1 AND k ->> 'check' = 'source_comparison'`,
+        [drill.id],
+      ),
+    )
+    expect(compared.rows).toEqual([{ outcome: 'passed' }])
+    const names = rows.map((r) => r.name)
+    expect(new Set(names).size).toBe(names.length)
+    await node.stop()
+  })
+
+  it('gives way to an operation somebody asked for, and says nothing about the backup', async () => {
+    const { w, node, host } = await setup('nonprod')
+    await scheduleOnly(w)
+    await adopt(w)
+    await refresh(w)
+    const DAY = 86_400_000
+    const night = Math.floor(systemClock.nowMs() / DAY) * DAY + 3_600_000
+    const read = async (path: string) =>
+      (await owner.browser.call('GET', `/api/v1/clusters/${w.clusterId}/${path}`)).body
+    const ended = async () => {
+      const { id, copy, outcome } = await newestDrill(w.clusterId)
+      return {
+        state: (await view(id)).state,
+        reason: (await errorDetail(id))?.['reason'],
+        copy,
+        outcome,
+      }
+    }
+
+    const { repositoryId } = (await read('backups')).backups[0]
+    await planAndApply(`/api/v1/backup-repositories/${repositoryId}/ownership`, {
+      to: 'adopted_runs',
+      acknowledge: { hostConfigurationUnchanged: true },
+    })
+    // Somebody's backup run, queued after what the system started.
+    const asked = async () => {
+      const calls = (name: string) => host.calls.filter((call) => call === name).length
+      const before = calls('backup.run@1')
+      const looks = calls('run.status@2')
+      const lane = drive()
+      await vi.waitFor(() => expect(calls('run.status@2')).toBeGreaterThan(looks), 20_000)
+      // The worker's other lane.
+      await planAndApply(`/api/v1/clusters/${w.clusterId}/backup-runs`, {
+        repositoryId,
+        kind: 'incremental',
+      })
+      await lane
+      await drive()
+      expect(calls('backup.run@1')).toBe(before + 1)
+    }
+
+    // The pause between two looks, 30 seconds otherwise.
+    const drillKind = kinds.find((k) => k.kind === 'restore.drill') as unknown as {
+      d: { statusPollMs?: number; execution: () => BackupExecutionConfig }
+    }
+    drillKind.d.statusPollMs = 50
+    const cancels = () => host.calls.filter((call) => call === 'run.cancel@1').length
+
+    // Its worker is lost while the cancel is answered badly.
+    await db.asSuperuser((c) =>
+      c.query(`CREATE SCHEMA way_test; CREATE SEQUENCE way_test.lost;
+        CREATE FUNCTION way_test.lose() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$
+        BEGIN
+          IF nextval('way_test.lost') = 1 THEN
+            UPDATE operations.operations SET lease_expires_at = clock_timestamp() - interval '1 second'
+             WHERE operation_id = NEW.operation_id;
+          END IF;
+          RETURN NEW;
+        END $$;
+        CREATE TRIGGER lose AFTER UPDATE ON nodes.jobs FOR EACH ROW
+          WHEN (NEW.capability = 'run.cancel@1' AND NEW.state = 'completed') EXECUTE FUNCTION way_test.lose()`),
+    )
+    const [backup] = (await read('backups')).backups
+    await verifyBackup(w.clusterId, backup.id)
+    host.restoreHangs = 60_000
+    host.cancelInterrupted = true
+    expect(await drillPass(night)).toBeUndefined()
+    await asked()
+    await db.asSuperuser((c) => c.query('DROP SCHEMA way_test CASCADE'))
+    host.cancelInterrupted = false
+    // Its copy goes, and no finding opens.
+    expect(await ended()).toEqual({
+      state: 'verification_failed',
+      reason: 'gave_way',
+      copy: 'discarded',
+      outcome: 'aborted',
+    })
+    await findingsPass()
+    expect(await openFindings(w.clusterId)).not.toContain('backup_drill_failed')
+
+    // A cancel that does not arrive is asked for again, until the run is over.
+    const later = () =>
+      db.asSuperuser(async (c) => {
+        await c.query('SET session_replication_role = replica')
+        await c.query(
+          `UPDATE operations.operations SET created_at = created_at - interval '3 days' WHERE kind = 'restore.drill'`,
+        )
+      })
+    await later()
+    host.canceled = false
+    host.cancelLost = true
+    const lostBefore = cancels()
+    expect(await drillPass(night)).toBeUndefined()
+    const gone = asked()
+    await vi.waitFor(() => expect(cancels()).toBeGreaterThan(lostBefore), {
+      timeout: 20_000,
+      interval: 20,
+    })
+    host.cancelLost = false
+    await gone
+    expect(await newestDrill(w.clusterId)).toMatchObject({ copy: 'discarded', outcome: 'aborted' })
+    await findingsPass()
+    expect(await openFindings(w.clusterId)).not.toContain('backup_drill_failed')
+
+    // What a check found before stays found.
+    await later()
+    host.canceled = false
+    amcheckOutcome = 'failed'
+    expect(await drillPass(night)).toBeUndefined()
+    await asked()
+    amcheckOutcome = 'passed'
+    expect(await newestDrill(w.clusterId)).toMatchObject({ outcome: 'failed' })
+
+    // A run that failed while the node never got the cancel failed by itself.
+    await later()
+    host.canceled = false
+    host.cancelUnsent = true
+    await db.asSuperuser((c) =>
+      c.query(`CREATE SCHEMA way_test;
+        CREATE FUNCTION way_test.unsent() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN NEW.first_dispatched_at := NULL; RETURN NEW; END $$;
+        CREATE TRIGGER unsent BEFORE UPDATE ON nodes.jobs FOR EACH ROW
+          WHEN (NEW.capability = 'run.cancel@1' AND NEW.state = 'completed') EXECUTE FUNCTION way_test.unsent();
+        GRANT USAGE ON SCHEMA way_test TO PUBLIC`),
+    )
+    expect(await drillPass(night)).toBeUndefined()
+    await asked()
+    await db.asSuperuser((c) => c.query('DROP SCHEMA way_test CASCADE'))
+    host.cancelUnsent = false
+    expect(await newestDrill(w.clusterId)).toMatchObject({ outcome: 'failed' })
+
+    // Its schedule is switched off: one that restores is stopped, one that waits does not start.
+    const { execution } = drillKind.d
+    const off = () => ({ ...EXECUTION, drills: 'disabled' as const })
+    await later()
+    host.canceled = false
+    host.restoreHangs = 60_000
+    expect(await drillPass(night)).toBeUndefined()
+    const looks = host.calls.filter((call) => call === 'run.status@2').length
+    const stopped = drive()
+    await vi.waitFor(
+      () =>
+        expect(host.calls.filter((call) => call === 'run.status@2').length).toBeGreaterThan(looks),
+      20_000,
+    )
+    drillKind.d.execution = off
+    await stopped
+    expect(await newestDrill(w.clusterId)).toMatchObject({ copy: 'discarded', outcome: 'aborted' })
+    drillKind.d.execution = execution
+    await later()
+    host.canceled = false
+    const restores = () => host.calls.filter((call) => call === 'restore.execute@2').length
+    const restoresBefore = restores()
+    expect(await drillPass(night)).toBeUndefined()
+    drillKind.d.execution = off
+    await drive()
+    expect(restores()).toBe(restoresBefore)
+
+    drillKind.d.execution = execution
+
+    // Not for an operation that waits for a third one: it would not start any sooner.
+    await later()
+    host.canceled = false
+    host.restoreHangs = undefined
+    host.restoreLooks = 2
+    expect(await drillPass(night)).toBeUndefined()
+    const waiting = await db.asSuperuser(async (c) => {
+      await c.query('SET session_replication_role = replica')
+      const { rows } = await c.query(
+        `SELECT operation_id AS id FROM operations.operations
+          WHERE actor_kind = 'human' AND state = 'succeeded' ORDER BY created_at DESC LIMIT 2`,
+      )
+      const [id, holder] = rows.map((r) => r.id as string)
+      await c.query(
+        `UPDATE operations.operations SET state = 'queued', kind = 'backup.verify', apply_outcome = 'not_started',
+           verification_outcome = 'pending' WHERE operation_id = $1`,
+        [id],
+      )
+      await c.query(
+        `INSERT INTO operations.operation_locks (domain_key, operation_id) VALUES ('node:nod_01M70000000000000000000C01:packages', $1)`,
+        [holder],
+      )
+      await c.query(
+        `INSERT INTO operations.operation_events (operation_id, kind, detail)
+         VALUES ($1, 'locks_waiting', jsonb_build_object('domain', 'node:nod_01M70000000000000000000C01:packages', 'blockingOperationId', $2::text))`,
+        [id, holder],
+      )
+      return id
+    })
+    const cancelsBefore = cancels()
+    await drive()
+    expect(cancels()).toBe(cancelsBefore)
+    expect(await newestDrill(w.clusterId)).toMatchObject({ state: 'succeeded', outcome: 'passed' })
+    await db.asSuperuser(async (c) => {
+      await c.query('SET session_replication_role = replica')
+      await c.query(
+        `DELETE FROM operations.operation_locks WHERE domain_key = 'node:nod_01M70000000000000000000C01:packages'`,
+      )
+      await c.query(`UPDATE operations.operations SET state = 'canceled' WHERE operation_id = $1`, [
+        waiting,
+      ])
+    })
+
+    // Not a drill a person started, which needs no schedule; and the system never removes its copy.
+    host.canceled = false
+    host.restoreHangs = undefined
+    host.discardFails = true
+    const byHand = await planAndApply(`/api/v1/clusters/${w.clusterId}/drills`, {
+      repositoryId: backup.repositoryId,
+      selection: { kind: 'latest' },
+    })
+    expect(byHand.operation.state).toBe('verification_failed')
+    const before = host.calls.filter((c) => c === 'restore.discard@1').length
+    host.discardFails = false
+    expect(await drillPass(systemClock.nowMs())).toBe('none_due')
+    await drive()
+    expect(host.calls.filter((c) => c === 'restore.discard@1').length).toBe(before)
+    delete drillKind.d.statusPollMs
+    await node.stop()
+  }, 180_000)
+
+  it('cancels a drill of the schedule that does not end within three hours, and removes its copy', async () => {
+    const { w, node, host } = await setup('nonprod')
+    await scheduleOnly(w)
+    await adopt(w)
+    await refresh(w)
+    const read = async (path: string) =>
+      (await owner.browser.call('GET', `/api/v1/clusters/${w.clusterId}/${path}`)).body
+    await verifyBackup(w.clusterId, (await read('backups')).backups[0].id)
+    const DAY = 86_400_000
+    host.restoreHangs = 3 * 3_600_000 + 60_000
+    const later = () =>
+      db.asSuperuser(async (c) => {
+        await c.query('SET session_replication_role = replica')
+        await c.query(
+          `UPDATE operations.operations SET created_at = created_at - interval '2 days' WHERE kind = 'restore.drill'`,
+        )
+      })
+    // One that failed by itself failed, also after that time.
+    host.restoreBreaks = true
+    host.canceled = true
+    expect(await drillPass(Math.floor(systemClock.nowMs() / DAY) * DAY + 3_600_000)).toBeUndefined()
+    await drive()
+    expect(await newestDrill(w.clusterId)).toMatchObject({ outcome: 'failed' })
+    await later()
+    host.restoreBreaks = false
+    host.canceled = false
+    host.calls.length = 0
+    await drillPass(Math.floor(systemClock.nowMs() / DAY) * DAY + 3_600_000)
+    await drive()
+    expect(host.calls.filter((c) => /^(run.cancel|restore.discard)/.test(c))).toEqual([
+      'run.cancel@1',
+      'restore.discard@1',
+    ])
+    expect(await newestDrill(w.clusterId)).toMatchObject({
+      state: 'verification_failed',
+      copy: 'discarded',
+      outcome: 'aborted',
+    })
+    // It is not tried again within the week.
+    await later()
+    expect(await drillPass(Math.floor(systemClock.nowMs() / DAY) * DAY + 3_600_000)).toBe('refused')
+    expect(logLines.filter((l) => l.includes('scheduled_drill_refused')).at(-1)).toContain(
+      'drill_too_long',
+    )
+    await node.stop()
+
+    // The cancel did not arrive: the run goes on on the host. The next pass ends it, then removes the copy.
+    const away = await setup('nonprod')
+    await scheduleOnly(away.w)
+    await adopt(away.w)
+    await refresh(away.w)
+    const listed = await owner.browser.call('GET', `/api/v1/clusters/${away.w.clusterId}/backups`)
+    await verifyBackup(away.w.clusterId, listed.body.backups[0].id)
+    away.host.restoreHangs = 3 * 3_600_000 + 60_000
+    away.host.cancelLost = true
+    await drillPass(Math.floor(systemClock.nowMs() / DAY) * DAY + 3_600_000)
+    await drive()
+    expect(await newestDrill(away.w.clusterId)).toMatchObject({
+      state: 'verification_failed',
+      copy: 'needs_attention',
+      outcome: 'aborted',
+    })
+    away.host.cancelLost = false
+    expect(await drillPass(systemClock.nowMs())).toBeUndefined()
+    await drive()
+    expect(away.host.calls.filter((c) => /^(run.cancel|restore.discard)/.test(c))).toEqual([
+      'run.cancel@1',
+      'restore.discard@1',
+      'run.cancel@1',
+      'run.cancel@1',
+      'restore.discard@1',
+    ])
+    expect(await newestDrill(away.w.clusterId)).toMatchObject({ copy: 'discarded' })
+    await away.node.stop()
+  })
+
+  it('judges the drills of each repository by its own', async () => {
+    const { w, node } = await setup('nonprod')
+    const first = await adopt(w)
+    const second = 'bkr_01M4S9000000000000000000R3'
+    const DAY = 86_400_000
+    const now = systemClock.nowMs()
+    // `drills`: repository, days before now, outcome.
+    const findings = async (
+      adopted: number,
+      drills: readonly (readonly [string, number, 'passed' | 'failed' | 'aborted'])[],
+    ) => {
+      await db.asSuperuser(async (c) => {
+        await c.query('SET session_replication_role = replica')
+        await c.query('DELETE FROM backups.drills WHERE cluster_id = $1', [w.clusterId])
+        await c.query('DELETE FROM backups.repositories WHERE repository_id = $1', [second])
+        await c.query(
+          `UPDATE backups.repositories SET created_at = now() - interval '90 days' WHERE repository_id = $1`,
+          [first],
+        )
+        await c.query(
+          `INSERT INTO backups.repositories SELECT (jsonb_populate_record(r, jsonb_build_object(
+             'repository_id', $2::text, 'repo_index', 3, 'prefix', 'third/',
+             'created_at', now() - $3::int * interval '1 day'))).* FROM backups.repositories r WHERE repository_id = $1`,
+          [first, second, adopted],
+        )
+        for (const [repositoryId, days, outcome] of drills) {
+          const restoreId = newId('rst', now)
+          const at = new Date(now - days * DAY).toISOString()
+          await c.query(
+            `INSERT INTO backups.restores (restore_id, cluster_id, purpose, state, repository_id, destination_kind, node_id,
+               plan_id, checks, created_at, finished_at, discarded_at)
+             VALUES ($1, $2, 'drill', 'discarded', $3, 'scratch', $5, (SELECT plan_id FROM operations.plans LIMIT 1),
+               '[{"check":"census","outcome":"passed"}]', $4, $4, $4)`,
+            [restoreId, w.clusterId, repositoryId, at, node.nodeId],
+          )
+          await c.query(
+            `INSERT INTO backups.drills (drill_id, cluster_id, restore_id, repository_id, selection, mode, outcome, created_at, started_at, finished_at)
+             VALUES ($1, $2, $3, $4, 'latest', 'control_plane', $5, $6, $6, $6)`,
+            [newId('drl', now), w.clusterId, restoreId, repositoryId, outcome, at],
+          )
+        }
+      })
+      await storeOf(db, 'exdb_worker').transaction('test.findings', (tx) =>
+        maintainDrillFindings(tx, now, 'disabled', true),
+      )
+      return (await openFindings(w.clusterId)).filter((f) => f.startsWith('backup_drill'))
+    }
+    // The pass of the first one, or a drill that was stopped, says nothing about the second one.
+    const failed = [first, 9, 'passed'] as const
+    expect(await findings(90, [failed, [second, 2, 'failed'], [first, 1, 'passed']])).toEqual([
+      'backup_drill_failed',
+    ])
+    expect(
+      await findings(90, [
+        [first, 3, 'passed'],
+        [second, 2, 'failed'],
+        [second, 1, 'aborted'],
+      ]),
+    ).toEqual(['backup_drill_failed'])
+    expect(
+      await findings(90, [
+        [second, 2, 'failed'],
+        [second, 1, 'passed'],
+      ]),
+    ).toEqual([])
+    // Never drilled: two turns of nine days and two more, from the cluster's first pass or its adoption.
+    expect(
+      await findings(90, [
+        [first, 19, 'passed'],
+        [first, 1, 'passed'],
+      ]),
+    ).toEqual([])
+    expect(
+      await findings(90, [
+        [first, 21, 'passed'],
+        [first, 1, 'passed'],
+      ]),
+    ).toEqual(['backup_drill_overdue'])
+    expect(
+      await findings(5, [
+        [first, 21, 'passed'],
+        [first, 1, 'passed'],
+      ]),
+    ).toEqual([])
+    await node.stop()
+  })
+
   it('makes the restore of a drill that ended in the middle discardable (R-BKP-12)', async () => {
     const { w, node } = await setup('nonprod')
     const repositoryId = await adopt(w)
@@ -1802,6 +2564,8 @@ describe('backups through REST, the worker and a simulated node', () => {
         { census: 'passed', [present]: 'passed' },
       ],
     ]
+    // This test is about the restored side alone.
+    sourceCensus = new NodeFailure([], 'the cluster cannot be reached')
     for (const [name, numbers, said, checks] of cases) {
       census = numbers
       censusOutcome = said
@@ -2107,6 +2871,214 @@ describe('backups through REST, the worker and a simulated node', () => {
       'capability_unsupported',
     ])
     expect(host.calls).not.toContain('backup.verify@1')
+    await node.stop()
+  })
+
+  it('holds a drill against the running source cluster and records both sides', async () => {
+    const { w, node, host } = await setup('nonprod')
+    const repositoryId = await adopt(w)
+    await refresh(w)
+    const read = async (path: string) =>
+      (await owner.browser.call('GET', `/api/v1/clusters/${w.clusterId}/${path}`)).body
+    await verifyBackup(w.clusterId, (await read('backups')).backups[0].id)
+    const drill = async () => {
+      const { operation } = await planAndApply(`/api/v1/clusters/${w.clusterId}/drills`, {
+        repositoryId,
+        selection: { kind: 'latest' },
+      })
+      return { operation, drill: (await read('drills')).drills[0] }
+    }
+    const same = await drill()
+    expect(censusArgs).toMatchObject({
+      beforeTransactionId: 48_211,
+      cluster: { systemIdentifier: w.systemIdentifier },
+    })
+    expect(same).toMatchObject({
+      operation: { state: 'succeeded' },
+      drill: {
+        outcome: 'passed',
+        counts: { tables: 12, rows: 3400, roles: 3 },
+        // It ran on the cluster's own server, and the record says so.
+        comparison: {
+          outcome: 'passed',
+          host: 'source',
+          source: { tables: 14, estimatedRows: 3600, roles: 4 },
+        },
+      },
+    })
+    sourceCensus = sourceOf(13)
+    expect((await drill()).drill).toMatchObject({
+      outcome: 'failed',
+      counts: { tables: 12 },
+      comparison: { outcome: 'failed', detail: 'app tables: 12 restored, 13 expected' },
+    })
+    expect(host.calls.filter((c) => c === 'restore.discard@1')).toHaveLength(2)
+    // A source that cannot be read is no fault of the backup, and never a match.
+    sourceCensus = new NodeFailure([], 'the cluster cannot be reached')
+    expect((await drill()).drill).toMatchObject({
+      outcome: 'passed',
+      comparison: { outcome: 'not_run', source: null },
+    })
+    await node.stop()
+  })
+
+  it('restores, counts, compares and discards every week by itself', async () => {
+    const { w, node, host } = await setup('nonprod')
+    // The clusters of the other tests have no node any more.
+    await scheduleOnly(w)
+    const repositoryId = await adopt(w)
+    await refresh(w)
+    const read = async (path: string) =>
+      (await owner.browser.call('GET', `/api/v1/clusters/${w.clusterId}/${path}`)).body
+    const DAY = 86_400_000
+    const night = Math.floor(systemClock.nowMs() / DAY) * DAY + 3_600_000
+    const drills = async () => (await read('drills')).drills as Record<string, unknown>[]
+
+    // By day, and where restores are not activated, nothing starts.
+    expect(await drillPass(night + 9 * 3_600_000)).toBe('none_due')
+    expect(await drillPass(night, { ...EXECUTION, restores: 'disabled' })).toBe('none_due')
+    // Restores into scratch alone are for a person's drill.
+    expect(await drillPass(night, { ...EXECUTION, drills: 'disabled' })).toBe('none_due')
+    expect((await read('backups')).backups[0].verification.state).toBe('pending')
+
+    // Only a backup whose files were checked is restored; the nightly check comes first, and the
+    // worker's log names the reason.
+    expect(await drillPass(night)).toBe('refused')
+    const refusal = logLines.filter((l) => l.includes('scheduled_drill_refused')).at(-1) ?? '{}'
+    expect(JSON.parse(refusal)).toMatchObject({ repositoryId, reason: 'restore.source-verified' })
+    expect(refusal).not.toContain('droppedFields')
+
+    // A refused pass leaves nothing behind, no denied plan either.
+    const plans = await db.asSuperuser((c) =>
+      c.query(
+        `SELECT count(*)::int AS n FROM operations.plans p JOIN operations.plan_bodies b USING (plan_id)
+          WHERE p.actor_kind = 'system' AND p.kind = 'restore.drill' AND strpos(b.body, $1) > 0`,
+        [w.clusterId],
+      ),
+    )
+    expect(plans.rows).toEqual([{ n: 0 }])
+
+    await verifyBackup(w.clusterId, (await read('backups')).backups[0].id)
+    expect(await drills()).toEqual([])
+
+    // A production database on the cluster changes nothing: the drill reads the repository only.
+    await placeTarget(db, w, 'prod')
+    expect(await drillPass(night)).toBeUndefined()
+    await drive()
+    expect(await drills()).toMatchObject([
+      {
+        repositoryId,
+        outcome: 'passed',
+        counts: { tables: 12, rows: 3400, roles: 3 },
+        comparison: { outcome: 'passed', host: 'source' },
+      },
+    ])
+    expect(host.calls.filter((c) => c === 'restore.discard@1')).toHaveLength(1)
+    expect((await read('backups')).backups[0].restoreTest.state).toBe('passed')
+    // The system started it, and no approval stood in its way.
+    const operations = await db.asSuperuser((c) =>
+      c.query(
+        `SELECT actor_kind, state FROM operations.operations WHERE kind = 'restore.drill' AND created_at > now() - interval '1 hour'
+          ORDER BY created_at DESC LIMIT 1`,
+      ),
+    )
+    expect(operations.rows).toEqual([{ actor_kind: 'system', state: 'succeeded' }])
+
+    // A second repository whose turn has not come yet is no reason for an alarm.
+    await db.asSuperuser(async (c) => {
+      await c.query('SET session_replication_role = replica')
+      await c.query(
+        `INSERT INTO backups.repositories SELECT (jsonb_populate_record(r, jsonb_build_object(
+           'repository_id', 'bkr_01M4S9000000000000000000R2', 'repo_index', 2, 'prefix', 'second/',
+           'created_at', now() - interval '90 days'))).* FROM backups.repositories r WHERE repository_id = $1`,
+        [repositoryId],
+      )
+    })
+    await storeOf(db, 'exdb_worker').transaction('test.findings', (tx) =>
+      maintainDrillFindings(tx, systemClock.nowMs(), 'disabled', true),
+    )
+    expect(await openFindings(w.clusterId)).not.toContain('backup_drill_overdue')
+    expect(await openFindings(w.clusterId)).not.toContain('backup_drill_never_run')
+
+    // Proven: nothing until the next week.
+    expect(await drillPass(night)).toBe('none_due')
+    expect(await drillPass(night + 6 * DAY)).toBe('none_due')
+    await node.stop()
+  })
+
+  it('starts no drill by itself without room to spare, beside a left copy or on an old agent', async () => {
+    const { w, node, host } = await setup('nonprod')
+    await scheduleOnly(w)
+    const repositoryId = await adopt(w)
+    await refresh(w)
+    const read = async (path: string) =>
+      (await owner.browser.call('GET', `/api/v1/clusters/${w.clusterId}/${path}`)).body
+    await verifyBackup(w.clusterId, (await read('backups')).backups[0].id)
+    const DAY = 86_400_000
+    const night = Math.floor(systemClock.nowMs() / DAY) * DAY + 3_600_000
+    // The node would take it (the backup and a tenth fit); a person's drill runs.
+    host.available = 399_000_000
+    expect(await drillPass(night)).toBeUndefined()
+    await drive()
+    expect(host.calls).not.toContain('restore.execute@2')
+    expect(await read('drills')).toMatchObject({ drills: [] })
+    // The attempt counts: the next one waits for the next night.
+    expect(await drillPass(night)).toBe('none_due')
+    const { operation } = await planAndApply(`/api/v1/clusters/${w.clusterId}/drills`, {
+      repositoryId,
+      selection: { kind: 'latest' },
+    })
+    expect(operation.state).toBe('succeeded')
+
+    // A drill whose copy is still on the disk: nothing more is put beside it.
+    await db.asSuperuser(async (c) => {
+      await c.query('SET session_replication_role = replica')
+      await c.query(
+        `UPDATE backups.restores SET state = 'failed', discarded_at = NULL WHERE cluster_id = $1`,
+        [w.clusterId],
+      )
+      await c.query(
+        `UPDATE backups.drills SET outcome = 'failed', measured_rto_seconds = NULL WHERE cluster_id = $1`,
+        [w.clusterId],
+      )
+    })
+    expect(await drillPass(night + 2 * DAY)).toBe('refused')
+    expect(logLines.filter((l) => l.includes('scheduled_drill_refused')).at(-1)).toContain(
+      'scratch_left',
+    )
+    await node.stop()
+
+    // An agent that cannot count what it restored: no drill starts.
+    const old = await setup('nonprod', ['restore.execute@2', 'run.status@2'])
+    await adopt(old.w)
+    await refresh(old.w)
+    await scheduleOnly(old.w)
+    expect(await drillPass(night)).toBe('refused')
+    expect(logLines.filter((l) => l.includes('scheduled_drill_refused')).at(-1)).toContain(
+      'capability_unsupported',
+    )
+    expect(old.host.calls).not.toContain('backup.verify@1')
+    await old.node.stop()
+  })
+
+  it('says when the agent of the source cannot count it', async () => {
+    const { w, node } = await setup('nonprod', ['postgres.census@1'])
+    const repositoryId = await adopt(w)
+    await refresh(w)
+    const read = async (path: string) =>
+      (await owner.browser.call('GET', `/api/v1/clusters/${w.clusterId}/${path}`)).body
+    await verifyBackup(w.clusterId, (await read('backups')).backups[0].id)
+    await planAndApply(`/api/v1/clusters/${w.clusterId}/drills`, {
+      repositoryId,
+      selection: { kind: 'latest' },
+    })
+    expect((await read('drills')).drills[0]).toMatchObject({
+      outcome: 'passed',
+      comparison: {
+        outcome: 'not_run',
+        detail: 'the node agent of the source cluster cannot count it; update the agent',
+      },
+    })
     await node.stop()
   })
 
@@ -2664,6 +3636,360 @@ describe('backups through REST, the worker and a simulated node', () => {
   })
 })
 
+describe('a drill on another machine (ADR-0044)', () => {
+  const POLICY = {
+    schedules: [],
+    retention: { fullCount: 2, differentialCount: null, logicalDays: null },
+    archiveTimeoutSeconds: null,
+    objectives: { rpoSeconds: null, rtoSeconds: null },
+    drillCadenceDays: 7,
+  }
+
+  /** A node on a server of its own; `holds`: it reports this cluster besides. */
+  async function secondNode(holds?: World) {
+    const w = await registryWorld(db)
+    const host: Host = {
+      systemIdentifier: w.systemIdentifier,
+      labels: [FULL],
+      runs: new Map(),
+      calls: [],
+      runLabel: INCREMENTAL,
+    }
+    const node = await simulatedNode(
+      db,
+      keyring,
+      { ...w, systemIdentifier: holds?.systemIdentifier ?? w.systemIdentifier },
+      answer(host),
+      holds === undefined ? { holdsNoCluster: true } : {},
+    )
+    node.start()
+    return { node, host, serverId: w.serverId, world: w }
+  }
+
+  /** The node's last heartbeat is two days old, as after the loss of its server. */
+  const silence = (nodeId: string) =>
+    db.asSuperuser(async (c) => {
+      await c.query('SET session_replication_role = replica')
+      await c.query(
+        `UPDATE nodes.nodes SET last_heartbeat_at = now() - interval '2 days' WHERE node_id = $1`,
+        [nodeId],
+      )
+    })
+
+  /** Eight days pass for the cluster's drills; the next one is due. */
+  const age = (w: World) =>
+    db.asSuperuser(async (c) => {
+      await c.query('SET session_replication_role = replica')
+      for (const table of ['drills', 'restores']) {
+        await c.query(
+          `UPDATE backups.${table} SET created_at = created_at - interval '8 days' WHERE cluster_id = $1`,
+          [w.clusterId],
+        )
+      }
+      await c.query(
+        `UPDATE backups.drills SET started_at = started_at - interval '8 days', finished_at = finished_at - interval '8 days'
+          WHERE cluster_id = $1`,
+        [w.clusterId],
+      )
+      await c.query(
+        `UPDATE operations.operations SET created_at = created_at - interval '9 days'
+          WHERE kind = 'restore.drill' AND operation_id IN (SELECT operation_id FROM backups.restores WHERE cluster_id = $1)`,
+        [w.clusterId],
+      )
+    })
+  const night = () => Math.floor(systemClock.nowMs() / 86_400_000) * 86_400_000 + 3_600_000
+
+  it('runs where the policy says, also without the cluster, and never moves to the source by itself', async () => {
+    // A cluster that is backed up at the hour of the schedule.
+    const neighbor = await setup('nonprod')
+    await adopt(neighbor.w)
+    await refresh(neighbor.w)
+    await neighbor.node.stop()
+    await db.asSuperuser(async (c) => {
+      await c.query('SET session_replication_role = replica')
+      await c.query(
+        `UPDATE backups.catalog b SET started_at = $2, finished_at = $2 FROM backups.repositories r
+          WHERE r.repository_id = b.repository_id AND r.cluster_id = $1`,
+        [neighbor.w.clusterId, new Date(night() - 86_400_000)],
+      )
+    })
+    const { w, node, host } = await setup('nonprod')
+    await scheduleOnly(w)
+    const repositoryId = await adopt(w, 'hetzner_object_storage')
+    await refresh(w)
+    const other = await secondNode()
+    const standby = await secondNode(w)
+    const read = async (path: string) =>
+      (await owner.browser.call('GET', `/api/v1/clusters/${w.clusterId}/${path}`)).body
+    const policyPath = `/api/v1/clusters/${w.clusterId}/backup-policy`
+    const drillPath = `/api/v1/clusters/${w.clusterId}/drills`
+    const refusal = async (path: string, body: unknown) => {
+      const r = await owner.browser.call('POST', path, body)
+      return [r.status, r.body?.details?.reason ?? r.body?.code]
+    }
+    const latest = { repositoryId, selection: { kind: 'latest' } }
+
+    expect(await refusal(policyPath, { ...POLICY, drillNodeId: node.nodeId })).toEqual([
+      409,
+      'drill_node_is_source',
+    ])
+    expect(await refusal(policyPath, { ...POLICY, drillNodeId: standby.node.nodeId })).toEqual([
+      409,
+      'drill_node_holds_cluster',
+    ])
+    await standby.node.stop()
+    const set = await planAndApply(policyPath, { ...POLICY, drillNodeId: other.node.nodeId })
+    expect(set.operation.state).toBe('succeeded')
+    expect((await read('backup-policy')).policy.drillNodeId).toBe(other.node.nodeId)
+    // A client that does not know the member leaves it out.
+    expect(await refusal(policyPath, POLICY)).toEqual([409, 'policy_drill_node_omitted'])
+
+    await verifyBackup(w.clusterId, (await read('backups')).backups[0].id)
+    expect(await refusal(drillPath, { ...latest, nodeId: node.nodeId })).toEqual([
+      409,
+      'drill_node_not_named',
+    ])
+    const drill = await planAndApply(drillPath, latest)
+    expect(drill.operation.state).toBe('succeeded')
+    const ran = ['restore.prepare@1', 'restore.execute@2', 'restore.discard@1']
+    expect(other.host.calls).toEqual(expect.arrayContaining(ran))
+    expect(host.calls.filter((call) => call.startsWith('restore.'))).toEqual([])
+    expect((await read('restores')).restores[0].destination.nodeId).toBe(other.node.nodeId)
+    const [first] = (await read('drills')).drills
+    expect(first).toMatchObject({
+      outcome: 'passed',
+      comparison: { outcome: 'passed', host: 'other', provesServerLoss: true },
+    })
+
+    // The cluster's own server is gone: the weekly drill is for exactly this.
+    await node.stop()
+    await silence(node.nodeId)
+    // Its PostgreSQL died first, and the agent reported a host without a cluster.
+    await db.asSuperuser((c) =>
+      c.query(`UPDATE nodes.nodes SET clusters = '[]' WHERE node_id = $1`, [node.nodeId]),
+    )
+    await age(w)
+    // The host of the drill makes backups at that hour, then the cluster's own does: only the first counts.
+    const madeOn = (serverId: string) =>
+      db.asSuperuser(async (c) => {
+        await c.query('SET session_replication_role = replica')
+        await c.query('UPDATE registry.clusters SET server_id = $2 WHERE cluster_id = $1', [
+          neighbor.w.clusterId,
+          serverId,
+        ])
+      })
+    await madeOn(other.serverId)
+    expect(await drillPass(night())).toBe('refused')
+    await madeOn(w.serverId)
+    expect(await drillPass(night())).toBeUndefined()
+    await drive()
+    // Its id is of the schedule's moved hour, so it is listed behind the other one.
+    const { drills } = await read('drills')
+    expect(drills).toHaveLength(2)
+    const alone = drills.find((d: { id: string }) => d.id !== first.id)
+    expect(alone).toMatchObject({
+      outcome: 'passed',
+      comparison: { outcome: 'not_run', host: 'other', source: null },
+    })
+    expect(alone.comparison.detail).toContain('node_offline')
+    expect((await read('restores')).restores.map((r: { state: string }) => r.state)).toEqual([
+      'discarded',
+      'discarded',
+    ])
+
+    // Without the named node there is no drill, and none on the cluster's own server.
+    await other.node.stop()
+    await silence(other.node.nodeId)
+    expect((await refusal(drillPath, latest))[1]).toBe('NODE_OFFLINE')
+    await age(w)
+    logLines.length = 0
+    await drillPass(night())
+    await drive()
+    expect(logLines.join('')).toContain('NODE_OFFLINE')
+    expect((await read('drills')).drills).toHaveLength(2)
+    expect(host.calls.filter((call) => call.startsWith('restore.'))).toEqual([])
+  })
+
+  it('goes on at home after the other machine was given up with a copy on it', async () => {
+    const { w, node, host } = await setup('nonprod')
+    await scheduleOnly(w)
+    await adopt(w)
+    await refresh(w)
+    const other = await secondNode()
+    const policyPath = `/api/v1/clusters/${w.clusterId}/backup-policy`
+    const read = async (path: string) =>
+      (await owner.browser.call('GET', `/api/v1/clusters/${w.clusterId}/${path}`)).body
+    await planAndApply(policyPath, { ...POLICY, drillNodeId: other.node.nodeId })
+    await verifyBackup(w.clusterId, (await read('backups')).backups[0].id)
+    await drillPass(night())
+    await drive()
+    expect(other.host.calls).toContain('restore.execute@2')
+    await other.node.stop()
+    await age(w)
+    const sql = (text: string, id: string) =>
+      db.asSuperuser(async (c) => {
+        await c.query('SET session_replication_role = replica')
+        await c.query(text, [id])
+      })
+    // Its discard never came through.
+    await sql(
+      `UPDATE backups.restores SET state = 'ready', discarded_at = NULL WHERE cluster_id = $1`,
+      w.clusterId,
+    )
+    await planAndApply(policyPath, { ...POLICY, drillNodeId: null })
+    const left = async () => {
+      await storeOf(db, 'exdb_worker').transaction('test.findings', (tx) =>
+        maintainDrillFindings(tx, systemClock.nowMs()),
+      )
+      return (await openFindings(w.clusterId)).includes('restore_scratch_left')
+    }
+    expect(await left()).toBe(true)
+
+    await sql(`UPDATE nodes.nodes SET state = 'revoked' WHERE node_id = $1`, other.node.nodeId)
+    await drillPass(night())
+    await drive()
+    expect(host.calls).toContain('restore.execute@2')
+    // The copy may still be on that disk until someone says that the server is gone.
+    expect(await left()).toBe(true)
+    expect(other.host.calls.filter((call) => call === 'restore.discard@1')).toHaveLength(1)
+
+    // Enrolled again, that server does not answer; the newer copy at home goes all the same.
+    const again = await simulatedNode(
+      db,
+      keyring,
+      { ...w, serverId: other.serverId },
+      answer(other.host),
+      { holdsNoCluster: true },
+    )
+    await silence(again.nodeId)
+    await sql(
+      `UPDATE backups.restores SET state = 'ready', discarded_at = NULL WHERE cluster_id = $1`,
+      w.clusterId,
+    )
+    const discards = () => host.calls.filter((call) => call === 'restore.discard@1').length
+    const before = discards()
+    await age(w)
+    await drillPass(systemClock.nowMs())
+    await drive()
+    expect(discards()).toBe(before + 1)
+    await sql(
+      `UPDATE registry.servers SET state = 'retired', retired_at = now(),
+              retired_by_operation_id = (SELECT max(operation_id) FROM operations.operations) WHERE server_id = $1`,
+      other.serverId,
+    )
+    expect(await left()).toBe(false)
+    // Nor does it keep the cluster from being retired.
+    const open = await backupDependencies(storeOf(db, 'exdb_serve'), {
+      kind: 'cluster',
+      id: w.clusterId,
+    })
+    expect(open.dependencies.map((d) => d.reason)).not.toContain('restore_not_discarded')
+    await node.stop()
+  })
+
+  it('clears the copy through the new node when the same server is enrolled again', async () => {
+    const { w, node } = await setup('nonprod')
+    await scheduleOnly(w)
+    await adopt(w)
+    await refresh(w)
+    const other = await secondNode()
+    const policyPath = `/api/v1/clusters/${w.clusterId}/backup-policy`
+    const read = async (path: string) =>
+      (await owner.browser.call('GET', `/api/v1/clusters/${w.clusterId}/${path}`)).body
+    await planAndApply(policyPath, { ...POLICY, drillNodeId: other.node.nodeId })
+    // The name survives a policy without a drill node, and an agent that reports no cluster.
+    await planAndApply(policyPath, { ...POLICY, drillNodeId: null })
+    const sql = (text: string, id: string) =>
+      db.asSuperuser(async (c) => {
+        await c.query('SET session_replication_role = replica')
+        await c.query(text, [id])
+      })
+    await verifyBackup(w.clusterId, (await read('backups')).backups[0].id)
+    await sql(`UPDATE nodes.nodes SET clusters = '[]' WHERE node_id = $1`, node.nodeId)
+    await planAndApply(policyPath, { ...POLICY, drillNodeId: other.node.nodeId })
+    await drillPass(night())
+    await drive()
+    await sql(
+      `UPDATE backups.restores SET state = 'ready', discarded_at = NULL WHERE cluster_id = $1`,
+      w.clusterId,
+    )
+    await other.node.stop()
+    await sql(`UPDATE nodes.nodes SET state = 'revoked' WHERE node_id = $1`, other.node.nodeId)
+
+    const calls: string[] = []
+    const again = await simulatedNode(
+      db,
+      keyring,
+      { ...w, serverId: other.serverId },
+      answer({ ...other.host, calls }),
+      { holdsNoCluster: true },
+    )
+    again.start()
+    await planAndApply(policyPath, { ...POLICY, drillNodeId: again.nodeId })
+    await age(w)
+    await drillPass(systemClock.nowMs())
+    await drive()
+    expect(calls).toContain('restore.discard@1')
+    expect((await read('restores')).restores[0].state).toBe('discarded')
+    await again.stop()
+    await node.stop()
+  })
+
+  it('does not run a plan whose place the policy changed, and null brings the drills back', async () => {
+    const { w, node, host } = await setup('nonprod')
+    const repositoryId = await adopt(w)
+    await refresh(w)
+    const other = await secondNode()
+    const policyPath = `/api/v1/clusters/${w.clusterId}/backup-policy`
+    const drillPath = `/api/v1/clusters/${w.clusterId}/drills`
+    const backups = await owner.browser.call('GET', `/api/v1/clusters/${w.clusterId}/backups`)
+    await verifyBackup(w.clusterId, backups.body.backups[0].id)
+    const latest = { repositoryId, selection: { kind: 'latest' } }
+    const planned = await owner.browser.call('POST', drillPath, latest)
+    expect(planned.status).toBe(201)
+    await planAndApply(policyPath, { ...POLICY, drillNodeId: other.node.nodeId })
+    await owner.reauth()
+    const stale = await owner.browser.call('POST', `/api/v1/plans/${planned.body.id}/apply`, {})
+    expect([stale.status, stale.body?.code]).toEqual([409, 'PLAN_STALE'])
+    await planAndApply(policyPath, { ...POLICY, drillNodeId: null })
+    expect((await planAndApply(drillPath, latest)).operation.state).toBe('succeeded')
+    expect(host.calls).toContain('restore.execute@2')
+    expect(other.host.calls).not.toContain('restore.execute@2')
+    const drills = await owner.browser.call('GET', drillPath)
+    expect(drills.body.drills[0].comparison).toMatchObject({
+      host: 'source',
+      provesServerLoss: false,
+    })
+    await node.stop()
+    await other.node.stop()
+  })
+
+  it('counts the server of a drill node as production when the cluster is', async () => {
+    const { w, node } = await setup('prod')
+    const other = await secondNode()
+    const store = storeOf(db, 'exdb_serve')
+    const tiers = async () => [
+      (await registryChains(store).server(other.serverId))?.tier,
+      (await nodePolicySubject(store, { serverId: other.serverId })).tier,
+    ]
+    // A cluster without a tier counts as production by itself; the second server's own is nonprod.
+    await placeTarget(db, other.world, 'nonprod')
+    expect(await tiers()).toEqual(['nonprod', 'nonprod'])
+    await planAndApply(`/api/v1/clusters/${w.clusterId}/backup-policy`, {
+      ...POLICY,
+      drillNodeId: other.node.nodeId,
+    })
+    expect(await tiers()).toEqual(['prod', 'prod'])
+    // What a person sees is what is asked of them.
+    const server = await owner.browser.call('GET', `/api/v1/servers/${other.serverId}`)
+    expect(server.body.derivedTier).toBe('prod')
+    const revoke = await owner.browser.call('POST', `/api/v1/nodes/${other.node.nodeId}/revoke`, {})
+    expect(JSON.stringify(revoke.body)).toContain(`"drillsOfClusters":["${w.clusterId}"]`)
+    await node.stop()
+    await other.node.stop()
+  })
+})
+
 describe("the worker's dispatch re-check", () => {
   it('stops a verification, a catalog refresh and an agent adoption whose authority is gone (review F-6)', async () => {
     const w = await registryWorld(db)
@@ -2698,5 +4024,313 @@ describe("the worker's dispatch re-check", () => {
     }
     // A kind outside the list is not re-checked here (its own apply checks hold).
     expect(await decide('registry.test')).toEqual([])
+  })
+})
+
+describe('the nightly check of new backups (architecture.md §6)', () => {
+  const DAY = 86_400_000
+  const HOUR = 3_600_000
+  /** The last night that is over: 01:00 UTC of a day whose 05:00 has passed. */
+  const night = Math.floor((systemClock.nowMs() - 5 * HOUR) / DAY) * DAY + HOUR
+
+  const systemChecks = async (clusterId: string) => {
+    const { rows } = await db.asSuperuser((c) =>
+      c.query(
+        `SELECT o.operation_id AS id, o.state FROM operations.operations o
+           JOIN operations.plan_bodies b ON b.plan_id = o.plan_id
+          WHERE o.kind = 'backup.verify' AND o.actor_kind = 'system'
+            AND b.body::jsonb #>> '{content,clusterId}' = $1 ORDER BY o.created_at`,
+        [clusterId],
+      ),
+    )
+    return rows as { id: string; state: string }[]
+  }
+  const only = async (w: World) =>
+    (await owner.browser.call('GET', `/api/v1/clusters/${w.clusterId}/backups`)).body.backups[0]
+  /** The backup becomes one of this night, made at `madeAt`. */
+  const madeAt = (backupId: string, at: number) =>
+    db.asSuperuser(async (c) => {
+      await c.query('SET session_replication_role = replica')
+      await c.query(
+        `UPDATE backups.catalog SET started_at = $2, finished_at = $2::timestamptz + interval '1 minute'
+          WHERE backup_id = $1`,
+        [backupId, new Date(at).toISOString()],
+      )
+    })
+  const aged = (hours: number) =>
+    db.asSuperuser(async (c) => {
+      await c.query('SET session_replication_role = replica')
+      await c.query(
+        `UPDATE operations.operations SET created_at = created_at - make_interval(hours => $1)
+          WHERE kind = 'backup.verify' AND actor_kind = 'system'`,
+        [hours],
+      )
+    })
+  const ready = async () => {
+    const world = await setup('nonprod')
+    await scheduleOnly(world.w)
+    await adopt(world.w)
+    await refresh(world.w)
+    return world
+  }
+
+  it('checks a backup nobody has checked, once, at night, where runs are activated', async () => {
+    const { w, node, host } = await ready()
+    expect(await checkPass(night + 5 * HOUR)).toBe('none_due')
+    expect(await checkPass(night, { backups: 'disabled', restores: 'disabled' })).toBe('none_due')
+    expect(await systemChecks(w.clusterId)).toEqual([])
+
+    expect(await checkPass(night)).toBeUndefined()
+    // It waits for the worker; the next pass starts no second one.
+    expect(await checkPass(night)).toBe('none_due')
+    await aged(30)
+    expect(await checkPass(night)).toBe('refused')
+    expect(await systemChecks(w.clusterId)).toMatchObject([{ state: 'queued' }])
+    await drive()
+    expect(await systemChecks(w.clusterId)).toMatchObject([{ state: 'succeeded' }])
+    expect((await only(w)).verification.state).toBe('passed')
+    expect((await only(w)).latestCheck).toMatchObject({ state: 'passed' })
+    expect(await checkPass(night)).toBe('none_due')
+    expect(host.calls.filter((c) => c === 'backup.verify@1')).toHaveLength(1)
+    await node.stop()
+  })
+
+  it('keeps away from the time of a backup, and is stopped when that time comes', async () => {
+    const { w, node, host } = await ready()
+    const { id } = await only(w)
+    await madeAt(id, night - DAY + 20 * 60_000)
+    expect(await checkPass(night)).toBe('refused')
+    expect(await systemChecks(w.clusterId)).toEqual([])
+
+    // The next backup is due an hour and a half after the start; by now that is long over.
+    await madeAt(id, night - DAY + 90 * 60_000)
+    host.verifyHangs = true
+    expect(await checkPass(night)).toBeUndefined()
+    await drive()
+    const [stopped] = await systemChecks(w.clusterId)
+    expect(stopped?.state).toBe('verification_failed')
+    expect((await errorDetail(stopped?.id ?? ''))?.['reason']).toBe('gave_way')
+    // That says nothing about the backup: it is still unchecked, and no fault is reported.
+    expect((await only(w)).verification.state).toBe('pending')
+    expect((await only(w)).latestCheck).toMatchObject({ state: 'not_finished', reason: 'gave_way' })
+
+    // It is tried again after an hour, three times a night at most.
+    host.verifyHangs = false
+    host.canceled = false
+    host.verifyErrors = null
+    // The one that gave way does not count.
+    for (const tries of [2, 3, 4]) {
+      expect(await checkPass(night)).toBe('none_due')
+      await aged(2)
+      await madeAt(id, night - DAY + 5 * HOUR)
+      expect(await checkPass(night)).toBeUndefined()
+      await drive()
+      expect(await systemChecks(w.clusterId)).toHaveLength(tries)
+    }
+    await aged(2)
+    expect(await checkPass(night)).toBe('none_due')
+    await madeAt(id, systemClock.nowMs() - 30 * DAY)
+    await findingsPass()
+    expect(await openFindings(w.clusterId)).not.toContain('backup_check_overdue')
+    const overdue = async () => {
+      await findingsPass(EXECUTION)
+      const { rows } = await db.asSuperuser((c) =>
+        c.query(
+          `SELECT severity FROM observation.subject_findings
+            WHERE cluster_id = $1 AND code = 'backup_check_overdue' AND state = 'open'`,
+          [w.clusterId],
+        ),
+      )
+      return rows.map((r: { severity: string }) => r.severity)
+    }
+    // However old the backup is: first it only waits, and two nights later somebody hears of it.
+    expect(await overdue()).toEqual(['info'])
+    await db.asSuperuser(async (c) => {
+      await c.query('SET session_replication_role = replica')
+      await c.query(
+        `UPDATE observation.subject_findings SET first_seen_at = first_seen_at - interval '3 days' WHERE cluster_id = $1`,
+        [w.clusterId],
+      )
+    })
+    expect(await overdue()).toEqual(['warning'])
+    // The next night has its own attempts.
+    await aged(13)
+    host.verifyErrors = null
+    expect(await checkPass(night)).toBeUndefined()
+    await drive()
+    host.verifyErrors = 0
+    await verifyBackup(w.clusterId, id)
+    await findingsPass(EXECUTION)
+    expect(await openFindings(w.clusterId)).not.toContain('backup_check_overdue')
+    await node.stop()
+  })
+
+  it('keeps the weekly drill away from the time of a backup, and stops it when that time comes', async () => {
+    const { w, node, host } = await ready()
+    const { id, repositoryId } = await only(w)
+    await verifyBackup(w.clusterId, id)
+    // Nobody knows yet how long a restore takes, so an hour is not enough.
+    await madeAt(id, night - DAY + 90 * 60_000)
+    const logged = logLines.length
+    expect(await drillPass(night)).toBe('refused')
+    expect(logLines.slice(logged).join()).not.toContain('scheduled_drill_failed')
+
+    // A person's drill took a moment: now an hour is plenty, and long over by now.
+    await planAndApply(`/api/v1/clusters/${w.clusterId}/drills`, {
+      repositoryId,
+      selection: { kind: 'latest' },
+    })
+    await db.asSuperuser(async (c) => {
+      await c.query('SET session_replication_role = replica')
+      await c.query(`DELETE FROM backups.drills WHERE cluster_id = $1`, [w.clusterId])
+      await c.query(
+        `UPDATE backups.runs SET started_at = finished_at - interval '1 minute' WHERE cluster_id = $1 AND purpose = 'restore'`,
+        [w.clusterId],
+      )
+    })
+    host.restoreHangs = 60_000
+    expect(await drillPass(night)).toBeUndefined()
+    await drive()
+    const { body } = await owner.browser.call('GET', `/api/v1/clusters/${w.clusterId}/drills`)
+    expect(body.drills).toMatchObject([{ outcome: 'aborted' }])
+    expect(host.calls.filter((c) => /^(run.cancel|restore.discard)/.test(c)).slice(-2)).toEqual([
+      'run.cancel@1',
+      'restore.discard@1',
+    ])
+    await findingsPass({ ...EXECUTION, restores: 'scratch' })
+    expect(await openFindings(w.clusterId)).not.toContain('backup_drill_failed')
+    await node.stop()
+  })
+
+  it('gives way to an operation on the same backups, and to no other', async () => {
+    const { w, node, host } = await ready()
+    const { id, repositoryId } = await only(w)
+    await planAndApply(`/api/v1/backup-repositories/${repositoryId}/ownership`, {
+      to: 'adopted_runs',
+      acknowledge: { hostConfigurationUnchanged: true },
+    })
+    const kind = kinds.find((k) => k.kind === 'backup.verify') as unknown as { d: object }
+    const deps = kind.d
+    kind.d = { ...deps, statusPollMs: 100 }
+    try {
+      host.verifyHangs = true
+      expect(await checkPass(night)).toBeUndefined()
+      const checking = drive()
+      // A second lane of the worker: a refresh does not touch the check.
+      await vi.waitFor(() => expect(host.calls).toContain('run.status@1'), 10_000)
+      expect((await refresh(w)).state).toBe('succeeded')
+      expect(await systemChecks(w.clusterId)).toMatchObject([{ state: 'verifying' }])
+      const { operation } = await planAndApply(`/api/v1/clusters/${w.clusterId}/backup-runs`, {
+        repositoryId,
+        kind: 'incremental',
+      })
+      await checking
+      await drive()
+      expect((await view(operation.id)).state).toBe('succeeded')
+      const [check] = await systemChecks(w.clusterId)
+      expect((await errorDetail(check?.id ?? ''))?.['reason']).toBe('gave_way')
+      const checked = (
+        await owner.browser.call('GET', `/api/v1/clusters/${w.clusterId}/backups`)
+      ).body.backups.find((b: { id: string }) => b.id === id)
+      expect(checked.verification.state).toBe('pending')
+      await findingsPass(EXECUTION)
+      expect(await openFindings(w.clusterId)).not.toContain('backup_check_failed')
+    } finally {
+      kind.d = deps
+    }
+    await node.stop()
+  })
+
+  it('reports a backup whose newest check failed', async () => {
+    const { w, node, host } = await ready()
+    host.verifyErrors = 2
+    expect(await checkPass(night)).toBeUndefined()
+    await drive()
+    expect((await only(w)).verification.state).toBe('failed')
+    await findingsPass(EXECUTION)
+    expect(await openFindings(w.clusterId)).toContain('backup_check_failed')
+    // The only check that said so is repeated once; a check that reads nothing takes nothing back.
+    host.verifyErrors = null
+    await aged(2)
+    expect(await checkPass(night)).toBeUndefined()
+    await drive()
+    await findingsPass(EXECUTION)
+    expect(await openFindings(w.clusterId)).toContain('backup_check_failed')
+    host.verifyErrors = 2
+    await aged(2)
+    expect(await checkPass(night)).toBeUndefined()
+    await drive()
+    await aged(2)
+    expect(await checkPass(night)).toBe('none_due')
+    const { rows } = await db.asSuperuser((c) =>
+      c.query(
+        `SELECT severity FROM observation.subject_findings
+          WHERE cluster_id = $1 AND code = 'backup_check_failed' AND state = 'open'`,
+        [w.clusterId],
+      ),
+    )
+    expect(rows).toEqual([{ severity: 'warning' }])
+    await findingsPass(EXECUTION)
+    const { rows: again } = await db.asSuperuser((c) =>
+      c.query(
+        `SELECT severity FROM observation.subject_findings
+          WHERE cluster_id = $1 AND code = 'backup_check_failed' AND state = 'open'`,
+        [w.clusterId],
+      ),
+    )
+    expect(again).toEqual([{ severity: 'critical' }])
+    await node.stop()
+  })
+
+  it('says that nothing is checked also where only one backup is ever kept', async () => {
+    const { w, node, host } = await ready()
+    await madeAt((await only(w)).id, systemClock.nowMs() - 5 * DAY)
+    host.labels = ['20270101-010000F']
+    await refresh(w)
+    const { backups } = (await owner.browser.call('GET', `/api/v1/clusters/${w.clusterId}/backups`))
+      .body
+    const kept = backups.find((b: { engineLabel: string }) => b.engineLabel === '20270101-010000F')
+    await madeAt(kept.id, systemClock.nowMs() - HOUR)
+    await findingsPass(EXECUTION)
+    expect(await openFindings(w.clusterId)).toContain('backup_check_overdue')
+    await node.stop()
+  })
+
+  it('stands back for a planned restore and for a check of a person, and is no fault in the overview', async () => {
+    const { w, node, host } = await ready()
+    const { id: checked, repositoryId } = await only(w)
+    await verifyBackup(w.clusterId, checked)
+    host.labels.push(`${FULL}_20270101-020000I`)
+    await refresh(w)
+    const plan = await owner.browser.call('POST', `/api/v1/clusters/${w.clusterId}/drills`, {
+      repositoryId,
+      selection: { kind: 'backup', backupId: checked },
+    })
+    expect([plan.status, plan.body.state]).toEqual([201, 'active'])
+    expect(await checkPass(night)).toBe('refused')
+    await db.asSuperuser(async (c) => {
+      await c.query('SET session_replication_role = replica')
+      await c.query(`UPDATE operations.plans SET state = 'withdrawn' WHERE state = 'active'`)
+    })
+    host.verifyHangs = true
+    expect(await checkPass(night)).toBeUndefined()
+    const [open] = await systemChecks(w.clusterId)
+    const asked = await owner.browser.call(
+      'POST',
+      `/api/v1/clusters/${w.clusterId}/backups/${checked}/verify`,
+      {},
+    )
+    expect(asked.status, JSON.stringify(asked.body)).toBe(202)
+    expect(asked.body.id).not.toBe(open?.id)
+    const fleet = async () => (await owner.browser.call('GET', '/api/v1/fleet')).body.operations
+    const before = await fleet()
+    await drive()
+    const [check] = await systemChecks(w.clusterId)
+    expect((await errorDetail(check?.id ?? ''))?.['reason']).toBe('gave_way')
+    // The simulated host also ends the person's own check without a result; only that one counts.
+    expect((await fleet()).verification_failed_recently).toBe(
+      before.verification_failed_recently + 1,
+    )
+    await node.stop()
   })
 })

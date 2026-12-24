@@ -16,7 +16,7 @@ import {
   recoverOwner,
   SERVE_OPERATION_ACTOR,
 } from '@exponetdb/auth'
-import { backupRequirementMet } from '@exponetdb/backups'
+import { backupRequirementMet, type ExecutionSettings } from '@exponetdb/backups'
 import type { ControlStore } from '@exponetdb/control-store'
 import { diagnosticsKinds, MigrationBaselineStore } from '@exponetdb/diagnostics'
 import { migrationKinds } from '@exponetdb/migrations-engine'
@@ -278,10 +278,7 @@ export function workerKinds(
   runtime: Pick<Runtime, 'clock'>,
   installationId: string,
   /** Wave 9 Part B: the worker's activation of engine runs (absent: both disabled). */
-  backupExecution?: {
-    readonly backups: 'disabled' | 'nonprod' | 'all'
-    readonly restores: 'disabled' | 'scratch' | 'all'
-  },
+  backupExecution?: ExecutionSettings,
   /** The agent release of the image; tests name another one. */
   agentRelease: OfferedAgentRelease = imageAgentPackage,
 ) {

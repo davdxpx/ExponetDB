@@ -9,9 +9,16 @@ import type { RoleServices } from './role.ts'
 import type { Runtime } from './runtime.ts'
 
 /**
+ * Kinds that change nothing a person works with and can take hours. They have a lane of their own, so
+ * that nothing else waits for them; the exclusivity domains keep apart what must not run beside them.
+ */
+export const LONG_RUNS: ReadonlySet<string> = new Set(['backup.verify', 'restore.drill'])
+
+/**
  * The worker's operations loop over the kinds this build registers (Wave
  * 3A: the access kinds). Operations of kinds this build does not know are
  * never claimed. `admit` is the dispatch admission (Wave 5 correction F2).
+ * Two lanes, each with one operation at a time: the long runs, and the rest.
  */
 export function operationsLoop(
   services: RoleServices,
@@ -20,7 +27,6 @@ export function operationsLoop(
   admit: DispatchAdmission,
   pollMs = 2000,
 ) {
-  const kinds = new KindRegistry(productKinds)
   const runs = runtime.metrics.counter<'outcome'>(
     'exdb_operations_loop_total',
     'Operations loop iterations by outcome.',
@@ -28,6 +34,32 @@ export function operationsLoop(
       outcome: { values: ['idle', 'waiting', 'lease_lost', 'start_failed', 'done', 'error'] },
     },
   )
+  const lanes = [
+    productKinds.filter((k) => !LONG_RUNS.has(k.kind)),
+    productKinds.filter((k) => LONG_RUNS.has(k.kind)),
+  ]
+    .filter((kinds) => kinds.length > 0)
+    .map((kinds) => lane(services, runtime, new KindRegistry(kinds), admit, runs, pollMs))
+
+  return {
+    start() {
+      if (lanes.length === 0) runtime.logger.info('operations.no_kinds_registered', { count: 0 })
+      for (const l of lanes) l.start()
+    },
+    async stop() {
+      await Promise.all(lanes.map((l) => l.stop()))
+    },
+  }
+}
+
+function lane(
+  services: RoleServices,
+  runtime: Runtime,
+  kinds: KindRegistry,
+  admit: DispatchAdmission,
+  runs: { inc(labels: { outcome: string }): void },
+  pollMs: number,
+) {
   let stopped = false
   let timer: NodeJS.Timeout | undefined
   let running: Promise<void> = Promise.resolve()
@@ -35,7 +67,7 @@ export function operationsLoop(
   let paused: string | undefined
 
   async function tick(): Promise<void> {
-    if (stopped || kinds.names().length === 0) {
+    if (stopped) {
       return
     }
     // VC-064: a Control Store migrated by another build is not this build's; nothing is claimed.
@@ -88,10 +120,6 @@ export function operationsLoop(
 
   return {
     start() {
-      if (kinds.names().length === 0) {
-        runtime.logger.info('operations.no_kinds_registered', { count: 0 })
-        return
-      }
       const loop = () => {
         running = tick().finally(() => {
           if (!stopped) {

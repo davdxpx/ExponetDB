@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/davdxpx/ExponetDB/agent/node/internal/canon"
+	"github.com/davdxpx/ExponetDB/agent/node/internal/pgcensus"
 )
 
 func TestOutcomeForEachMajor(t *testing.T) {
@@ -43,7 +44,7 @@ func TestCensusValueRefusesWhatTheContractDoes(t *testing.T) {
 		"unsafe integer": {Databases: []censusDatabase{{Name: "a", Rows: maxSafeInteger + 1}}},
 		"no name":        {Databases: []censusDatabase{{}}},
 		"long name":      {Databases: []censusDatabase{{Name: string(long)}}},
-		"too many":       {Databases: make([]censusDatabase, maxCensusDatabases+1)},
+		"too many":       {Databases: make([]censusDatabase, pgcensus.MaxDatabases+1)},
 	} {
 		// Each is refused for what its name says, not for a missing transaction id.
 		if c != nil {

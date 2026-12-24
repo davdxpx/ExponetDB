@@ -883,6 +883,12 @@ export const ERRORS = {
           ...NODE_FAILURE_REASONS,
           'identity_mismatch',
           'read_again_since',
+          // What the system started stopped for something that waited.
+          'gave_way',
+          // A drill that was over before it said anything about the backup.
+          'time_limit',
+          'space_reserve',
+          'run_lost',
         ]),
       }),
     ]),
@@ -1505,6 +1511,11 @@ export const ERRORS = {
             'run_active',
             'restore_not_discardable',
             'policy_repository_unknown',
+            // ADR-0044: a restore drill on another machine.
+            'policy_drill_node_omitted',
+            'drill_node_not_named',
+            'drill_node_is_source',
+            'drill_node_holds_cluster',
             'backup_not_found',
             'backup_not_verified',
             'wal_not_continuous',

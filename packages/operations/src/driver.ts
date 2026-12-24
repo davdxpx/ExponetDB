@@ -687,8 +687,8 @@ async function drive(
     let reason: string | undefined
     if (kind.verifies) {
       await step(store, id, 'verify', 'step_started')
-      const found = await withLease(store, claim, options, (signal) =>
-        kind
+      const found = await withLease(store, claim, options, async (signal) => {
+        const result = await kind
           .verify({
             ...context(plan, id, signal, options.workerId),
             ...(claim.retried ? { verificationRetry: true } : {}),
@@ -696,8 +696,14 @@ async function drive(
           .catch((error: unknown) => {
             report(options, operation, 'verify', error)
             return 'error' as const
-          }),
-      )
+          })
+        // Stopped because the lease ran out unrenewed: that is no finding about the change. The
+        // operation stays `verifying`, and whoever claims it next verifies it.
+        if (signal.aborted && (typeof result === 'object' ? result.outcome : result) === 'error') {
+          throw new OperationError('operation_lease_lost')
+        }
+        return result
+      })
       verification = typeof found === 'object' ? found.outcome : found
       reason = typeof found === 'object' ? found.reason : undefined
     }

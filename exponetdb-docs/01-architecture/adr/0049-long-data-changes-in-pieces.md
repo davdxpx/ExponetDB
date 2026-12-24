@@ -18,7 +18,7 @@ practice the change happens in the application or in one go.
 
 Four facts of today's engine shape the answer:
 
-- The worker runs one operation at a time (OD-83). An operation of three
+- The worker runs one operation at a time beside backup checks (OD-83). An operation of three
   hours would hold every other database of the installation.
 - A worker that vanished leaves an unknown outcome; nothing continues on its
   own (C-16). That must stay true.

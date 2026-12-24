@@ -181,6 +181,89 @@ export async function mapCluster(
   nowMs: number,
   options: { readonly nodeId?: string; readonly capabilities?: readonly NodeCapabilityKey[] } = {},
 ): Promise<{ readonly mapping: ClusterMapping; readonly node: ServedNode }> {
+  const cluster = await mappable(q, clusterId)
+  const { nodeId, capabilities = [] } = options
+  const memberMayAnswer = capabilities.length > 0 && capabilities.every((c) => MEMBER_READS.has(c))
+  const serverId =
+    (nodeId !== undefined && memberMayAnswer
+      ? await memberServer(q, clusterId, nodeId)
+      : undefined) ?? cluster.serverId
+  // A named node answers for itself: whether the primary's is live says nothing about it.
+  const node = await servedNode(q, nodeId === undefined ? { serverId } : { nodeId }, nowMs)
+  if (node.serverId !== serverId) {
+    throw new NodeError('REGISTRY_CONFLICT', { reason: 'node_not_of_cluster' })
+  }
+  return { node, mapping: { ...mappingOf(cluster, node, node.nodeId), serverId } }
+}
+
+/**
+ * Maps a cluster to a node that does not hold it, for a drill there
+ * (ADR-0044). The cluster keeps the name its own server's agent reported,
+ * also when that server is gone: the drill is for that case. An agent whose
+ * PostgreSQL is down reports no cluster, so the caller passes the name that
+ * was known before. Whether
+ * the node may do it is in a file of its host, which only its helper reads.
+ */
+export async function mapDrillNode(
+  q: Queryable,
+  clusterId: string,
+  nodeId: string,
+  nowMs: number,
+  knownName: string | null,
+): Promise<{ readonly mapping: ClusterMapping; readonly node: ServedNode }> {
+  const cluster = await mappable(q, clusterId)
+  let clusters = await lastReport(q, cluster)
+  if (clusters.length === 0 && knownName !== null) {
+    clusters = [{ localName: knownName, systemIdentifier: cluster.systemIdentifier }]
+  }
+  const mapping = mappingOf(cluster, { clusters }, nodeId)
+  const node = await servedNode(q, { nodeId }, nowMs)
+  if (node.serverId === cluster.serverId) {
+    throw new NodeError('REGISTRY_CONFLICT', { reason: 'drill_node_is_source' })
+  }
+  // A member whose PostgreSQL is down reports no cluster, and holds the data all the same.
+  if (
+    node.clusters.some((c) => c.systemIdentifier === cluster.systemIdentifier) ||
+    (await memberServer(q, clusterId, nodeId)) !== undefined
+  ) {
+    throw new NodeError('REGISTRY_CONFLICT', { reason: 'drill_node_holds_cluster' })
+  }
+  return { node, mapping }
+}
+
+/** What the agents of the cluster's own server say about it now, or said before they were replaced. */
+async function lastReport(
+  q: Queryable,
+  cluster: Pick<MappableCluster, 'serverId' | 'systemIdentifier'>,
+): Promise<ServedNode['clusters']> {
+  const { rows } = await q.query(
+    'nodes.mapping.last_report',
+    `SELECT clusters FROM nodes.nodes WHERE server_id = $1 AND clusters @> $2::jsonb
+      ORDER BY (state IN ('pending_binding', 'active', 'degraded')) DESC, enrolled_at DESC LIMIT 1`,
+    [cluster.serverId, JSON.stringify([{ systemIdentifier: cluster.systemIdentifier }])],
+  )
+  return localClusters(json(rows[0]?.json('clusters') ?? [])).filter(
+    (c) => c.systemIdentifier === cluster.systemIdentifier,
+  )
+}
+
+/** The cluster's name on its own server where an agent reports exactly one, else null. */
+export async function reportedLocalName(q: Queryable, clusterId: string): Promise<string | null> {
+  const cluster = await getCluster(q, clusterId)
+  if (cluster === undefined || cluster.serverId === null || cluster.systemIdentifier === null)
+    return null
+  const { serverId, systemIdentifier } = cluster
+  const clusters = await lastReport(q, { serverId, systemIdentifier })
+  return clusters.length === 1 ? (clusters[0]?.localName ?? null) : null
+}
+
+type MappableCluster = NonNullable<Awaited<ReturnType<typeof getCluster>>> & {
+  readonly serverId: string
+  readonly systemIdentifier: string
+}
+
+/** The cluster, refused when no node can act on it. */
+async function mappable(q: Queryable, clusterId: string): Promise<MappableCluster> {
   const cluster = await getCluster(q, clusterId)
   if (cluster === undefined) {
     throw new NodeError('NOT_FOUND')
@@ -194,21 +277,20 @@ export async function mapCluster(
   if (cluster.state !== 'active' || cluster.systemIdentifier === null) {
     throw new NodeError('REGISTRY_CONFLICT', { reason: 'cluster_not_confirmed' })
   }
-  if (cluster.serverId === null) {
+  const { serverId, systemIdentifier } = cluster
+  if (serverId === null) {
     throw unmapped()
   }
-  const { nodeId, capabilities = [] } = options
-  const memberMayAnswer = capabilities.length > 0 && capabilities.every((c) => MEMBER_READS.has(c))
-  const serverId =
-    (nodeId !== undefined && memberMayAnswer
-      ? await memberServer(q, clusterId, nodeId)
-      : undefined) ?? cluster.serverId
-  // A named node answers for itself: whether the primary's is live says nothing about it.
-  const node = await servedNode(q, nodeId === undefined ? { serverId } : { nodeId }, nowMs)
-  if (node.serverId !== serverId) {
-    throw new NodeError('REGISTRY_CONFLICT', { reason: 'node_not_of_cluster' })
-  }
-  const matches = node.clusters.filter((c) => c.systemIdentifier === cluster.systemIdentifier)
+  return { ...cluster, serverId, systemIdentifier }
+}
+
+/** `reported`: what the agent on the cluster's own server said it has. */
+function mappingOf(
+  cluster: MappableCluster,
+  reported: Pick<ServedNode, 'clusters'>,
+  nodeId: string,
+): ClusterMapping {
+  const matches = reported.clusters.filter((c) => c.systemIdentifier === cluster.systemIdentifier)
   if (matches.length > 1) {
     // A physical standby or a copied data directory on the same host: the
     // agent's identity check passes for every one of them, so none is taken.
@@ -219,16 +301,13 @@ export async function mapCluster(
     throw unmapped()
   }
   return {
-    node,
-    mapping: {
-      clusterId,
-      serverId,
-      nodeId: node.nodeId,
-      tier: effectiveClusterTier(cluster.derivedTier, cluster.declaredTier) ?? 'prod',
-      localName: local.localName,
-      systemIdentifier: cluster.systemIdentifier,
-      caBundle: cluster.caBundle,
-    },
+    clusterId: cluster.clusterId,
+    serverId: cluster.serverId,
+    nodeId,
+    tier: effectiveClusterTier(cluster.derivedTier, cluster.declaredTier) ?? 'prod',
+    localName: local.localName,
+    systemIdentifier: cluster.systemIdentifier,
+    caBundle: cluster.caBundle,
   }
 }
 

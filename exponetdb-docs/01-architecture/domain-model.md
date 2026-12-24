@@ -377,7 +377,7 @@ triggers) or by the owning package, and are covered by tests.
 | I-12 | At most one schema-changing operation per target is in a non-terminal state. | partial unique index on operations + target advisory lock (C-18) |
 | I-13 | Credentials are only readable by the secrets package; no view or API serializes `secret_ref` contents. | DB grants on secret tables; serialization tests |
 | I-14 | Audit events are never updated or deleted by application roles. | grants + trigger, see audit.md |
-| I-15 | A node can only receive jobs for clusters on its own server. | job dispatch check + agent-side check |
+| I-15 | A node can only receive jobs for clusters on its own server; restore drills of another one only where the host's own file and the cluster's policy name each other ([ADR-0044](./adr/0044-restore-drills-on-another-machine.md)). | job dispatch check + agent-side check |
 
 ## 6. Lifecycles
 

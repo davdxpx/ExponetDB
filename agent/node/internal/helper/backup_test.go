@@ -580,6 +580,19 @@ func TestRestoreExecuteScratchRules(t *testing.T) {
 		!strings.Contains(strings.Join(start.Args, " "), "--property=MemoryMax=4G --property=RuntimeMaxSec=86400") {
 		t.Fatalf("%v", start.Args)
 	}
+	// A drill leaves disk and processor to the running cluster; a recovery takes what it gets.
+	for _, l := range []string{"--property=CPUQuota=50%", "--property=IOReadBandwidthMax=" + scratch + " 100M"} {
+		if !slices.Contains(start.Args, l) {
+			t.Fatalf("a drill without %q: %v", l, start.Args)
+		}
+	}
+	fresh := newBackupEnv(t)
+	recovery := restoreJobArgs(runC, 55402)
+	recovery[3].Value = canon.String("recovery")
+	fresh.mustCall(OpRestoreExecute, fresh.job("restore.execute", recovery))
+	if args := strings.Join(fresh.run.find(SystemdRun, "--unit=")[0].Args, " "); strings.Contains(args, "BandwidthMax") || strings.Contains(args, "CPUQuota") {
+		t.Fatalf("a recovery with a limit: %s", args)
+	}
 	rec := b.record(runA)
 	if rec.Purpose != "restore" || rec.ScratchDirectory != scratch+"/"+runA || len(rec.RowCounts) != 1 {
 		t.Fatalf("%+v", rec)
@@ -903,6 +916,11 @@ func TestRestoreDiscardRefusesAProcessItCannotSee(t *testing.T) {
 	hidden.mustRefuse(OpRestoreDiscard, discardJob(hidden), CodeFailed)
 	contained, _ := leftCopy(t, "1", nobody)
 	contained.mustRefuse(OpRestoreDiscard, discardJob(contained), CodeFailed)
+	// The Control Plane recognizes this beginning (excerptCause in packages/nodes): a new wording there too.
+	_, refusal := contained.call(OpRestoreDiscard, discardJob(contained))
+	if refusal == nil || !strings.HasPrefix(refusal.Error(), "helper refused (failed): the process in the scratch directory's postmaster.pid may be a server on it") {
+		t.Fatalf("%v", refusal)
+	}
 }
 
 // Linux shows no command line for a process that has ended, and none for a moment while a program

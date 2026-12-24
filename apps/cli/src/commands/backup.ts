@@ -342,6 +342,27 @@ const countsText = (counts: Drill['counts']): string =>
     ? 'not counted'
     : `${counts.tables} tables, ${counts.rows} rows, ${counts.roles} roles in ${counts.databases.length} databases`
 
+/** The comparison with the running source cluster; what it could not compare it says. */
+const comparisonText = (c: Drill['comparison']): string => {
+  if (c == null) return 'not compared'
+  const then =
+    c.source === null
+      ? ''
+      : ` (source then: ${c.source.tables} tables, about ${c.source.estimatedRows} rows, ${c.source.roles} roles)`
+  return `${c.outcome.replace('_', ' ')}${c.detail === null ? '' : `: ${c.detail}`}${then}`
+}
+
+const hostText = (c: Drill['comparison']): string | null =>
+  c == null
+    ? null
+    : c.host === 'other'
+      ? c.provesServerLoss === undefined
+        ? 'another server'
+        : c.provesServerLoss
+          ? "another server (a passed drill proves that the loss of the cluster's server can be survived)"
+          : "another server, but the repository may be on the cluster's server (does not prove that its loss can be survived)"
+      : "the cluster's own server (does not prove that its loss can be survived)"
+
 function drillBlocks(d: Drill, now: number): Block[] {
   return [
     {
@@ -357,6 +378,8 @@ function drillBlocks(d: Drill, now: number): Block[] {
         ['Repository', d.repositoryId],
         ['Restore', d.restoreId],
         ['Counted', countsText(d.counts)],
+        ['Compared', comparisonText(d.comparison)],
+        ['Ran on', hostText(d.comparison)],
         ['Measured RTO', d.measuredRtoSeconds === null ? null : seconds(d.measuredRtoSeconds)],
         ['Started', ago(d.startedAt, now)],
         ['Finished', ago(d.finishedAt, now)],
@@ -681,6 +704,7 @@ export const backupCommands: readonly CommandSpec[] = [
             ],
             ['Drill cadence', `every ${p.drillCadenceDays} days`],
             ['Size floor', `${p.sizeFloorPercent}%`],
+            ['Drills run on', p.drillNodeId ?? "the cluster's own server"],
             ['Read', `${v.source}, ${ago(v.observedAt, now)}`],
           ],
         },
@@ -931,7 +955,7 @@ export const backupCommands: readonly CommandSpec[] = [
     summary:
       'Plan a new revision of a cluster’s backup policy (high: a person applies it with a fresh re-authentication).',
     description:
-      'The file holds schedules (kind, repository, five-field UTC cron, enabled), retention, the archive timeout, the RPO and RTO objectives, the drill cadence and the size floor.',
+      'The file holds schedules (kind, repository, five-field UTC cron, enabled), retention, the archive timeout, the RPO and RTO objectives, the drill cadence, the size floor and the node on another server that runs the drills (drillNodeId, null for the cluster’s own server).',
     group: 'backup',
     args: [CLUSTER_ARG],
     action: 'backup.policy.set.plan',

@@ -155,6 +155,22 @@ func (e *engineRun) restore(ctx context.Context) {
 		return
 	}
 	scratch := e.rec.ScratchDirectory
+	copied := func() {}
+	if e.str("purpose") == "drill" {
+		watched, watch, err := watchSpace(ctx, scratch)
+		if err != nil {
+			e.note("the free space of the scratch directory's filesystem cannot be read")
+			done(false)
+			return
+		}
+		ctx, copied = watched, watch.copied
+		defer func() {
+			if errors.Is(context.Cause(watched), errDrillSpace) {
+				e.note("stopped: %v", errDrillSpace)
+			}
+			watch.stop(nil)
+		}()
+	}
 	args := e.pgbr(append([]string{"--pg1-path=" + scratch, "--archive-mode=off",
 		"--tablespace-map-all=" + scratch + "/exponetdb-tablespaces", "--log-level-console=info"}, append(typeArgs, "restore")...)...)
 	e.effect = true
@@ -168,6 +184,7 @@ func (e *engineRun) restore(ctx context.Context) {
 		return
 	}
 	e.outcome.ExitCode = &code
+	copied()
 	if r := e.writeScratchConfig(); r != "" {
 		e.note("%s", r)
 		done(false)
@@ -193,7 +210,7 @@ func (e *engineRun) restore(ctx context.Context) {
 		}
 		stopped = true
 		end := e.phase("stop")
-		end(e.stopScratch(proc))
+		end(e.stopScratch(ctx, proc))
 	}
 	defer stop()
 	if err := e.waitPromoted(ctx, proc, port); err != nil {
@@ -236,20 +253,20 @@ func (e *engineRun) reverify(ctx context.Context) {
 		e.note("%s", log.String())
 		verified(false)
 		end := e.phase("stop")
-		end(e.stopScratch(proc))
+		end(e.stopScratch(ctx, proc))
 		return
 	}
 	if err := e.noWorkers(ctx, port); err != nil {
 		e.note("refused to verify: %v", err)
 		verified(false)
 		end := e.phase("stop")
-		end(e.stopScratch(proc))
+		end(e.stopScratch(ctx, proc))
 		return
 	}
 	ok := e.runChecks(ctx, port, e.requestedChecks(), nil)
 	verified(ok)
 	end := e.phase("stop")
-	stoppedOK := e.stopScratch(proc)
+	stoppedOK := e.stopScratch(ctx, proc)
 	end(stoppedOK)
 	if ok && stoppedOK {
 		e.outcome.State = "succeeded"
@@ -400,9 +417,11 @@ func (e *engineRun) checkSettings() []string {
 	return set
 }
 
+// connect opens a session whose statements have the time of the census: one index or table of any
+// size at a drill's limited speed. The unit's own limit bounds the run.
 func (e *engineRun) connect(ctx context.Context, port int, db string) (*pgwire.Conn, error) {
 	return pgwire.Connect(ctx, pgwire.Options{SocketDirectory: e.rec.ScratchDirectory, Port: port, User: e.rec.EngineUser.Name,
-		Database: db, StatementTimeout: 10 * time.Minute, Settings: e.checkSettings()})
+		Database: db, StatementTimeout: censusStatement, Settings: e.checkSettings()})
 }
 
 // recoverySettings are the postgresql.auto.conf lines a scratch restore
@@ -492,12 +511,54 @@ func (e *engineRun) waitPromoted(ctx context.Context, p engineProc, port int) er
 	}
 }
 
-// stopScratch: a fast shutdown, then immediate, then a kill.
-func (e *engineRun) stopScratch(p engineProc) bool {
-	for _, step := range []struct {
+// emptyScratch removes what the run restored; the directory itself is root's
+// to remove. Until it is done the run has no outcome, and a copy that cannot
+// be removed fails the run.
+func (e *engineRun) emptyScratch() {
+	remove := func() error {
+		dir, err := e.scratchDir()
+		if err != nil {
+			return err
+		}
+		defer dir.Close()
+		names, err := dir.Names()
+		if err != nil {
+			return err
+		}
+		for _, n := range names {
+			if _, err := dir.RemoveAll(context.Background(), n); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	// The last process of a killed server may still write for a moment.
+	for try := 0; ; try++ {
+		err := remove()
+		if err == nil {
+			return
+		}
+		if try == 5 {
+			e.note("the restored copy could not be removed: %v", err)
+			e.outcome.State = "failed"
+			return
+		}
+		time.Sleep(time.Second)
+	}
+}
+
+// stopScratch: a fast shutdown, then immediate, then a kill. An aborted run
+// whose copy is not kept skips the first: a clean end would write for minutes.
+func (e *engineRun) stopScratch(ctx context.Context, p engineProc) bool {
+	type stopStep struct {
 		sig  syscall.Signal
 		wait time.Duration
-	}{{syscall.SIGINT, 2 * time.Minute}, {syscall.SIGQUIT, 30 * time.Second}, {syscall.SIGKILL, 10 * time.Second}} {
+	}
+	steps := []stopStep{{syscall.SIGINT, 2 * time.Minute}, {syscall.SIGQUIT, 30 * time.Second}, {syscall.SIGKILL, 10 * time.Second}}
+	if e.foreign && ctx.Err() != nil {
+		steps = steps[1:]
+	}
+	for _, step := range steps {
 		select {
 		case <-p.exited():
 			return step.sig == syscall.SIGINT
@@ -765,13 +826,20 @@ func (e *engineRun) rowCounts(ctx context.Context, port int) (string, string) {
 		return "not_run", "no tables were configured"
 	}
 	outside := 0
+	// What was found before a count that stopped stays found.
+	stopped := func(why string) (string, string) {
+		if outside > 0 {
+			return "failed", fmt.Sprintf("%d of %d tables are outside their bounds, then %s", outside, len(e.rec.RowCounts), why)
+		}
+		return "error", why
+	}
 	for _, rc := range e.rec.RowCounts {
 		if !safeDatabaseRE.MatchString(rc.Database) || !managedIdentRE.MatchString(rc.Schema) || !managedIdentRE.MatchString(rc.Table) {
-			return "error", "a configured table name is invalid"
+			return stopped("a configured table name is invalid")
 		}
 		c, err := e.connect(ctx, port, rc.Database)
 		if err != nil {
-			return "error", "database " + rc.Database + " cannot be reached"
+			return stopped("database " + rc.Database + " cannot be reached")
 		}
 		// Only a plain or partitioned table without foreign partitions is
 		// counted, a plain one without its inheritance children (ONLY): a
@@ -785,7 +853,7 @@ func (e *engineRun) rowCounts(ctx context.Context, port int) (string, string) {
 		if err != nil || len(kind.Each()) != 1 || kind.Each()[0].Bool("foreign_part") ||
 			(kind.Each()[0].Text("k") != "r" && kind.Each()[0].Text("k") != "p") {
 			_ = c.Close()
-			return "error", "table " + rc.Schema + "." + rc.Table + " is not a local table"
+			return stopped("table " + rc.Schema + "." + rc.Table + " is not a local table")
 		}
 		only := "ONLY "
 		if kind.Each()[0].Text("k") == "p" {
@@ -794,7 +862,7 @@ func (e *engineRun) rowCounts(ctx context.Context, port int) (string, string) {
 		rows, err := c.Query(ctx, `SELECT count(*) AS n FROM `+only+quoteIdentifier(rc.Schema)+`.`+quoteIdentifier(rc.Table))
 		_ = c.Close()
 		if err != nil || len(rows.Each()) != 1 {
-			return "error", "table " + rc.Schema + "." + rc.Table + " cannot be counted"
+			return stopped("table " + rc.Schema + "." + rc.Table + " cannot be counted")
 		}
 		n := rows.Each()[0].Int("n")
 		if n < rc.Min || n > rc.Max {

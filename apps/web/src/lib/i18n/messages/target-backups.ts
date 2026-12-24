@@ -30,7 +30,7 @@ export const targetBackupsMessages = {
   'wave9.verify': 'Verify',
   'wave9.verify.title': 'Verify this backup',
   'wave9.verify.body':
-    'The files of the backup are read and checked. Only a restore drill proves that it can be restored.',
+    'The files of the backup are read and checked. Only a restore drill proves that it can be restored. New backups are checked every night without a click, where backup runs are switched on.',
   'wave9.verify.action': 'Start verification',
   'wave9.verify.open': 'A check of this backup is already on its way.',
   'wave9.check.waiting': 'Waits to be checked, since',
@@ -45,6 +45,8 @@ export const targetBackupsMessages = {
     'The check found a problem in the backup or in the WAL archive after it. Found',
   'wave9.check.reason.notRead':
     'The check could not read the backup to its end, so nothing is proven about it. Ended',
+  'wave9.check.reason.gaveWay':
+    'ExponetDB stopped its own check, because other work on the backups came first. It tries again by itself. Stopped',
   'wave9.check.follow': 'Follow the check',
   'wave9.check.why': 'See why and what to do',
   'wave9.verify.notFinished': 'Only a finished backup can be verified.',
@@ -208,6 +210,13 @@ export const targetBackupsMessages = {
   'wave9.policy.notSet': 'Not set',
   'wave9.policy.cadence': 'Drill cadence',
   'wave9.policy.days': '{days} days',
+  'wave9.policy.drillNode': 'Drills run on',
+  'wave9.policy.drillNode.own': "The cluster's own server",
+  'wave9.policy.drillNode.other': 'Another server ({node})',
+  'wave9.policy.drillNode.option': '{server} ({node})',
+  'wave9.policy.drillNode.hint':
+    "Only a drill on another server proves that the backups survive the loss of this one. That server's operator has to allow it there first, in foreign-clusters.json.",
+  'wave9.policy.drillNode.unread': 'The other servers could not be read.',
   'wave9.policy.retention': 'Retention',
   'wave9.policy.retentionValue': '{full} full, {differential} differential, {logical} days logical',
   'wave9.policy.revision': 'Revision',
@@ -274,13 +283,25 @@ export const targetBackupsMessages = {
   'wave9.backupState.failed': 'Failed',
   'wave9.list.drills.title': 'Drills',
   'wave9.list.drills.description':
-    'Restore drills with their outcome. A recovery time counts only from a drill that passed.',
+    'Restore drills with their outcome. A recovery time counts only from a drill that passed. Where the weekly drill is switched on, ExponetDB runs one every week by itself.',
   'wave9.list.drills.what': 'Drills',
   'wave9.list.drills.empty': 'No drill is recorded for this cluster.',
   'wave9.list.drill.attestation': 'Attestation: recorded by a person, not observed by ExponetDB',
   'wave9.list.drill.controlPlane': 'Run by ExponetDB',
   'wave9.list.drill.rtoNone': 'Not measured',
   'wave9.list.drill.notCounted': 'Not counted',
+  'wave9.list.drill.source': 'Source then: {tables} tables, about {rows} rows',
+  'wave9.list.drill.compared.passed':
+    'No fewer tables, grants, policies and roles than the source held',
+  'wave9.list.drill.compared.failed': 'Less than the source cluster held',
+  'wave9.list.drill.compared.notRun': 'Not compared with the source cluster',
+  'wave9.list.drill.sameServer':
+    "Ran on the cluster's own server: does not prove that the loss of this server can be survived",
+  'wave9.list.drill.otherServer': 'Ran on another server',
+  'wave9.list.drill.otherServerProof':
+    "Ran on another server: a passed drill proves that the backup survives the loss of the cluster's server",
+  'wave9.list.drill.otherServerDisk':
+    "Ran on another server, but the repository may be on the cluster's server: does not prove that the loss of that server can be survived",
   'wave9.list.drill.tables': 'Tables: {count}',
   'wave9.list.drill.rows': 'Rows: {count}',
   'wave9.list.drill.roles': 'Roles: {count}',

@@ -91,11 +91,12 @@ A member is not a drill machine by itself, and a drill machine is not a member: 
 holds a copy for the length of a drill only. When one machine is both, the policy
 names its node and the role is read from the membership, not written a second
 time. The tier of a server counts all three reasons to hold a cluster's data (its
-own cluster, a membership and, with ADR-0044, a drill policy). Two places judge it:
+own cluster, a membership and a drill policy). Two places judge it:
 `server-tier.ts` in `packages/registry` for what is shown and authorized, and
 `nodePolicySubject` in `packages/nodes` for the policy of a node-wide change, which
-keeps an unknown tier apart. Both read the view `registry.server_clusters`, so a
-membership reaches both; a drill policy has to be added to both.
+keeps an unknown tier apart. Both read memberships from the view
+`registry.server_clusters` and drill policies from `backups.policies`; a further reason
+has to be added to both.
 
 ### 2. The fence is PostgreSQL's own: `standby.signal`
 

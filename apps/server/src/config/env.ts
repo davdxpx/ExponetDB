@@ -98,6 +98,8 @@ const VARIABLES: Readonly<Record<string, Spec>> = {
   EXPONETDB_BACKUP_EXECUTION: { programs: ['serve', 'worker'] },
   EXPONETDB_CONTROL_STORE_VOLUME_BYTES: { programs: ['serve'] },
   EXPONETDB_RESTORE_EXECUTION: { programs: ['serve', 'worker'] },
+  // The weekly drill by itself (restore.md §6); a person's drill does not need it.
+  EXPONETDB_RESTORE_DRILLS: { programs: ['worker'] },
 }
 
 /** Reserved variables, refused until the wave that implements them (none at present). */
@@ -218,6 +220,8 @@ export type AuditExportConfig =
 export interface BackupExecutionConfig {
   readonly backups: 'disabled' | 'nonprod' | 'all'
   readonly restores: 'disabled' | 'scratch' | 'all'
+  /** Worker only: whether it runs a drill every week by itself; absent: it does not. */
+  readonly drills?: 'disabled' | 'weekly'
 }
 
 export interface WorkerConfig extends RoleConfig {
@@ -684,12 +688,14 @@ export function workerConfig(env: Env): WorkerConfig {
   const exportConfig = auditExport(r)
   const gaps = acceptedGaps(r)
   const execution = backupExecution(r)
+  const drills = r.raw('EXPONETDB_RESTORE_DRILLS') ?? 'disabled'
+  if (drills !== 'disabled' && drills !== 'weekly') r.invalid('EXPONETDB_RESTORE_DRILLS')
   return {
     ...present(r.done(base)),
     role: 'worker',
     auditExport: exportConfig,
     auditAcceptedGaps: gaps,
-    backupExecution: execution,
+    backupExecution: { ...execution, drills: drills === 'weekly' ? 'weekly' : 'disabled' },
   }
 }
 

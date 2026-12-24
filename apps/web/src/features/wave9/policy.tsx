@@ -1,9 +1,12 @@
 import type { BackupPolicyBody } from '@exponetdb/sdk/operations'
 import { Button, Checkbox, Input, Label } from '@exponetdb/ui'
 import { ObservedTime } from '@exponetdb/ui-patterns'
+import { useQuery } from '@tanstack/react-query'
 import { type ReactNode, useId, useState } from 'react'
 import { useApi } from '../../lib/api/context.tsx'
 import { t } from '../../lib/i18n/i18n.ts'
+import { clusterQuery, nodesQuery, serversQuery } from '../infrastructure/keys.ts'
+import { nodeIsTerminal } from '../infrastructure/model.ts'
 import { useGuardedPlan } from '../targets/plan-request.ts'
 import { useReason } from './backup-actions.tsx'
 import { FormDialog } from './form-dialog.tsx'
@@ -38,6 +41,11 @@ export function PolicyFacts({ policy }: { readonly policy: Policy | null }): Rea
         </Fact>
         <Fact label={t('wave9.policy.cadence')}>
           {t('wave9.policy.days', { days: policy.drillCadenceDays })}
+        </Fact>
+        <Fact label={t('wave9.policy.drillNode')}>
+          {policy.drillNodeId == null
+            ? t('wave9.policy.drillNode.own')
+            : t('wave9.policy.drillNode.other', { node: policy.drillNodeId })}
         </Fact>
         <Fact label={t('wave9.policy.retention')}>
           {t('wave9.policy.retentionValue', {
@@ -97,6 +105,37 @@ const optionalInt = (text: string): number | null | undefined => {
   return Number.isInteger(value) ? value : undefined
 }
 
+/** The nodes that may run the drills: those of other servers, by the server's name. */
+function useDrillNodes(clusterId: string, current: string, enabled: boolean) {
+  const { client } = useApi()
+  const cluster = useQuery({ ...clusterQuery(client, clusterId), enabled })
+  const nodes = useQuery({ ...nodesQuery(client), enabled })
+  const servers = useQuery({ ...serversQuery(client), enabled })
+  const own = cluster.data?.serverId
+  const others =
+    own === undefined
+      ? []
+      : (nodes.data?.items ?? []).filter((n) => n.serverId !== own && !nodeIsTerminal(n.state))
+  const options = others.map((n) => ({
+    value: n.id as string,
+    label: t('wave9.policy.drillNode.option', {
+      server: servers.data?.items.find((s) => s.id === n.serverId)?.displayName ?? n.serverId,
+      node: n.id,
+    }),
+  }))
+  return {
+    unread: cluster.isError || nodes.isError,
+    options: [
+      { value: '', label: t('wave9.policy.drillNode.own') },
+      ...options,
+      // The node in force stays selectable, whatever became of it.
+      ...(current === '' || options.some((o) => o.value === current)
+        ? []
+        : [{ value: current, label: t('wave9.policy.drillNode.other', { node: current }) }]),
+    ],
+  }
+}
+
 const inRange = (value: number | null | undefined, min: number, max: number) =>
   value === null || (value !== undefined && value >= min && value <= max)
 
@@ -122,6 +161,8 @@ export function PlanPolicy(props: {
   const [rpo, setRpo] = useState(minutes(current?.objectives.rpoSeconds))
   const [rto, setRto] = useState(minutes(current?.objectives.rtoSeconds))
   const [cadence, setCadence] = useState(String(current?.drillCadenceDays ?? 30))
+  const [drillNode, setDrillNode] = useState<string>(current?.drillNodeId ?? '')
+  const drillNodes = useDrillNodes(props.clusterId, current?.drillNodeId ?? '', open)
   const [full, setFull] = useState(String(current?.retention.fullCount ?? ''))
   const [differential, setDifferential] = useState(
     String(current?.retention.differentialCount ?? ''),
@@ -163,6 +204,8 @@ export function PlanPolicy(props: {
       rtoSeconds: rtoMinutes == null ? null : rtoMinutes * 60,
     },
     drillCadenceDays: cadenceDays ?? 30,
+    drillNodeId:
+      drillNode === '' ? null : (drillNode as NonNullable<BackupPolicyBody['drillNodeId']>),
     sizeFloorPercent: current?.sizeFloorPercent ?? 50,
   })
   const field = (key: string, label: string, value: string, set: (v: string) => void) => (
@@ -209,6 +252,19 @@ export function PlanPolicy(props: {
           {field('rpo', t('wave9.policy.rpo.minutes'), rpo, setRpo)}
           {field('rto', t('wave9.policy.rto.minutes'), rto, setRto)}
           {field('cadence', t('wave9.policy.cadence.days'), cadence, setCadence)}
+        </div>
+        <div className="flex flex-col gap-1">
+          <SelectField
+            label={t('wave9.policy.drillNode')}
+            value={drillNode}
+            options={drillNodes.options}
+            onChange={setDrillNode}
+          />
+          <p className="m-0 text-xs text-foreground-lighter">
+            {drillNodes.unread
+              ? t('wave9.policy.drillNode.unread')
+              : t('wave9.policy.drillNode.hint')}
+          </p>
         </div>
         <div className="flex flex-wrap gap-4">
           {field('full', t('wave9.policy.full'), full, setFull)}

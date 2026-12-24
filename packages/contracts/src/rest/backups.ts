@@ -438,6 +438,10 @@ export const BackupPolicyBodySchema = z
     }),
     drillCadenceDays: z.int().min(1).max(366),
     sizeFloorPercent: z.int().min(1).max(100).default(50),
+    drillNodeId: NodeIdSchema.nullable().optional().meta({
+      description:
+        "The node on another server that runs this cluster's restore drills; its host allows it in foreign-clusters.json. null, or left out while none is set: the node of the cluster's own server.",
+    }),
   })
   .meta({ id: 'BackupPolicyBody' })
 
@@ -931,6 +935,7 @@ export const RestoreCheckSchema = z
       'row_counts',
       'census',
       'databases_present',
+      'source_comparison',
     ]),
     outcome: z.enum(['passed', 'failed', 'not_run', 'error']),
     detail: untrustedText(512, 'Redacted detail.').nullable(),
@@ -957,6 +962,45 @@ export const RestoreCountsSchema = z
       .max(256),
   })
   .meta({ id: 'RestoreCounts' })
+
+/** What a drill restored, held against the running source cluster (restore.md §4). */
+export const DrillComparisonSchema = z
+  .object({
+    outcome: z.enum(['passed', 'failed', 'not_run', 'error']),
+    detail: untrustedText(512, 'Redacted detail.').nullable(),
+    host: z.enum(['source', 'other']).meta({
+      description:
+        "Where the drill ran. source: on the cluster's own server, so it does not prove that the loss of that server can be survived.",
+    }),
+    provesServerLoss: z.boolean().optional().meta({
+      description:
+        "Whether a passed drill proves that the backup survives the loss of the cluster's server: it ran on another one, from a repository registered at a storage provider. false also where the repository may be on the cluster's server (posix, s3_compatible). Left out by drills from before it was recorded.",
+    }),
+    source: z
+      .object({
+        observedAt: TimestampSchema,
+        tables: z.int().min(0),
+        estimatedRows: z.int().min(0),
+        roles: z.int().min(0),
+        databases: z
+          .array(
+            z.object({
+              name: untrustedText(63, 'Database name.'),
+              tables: z.int().min(0),
+              estimatedRows: z.int().min(0),
+              grants: z.int().min(0),
+              policies: z.int().min(0),
+            }),
+          )
+          .max(256),
+      })
+      .nullable()
+      .meta({
+        description:
+          "What the source cluster held then; its rows are PostgreSQL's own estimate. null: it could not be read.",
+      }),
+  })
+  .meta({ id: 'DrillComparison' })
 
 export const RestoreSchema = z
   .object({
@@ -1017,6 +1061,8 @@ export const DrillSchema = z
     measuredRtoSeconds: z.int().min(0).nullable(),
     /** Additive; null: nothing was counted, so the drill proves no data. */
     counts: RestoreCountsSchema.nullable().optional(),
+    /** Additive; null: the drill was not compared with its source cluster. */
+    comparison: DrillComparisonSchema.nullable().optional(),
     startedAt: TimestampSchema.nullable(),
     finishedAt: TimestampSchema.nullable(),
   })
@@ -1115,6 +1161,7 @@ export type RestorePlanRequest = z.infer<typeof RestorePlanRequestSchema>
 export type RestorePreview = z.infer<typeof RestorePreviewSchema>
 export type DrillPlanRequest = z.infer<typeof DrillPlanRequestSchema>
 export type BackupProtection = z.infer<typeof BackupProtectionSchema>
+export type DrillComparison = z.infer<typeof DrillComparisonSchema>
 export type RestoreCounts = z.infer<typeof RestoreCountsSchema>
 export type BackupDependency = z.infer<typeof BackupDependencySchema>
 

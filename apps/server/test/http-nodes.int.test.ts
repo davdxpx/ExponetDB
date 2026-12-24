@@ -521,6 +521,7 @@ describe('node routes over REST', () => {
         waitingJobs: 0,
         runningJobs: 0,
         servedClusters: 0,
+        drillsOfClusters: [],
         openOperations: 0,
         activePlans: expect.any(Number),
       },

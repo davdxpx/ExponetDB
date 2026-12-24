@@ -3143,6 +3143,125 @@
       ],
       "type": "object"
     },
+    "NodeCapPostgresCensusArgs": {
+      "additionalProperties": false,
+      "properties": {
+        "beforeTransactionId": {
+          "description": "The end of a restored state (`nextTransactionId` of its count). What the cluster last changed before it is counted apart ('before'): the restored state must hold it.",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "cluster": {
+          "$ref": "#/$defs/NodeClusterRef"
+        }
+      },
+      "required": [
+        "cluster",
+        "beforeTransactionId"
+      ],
+      "type": "object"
+    },
+    "NodeCapPostgresCensusResult": {
+      "additionalProperties": false,
+      "description": "What the running cluster holds, from its catalogs alone: no table is read. Counts the same tables, databases and roles as the count of a restore, for the comparison of a drill with its source.",
+      "properties": {
+        "databases": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "before": {
+                "type": "boolean"
+              },
+              "estimatedRows": {
+                "description": "PostgreSQL's own estimate.",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "estimatedRowsBefore": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "grants": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "grantsBefore": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "name": {
+                "description": "Database name.",
+                "maxLength": 63,
+                "type": "string",
+                "untrusted": true
+              },
+              "policies": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "policiesBefore": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "tables": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "tablesBefore": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "name",
+              "before",
+              "tables",
+              "tablesBefore",
+              "estimatedRows",
+              "estimatedRowsBefore",
+              "grants",
+              "grantsBefore",
+              "policies",
+              "policiesBefore"
+            ],
+            "type": "object"
+          },
+          "maxItems": 256,
+          "type": "array"
+        },
+        "nextTransactionId": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "roles": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "rolesBefore": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "nextTransactionId",
+        "roles",
+        "rolesBefore",
+        "databases"
+      ],
+      "type": "object"
+    },
     "NodeCapPostgresReloadArgs": {
       "additionalProperties": false,
       "properties": {
@@ -8433,6 +8552,24 @@
       "reloadStep": null,
       "result": {
         "$ref": "#/$defs/NodeCapPackagesPlanResult"
+      },
+      "runSeconds": 300,
+      "sealedFields": [],
+      "settleSeconds": 95
+    },
+    "postgres.census@1": {
+      "args": {
+        "$ref": "#/$defs/NodeCapPostgresCensusArgs"
+      },
+      "effectStep": null,
+      "kind": "read",
+      "major": 1,
+      "name": "postgres.census",
+      "path": "agent",
+      "reconcile": "none",
+      "reloadStep": null,
+      "result": {
+        "$ref": "#/$defs/NodeCapPostgresCensusResult"
       },
       "runSeconds": 300,
       "sealedFields": [],

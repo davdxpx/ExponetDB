@@ -338,8 +338,9 @@ objects ([C-24](../00-product/constitution.md#c-24-production-is-its-own-authori
 
 - target tier = its environment's tier;
 - cluster tier = max tier of targets placed on it;
-- server and node tier = max tier of clusters on it and of clusters it is a
-  member of (§4.6); for authorization a
+- server and node tier = max tier of clusters on it, of clusters it is a
+  member of (§4.6) and of clusters whose backup policy names its node for restore drills
+  ([ADR-0044](../01-architecture/adr/0044-restore-drills-on-another-machine.md)); for authorization a
   cluster with neither a live target nor a declaration makes it `prod`.
 
 The derived tier is recomputed on every placement change and is part of the
@@ -631,8 +632,8 @@ changes anything on a host.
 - **The tier of the server is at least that of the cluster** from the same
   transaction on, in what is shown, in authorization and in every policy
   decision about a node-wide change: `server-tier.ts` in `packages/registry` and
-  `nodePolicySubject` in `packages/nodes`, both over the view
-  `registry.server_clusters`. A node-wide operation planned before is
+  `nodePolicySubject` in `packages/nodes`, both with the view
+  `registry.server_clusters`; both count a drill policy too (§5). A node-wide operation planned before is
   checked again when it is applied and when it starts: with stricter
   requirements it is refused and planned anew. An operation that already runs
   goes on. A cluster declared `nonprod` without a target gives the server no tier

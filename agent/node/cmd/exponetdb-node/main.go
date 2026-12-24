@@ -278,7 +278,29 @@ func runCommand(ctx context.Context, cfg *config.Config, store *state.Store, v *
 		return err
 	}
 	logger.Info("agent started", "version", version, "commit", commit)
+	go keepAwake(ctx, helper.Wake, logger, wakeEvery)
 	return a.Run(ctx)
+}
+
+// wakeEvery: the helper looks for the copies of ended drills by itself
+// (ADR-0044), as long as it runs. systemd starts it for a connection only.
+const wakeEvery = time.Hour
+
+// keepAwake wakes the helper at the agent's start and then again, so one that
+// was killed is not gone until the next job.
+func keepAwake(ctx context.Context, wake func(context.Context) error, logger *slog.Logger, every time.Duration) {
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		if err := wake(ctx); err != nil && ctx.Err() == nil {
+			logger.Warn("the root helper could not be woken", "error", err.Error())
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
 }
 
 // certificateLife says how long a certificate lasts, or that it has expired (test campaign TC-042,

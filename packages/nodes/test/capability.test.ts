@@ -145,6 +145,21 @@ describe('job ends (control-plane.md §9.4)', () => {
     expect(excerptCause("stopped at the job's run limit: /var/lib/x")).toBe('run_limit')
     expect(excerptCause('interrupted: agent restarted')).toBe('interrupted')
     expect(excerptCause('helper unavailable: dial unix /run/x')).toBe('helper_unavailable')
+    expect(
+      excerptCause(
+        "helper refused (failed): the process in the scratch directory's postmaster.pid may be a server on it; nothing was removed",
+      ),
+    ).toBe('copy_in_use')
+    expect(
+      excerptCause(
+        'helper refused (precondition_failed): no drill of a cluster of another host: PostgreSQL 17 is not installed on this host',
+      ),
+    ).toBe('drill_host_refused')
+    expect(
+      excerptCause(
+        'start_refused (precondition_failed): no drill of a cluster of another host: a restore is active on this host',
+      ),
+    ).toBe('drill_host_refused')
     expect(excerptCause('dial tcp: helper unavailable')).toBeUndefined()
     expect(excerptCause(null)).toBeUndefined()
   })

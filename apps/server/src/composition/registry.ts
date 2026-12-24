@@ -2,8 +2,12 @@ import {
   backupBindings,
   backupRecordKinds,
   backupRunKinds,
+  drillsScheduled,
   type ExecutionSettings,
   refreshCatalogsAsSystem,
+  type ScheduledDrillPass,
+  scheduleChecks,
+  scheduleDrills,
 } from '@exponetdb/backups'
 import type { ControlStore } from '@exponetdb/control-store'
 import {
@@ -237,6 +241,14 @@ export interface ObservationTasks {
   historyPartitions(): Promise<string | undefined>
   /** OD-73: the system's own catalog refresh of every cluster with an observed repository. */
   refreshBackupCatalogs(): Promise<string | undefined>
+  /** What the installation activated: checks run by themselves where backup runs may. */
+  readonly backupExecution: ExecutionSettings['backups']
+  /** The nightly check of the backups nobody has checked (architecture.md §6). */
+  scheduleBackupChecks(): Promise<string | undefined>
+  /** Whether the weekly drill runs by itself here (`EXPONETDB_RESTORE_DRILLS`). */
+  readonly drillsScheduled: boolean
+  /** The drill that runs by itself (restore.md §6). */
+  scheduleDrills(): Promise<string | undefined>
 }
 
 /**
@@ -316,8 +328,14 @@ export function observationTasks(
     readonly sampleConcurrency?: number
     readonly retentionDays?: number
     readonly statementRetentionDays?: number
+    /** What the installation activated; without it nothing is checked or restored. */
+    readonly execution?: ExecutionSettings
   } = {},
 ): ObservationTasks {
+  const scheduled = {
+    plan: { policy: accept.policy, execution: options.execution ?? EXECUTION_OFF },
+    accept,
+  }
   const operations = connectorFor(rt, 'worker', { breaker: true })
   const probes = connectorFor(rt, 'worker', { breaker: false })
   const deps = { store: rt.store, connector: operations, installationId: rt.installationId }
@@ -542,6 +560,40 @@ export function observationTasks(
       if (pass.failed.length > 0) throw new TaskFailure('catalog_refresh_failed')
       return pass.planned.length === 0 ? 'none_due' : undefined
     },
+    backupExecution: (options.execution ?? EXECUTION_OFF).backups,
+    async scheduleBackupChecks() {
+      // A drill that is due goes first: there is one a week, and checks fill a night. Its own task reports.
+      await scheduleDrills(rt.store, scheduled).catch(() => undefined)
+      const pass = await scheduleChecks(rt.store, scheduled)
+      reportScheduled(logger, 'check', pass)
+      if (pass.failed.length > 0) throw new TaskFailure('scheduled_check_failed')
+      if (pass.started.length > 0) return undefined
+      return pass.refused.length > 0 ? 'refused' : 'none_due'
+    },
+    drillsScheduled: drillsScheduled(options.execution ?? EXECUTION_OFF),
+    async scheduleDrills() {
+      const pass = await scheduleDrills(rt.store, scheduled)
+      reportScheduled(logger, 'drill', pass)
+      if (pass.failed.length > 0) throw new TaskFailure('scheduled_drill_failed')
+      if (pass.clearing.length + pass.drills.length > 0) return undefined
+      return pass.refused.length > 0 ? 'refused' : 'none_due'
+    },
+  }
+}
+
+/** Logs why a scheduled check or drill did not start; the caller fails the task for `failed`. */
+function reportScheduled(
+  logger: Pick<Logger, 'warn'>,
+  what: 'check' | 'drill',
+  pass: Pick<ScheduledDrillPass, 'refused' | 'failed'>,
+): void {
+  for (const refused of pass.refused) {
+    // Other work on the backups and the time of the next one are the plan, not a fault.
+    if (refused.reason === 'cluster_busy' || refused.reason === 'backup_time_near') continue
+    logger.warn(`backups.scheduled_${what}_refused`, { ...refused })
+  }
+  for (const { clusterId, error } of pass.failed) {
+    logger.warn(`backups.scheduled_${what}_failed`, { clusterId, ...describeError(error) })
   }
 }
 
@@ -552,6 +604,7 @@ export function workerObservation(
   rules: ConstructorParameters<typeof RuleRegistry>[0],
   codeVersion: string,
   logger: Pick<Logger, 'warn'>,
+  execution?: ExecutionSettings,
 ): ObservationTasks {
   return observationTasks(
     rt,
@@ -561,5 +614,6 @@ export function workerObservation(
       systemActor: WORKER_ACTOR,
     },
     logger,
+    execution === undefined ? {} : { execution },
   )
 }

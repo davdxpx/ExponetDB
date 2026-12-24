@@ -437,5 +437,25 @@ func serve(ctx context.Context, configPath, trustPath, stateDir string, d deps) 
 		defer logMu.Unlock()
 		fmt.Fprintf(d.stderr, format+"\n", args...)
 	}}
+	// Copies that a kill or a power loss left of drills on this host (ADR-0044):
+	// looked for at the start and then every hour, without any job.
+	go keepSwept(ctx, h.SweepForeign, s.Log, helper.SweepEvery)
 	return s.Serve(ctx, l)
+}
+
+func keepSwept(ctx context.Context, sweep func(context.Context) (int, error), log func(string, ...any), every time.Duration) {
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		if left, err := sweep(ctx); err != nil {
+			log("helper: the copies of ended drills could not be looked for: %v", err)
+		} else if left > 0 {
+			log("helper: %d copies of ended drills could not be removed; looked for again in an hour", left)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
 }

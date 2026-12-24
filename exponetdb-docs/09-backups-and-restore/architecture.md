@@ -196,7 +196,7 @@ their own ([`../13-integrations/reosa-integration.md`](../13-integrations/reosa-
 |---|---|---|---|
 | Scheduled backup | `standard`, pre-approved by the backup policy | system (scheduler) | policy change is the reviewed step |
 | `backup.run` (manual) | `standard` | human or agent with `backups.run` | non-destructive; exclusivity domain `cluster:<id>:backup` |
-| `backup.verify` | `low` | human or agent | engine verify + checksum + size floor |
+| `backup.verify` | `low` | human, agent or system (every night, §6) | engine verify + checksum + size floor |
 | Retention expiry | `standard`, part of the policy | system | never deletes the last verified backup of a kind; never deletes inside the lock window |
 | Ad-hoc deletion of a backup | `high`, approval | human | refused while it is the newest verified backup or inside the lock window |
 | Repository or policy change | `high` | human with `registry.manage` | shows the effect on RPO, PITR window and retention |
@@ -220,7 +220,7 @@ node is offline or lacks the capability is skipped with the warning
 of one cluster (a refused acceptance, the store) is logged as `backups.system_refresh_failed`,
 never stops the other clusters, and marks the task run failed. The cluster still reads
 `catalog_stale` after 30 minutes without a successful refresh; the worker task
-`backups.findings` (every 5 minutes) computes the drill and scratch findings.
+`backups.findings` (every 5 minutes) computes the drill, scratch and check findings.
 
 ## 6. Backup run outcome
 
@@ -252,6 +252,31 @@ after a reload and for a check somebody else started. While a check of a backup
 is open, another request for the same backup starts nothing: the open operation
 is the answer, decided in the server under a lock per backup. MCP leaves
 `latestCheck` out, because its tool list is close to the size limit.
+
+**[DECIDED]** (2026-12-23) **New backups are checked without anyone asking.** Where
+backup runs are activated ([`adoption.md` §5](./adoption.md#5-activation)), the worker
+task `backups.scheduled_checks` starts `backup.verify` as the system actor for
+backups no check has read yet, in every repository that is neither retired nor `external`:
+
+| Aspect | Rule |
+|---|---|
+| Which backups | those of the last three days, the newest first, and always the newest one of each repository. A newest backup is checked once more when its check is the only one of the repository that found a problem since the last one passed, because one failed answer of the storage looks the same; what a check found stays until a later one passes |
+| When | checks start between 00:00 and 05:00 UTC, one at a time in the whole installation, first for the cluster whose last check is longest ago. Where backups leave no 20 minutes of these hours free, at any hour. A planned check that the worker does not start within 30 minutes does not start |
+| Not beside a backup | the catalog says at which times of day the host made its backups in the last 40 days, whoever started them. A check starts only when it will be over half an hour before the next such time, judged by how long the last checks of that repository ran (30 minutes when nothing was measured), and is stopped when that time comes. Where these hours give less than 20 minutes in which that is possible, the check starts in a gap there is and is not stopped for the next backup |
+| Not beside other work on the backups | nothing starts while a backup, check, restore, drill or discard of the cluster is queued or runs, or needs attention, while a person's check or any drill runs anywhere, or while a restore or drill somebody planned is valid or waits for its approval (its plan is bound to what is known of the backup) |
+| Gives way | a check the system started is canceled (`run.cancel@1`, repeated until the node takes it or the run ends) as soon as an operation of a person or a client waits for the same cluster's backups, a check or drill of a person waits on any cluster, or somebody plans a restore or drill of the cluster. It ends with the reason `gave_way`, which says nothing about the backup, and sets no `verification`. It never stops a person's `backup.run` from being planned. Somebody who asks for the backup that is being checked gets this check as the answer |
+| Again | a check that gave no result is repeated after an hour, three times a night at most; one that gave way does not count |
+| Findings | `backup_check_overdue`: a backup is older than a day and no check has read it or a newer one (info; warning once the finding has been open for two days, critical after a week, so old backups are no fault on the first day); `backup_check_failed`: a check found a problem in the newest backup that was read, or in the WAL archive after it (warning for a day while only one check said so, critical once a second one does or the day is over; critical at once where checks do not run by themselves). The overview does not count these checks, nor the drills of the schedule, among slow or failed operations |
+
+A check of one backup reads that backup's files and the WAL it needs to become
+consistent, not the WAL between two backups, and it proves no restore. The
+engine run has half the usual share of processor time and disk time
+(`CPUWeight`, `IOWeight`); the second has no effect with every I/O scheduler, so
+it is no fixed limit. A check of a repository in object storage reads over the
+network and hardly touches the disk.
+
+While a check runs, the worker goes on with everything else but drills
+([ADR-0041](../01-architecture/adr/0041-worker-lanes-and-refresh-growth.md)).
 
 **[DECIDED]** (2026-12-22) A logical backup is verified by reading its whole
 snapshot (`backup.verify@2`): every file the engine lists arrives, every stored

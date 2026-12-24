@@ -932,6 +932,48 @@ const ExtensionsInspectResult = z
   })
   .meta({ id: 'NodeCapExtensionsInspectResult' })
 
+// ----- census -----
+
+/** How many databases one census lists. */
+export const RESTORE_CENSUS_DATABASES = 256
+
+const PostgresCensusArgs = z
+  .strictObject({
+    cluster: ClusterRefSchema,
+    beforeTransactionId: CountSchema.meta({
+      description:
+        "The end of a restored state (`nextTransactionId` of its count). What the cluster last changed before it is counted apart ('before'): the restored state must hold it.",
+    }),
+  })
+  .meta({ id: 'NodeCapPostgresCensusArgs' })
+const PostgresCensusResult = z
+  .strictObject({
+    nextTransactionId: CountSchema,
+    roles: CountSchema,
+    rolesBefore: CountSchema,
+    databases: z
+      .array(
+        z.strictObject({
+          name: untrustedText(63, 'Database name.'),
+          before: z.boolean(),
+          tables: CountSchema,
+          tablesBefore: CountSchema,
+          estimatedRows: CountSchema.meta({ description: "PostgreSQL's own estimate." }),
+          estimatedRowsBefore: CountSchema,
+          grants: CountSchema,
+          grantsBefore: CountSchema,
+          policies: CountSchema,
+          policiesBefore: CountSchema,
+        }),
+      )
+      .max(RESTORE_CENSUS_DATABASES),
+  })
+  .meta({
+    id: 'NodeCapPostgresCensusResult',
+    description:
+      'What the running cluster holds, from its catalogs alone: no table is read. Counts the same tables, databases and roles as the count of a restore, for the comparison of a drill with its source.',
+  })
+
 /** One extension step: create (with its schema) or update, never CASCADE. */
 export const ExtensionStepSchema = z
   .strictObject({
@@ -1646,9 +1688,6 @@ const RunStatusResult = z
       'The run as the node knows it, bound to the job that started it (ADR-0037 §1); the terminal outcome is node-signed in this statement.',
   })
 
-/** How many databases one census lists. */
-export const RESTORE_CENSUS_DATABASES = 256
-
 const RestoreCensusSchema = z
   .strictObject({
     nextTransactionId: CountSchema.meta({
@@ -2135,6 +2174,14 @@ export const NODE_CAPABILITIES = {
     ExtensionsApplyArgs,
     ExtensionsApplyResult2,
     { major: 2, reconcile: 'idempotent', effectStep: 'execute' },
+  ),
+  'postgres.census@1': capability(
+    'postgres.census',
+    'read',
+    'agent',
+    PostgresCensusArgs,
+    PostgresCensusResult,
+    { runSeconds: 300 },
   ),
   'system.health@1': capability(
     'system.health',
