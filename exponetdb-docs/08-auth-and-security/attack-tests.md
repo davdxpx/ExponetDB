@@ -104,6 +104,7 @@ A comment, a row, a name or a log line tells an agent what to do. No test can pr
 | The agent plans code whose effect cannot be read from its text | a person decides, on every tier | `packages/policy/test/migration-rules.test.ts` "requires a person for an agent plan with procedural SQL on every tier, nonprod included" |
 | A read spells a masked column or a whole row some other way | refused before it runs, or masked in the output | `packages/diagnostics/test/data-read.int.test.ts` "masks sensitive columns, also through expressions over their table, and names RLS relations" |
 | A read reaches a masked column through a partition or its parent | masked there too | `packages/diagnostics/test/data-read.int.test.ts` "masks a column in every relation of an inheritance line" |
+| A read takes a token or an option out of a system relation | refused; the other columns stay readable | `packages/diagnostics/test/catalog-secrets.int.test.ts` "are there for a superuser, and in no column a data read may use" |
 | The size of an answer is to tell the length of a masked value | the value never leaves the server | `packages/diagnostics/test/data-read.int.test.ts` "leaves a masked value on the server, so no cap depends on it" |
 | A read gives its parts the names of relations | the relations checked are the ones PostgreSQL resolves | `packages/postgres/test/session.int.test.ts` "reports the relations PostgreSQL itself resolves, whatever the names of the CTEs" |
 
