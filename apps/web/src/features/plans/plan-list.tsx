@@ -1,15 +1,5 @@
 import type { OperationRead, PlanRead } from '@exponetdb/sdk/operations'
-import {
-  Button,
-  cn,
-  Table,
-  TableBody,
-  TableCaption,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@exponetdb/ui'
+import { Badge, Button, cn } from '@exponetdb/ui'
 import {
   EmptyState,
   ObservedTime,
@@ -32,6 +22,7 @@ import {
 import { type ReactNode, useId, useState } from 'react'
 import { useApi } from '../../lib/api/context.tsx'
 import { type MessageKey, t } from '../../lib/i18n/i18n.ts'
+import { withNodes } from '../../lib/i18n/with-nodes.tsx'
 import { toReadable } from '../../lib/query/readable.ts'
 import { TOOLBAR_CONTROL, ToolbarField } from '../../lib/ui/toolbar.tsx'
 import { operationPath } from '../changes/model.ts'
@@ -43,7 +34,9 @@ import {
   PLAN_STATES,
   type PlanListSearch,
 } from './list-model.ts'
+import { KindTitle, PlanStateBadge } from './plan-heading.tsx'
 import { planPath } from './plan-model.ts'
+import { migrationCountOf, serverIdOf, type TitleRefs, titleSubjectKind } from './plan-title.ts'
 
 const STATE_TEXT: Readonly<Record<string, MessageKey>> = {
   active: 'plans.state.active',
@@ -278,41 +271,59 @@ interface Row {
   readonly planId: string | null
   readonly kind: string
   readonly planClass: string | null
-  readonly targetPath: string | null
+  readonly refs: TitleRefs
+  readonly migrationCount: number | null
   readonly tier: 'prod' | 'nonprod' | null
-  readonly state: ReactNode
+  /** The state, with the id of the row's title for what it links to. */
+  readonly state: (titleId: string) => ReactNode
   readonly createdAt: string
   /** The row's identity: the plan id, or the id of the operation the row stands for. */
   readonly key: string
 }
 
+const refsOf = (subject: PlanRead['subject'] | OperationRead['subject']): TitleRefs => ({
+  targetPath: subject.targetPath,
+  targetId: subject.targetId,
+  clusterId: subject.clusterId,
+  nodeId: subject.nodeId,
+  serverId: null,
+})
+
 function planRow(plan: PlanRead): Row {
-  const key = Object.hasOwn(STATE_TEXT, plan.state) ? STATE_TEXT[plan.state] : undefined
   return {
     key: plan.id,
     planId: plan.id,
     kind: plan.kind,
     planClass: plan.class,
-    targetPath: plan.subject.targetPath,
+    refs: { ...refsOf(plan.subject), serverId: serverIdOf(plan.change?.content) },
+    migrationCount: migrationCountOf(plan.change?.content),
     tier: plan.subject.tier,
-    state:
-      key === undefined ? (
-        <UntrustedName name={plan.state} mono label={t('plans.list.column.state')} />
-      ) : (
-        <span data-plan-state={plan.state}>{t(key)}</span>
-      ),
+    state: () => <PlanStateBadge state={plan.state} />,
     createdAt: plan.createdAt,
   }
 }
 
-function AwaitingState({ operation }: { readonly operation: OperationRead }): ReactNode {
+function AwaitingState({
+  operation,
+  titleId,
+}: {
+  readonly operation: OperationRead
+  readonly titleId: string
+}): ReactNode {
   const Link = useLinkComponent()
   const href = operationPath(operation.id)
   return (
-    <span className="flex flex-col gap-0.5" data-plan-state="awaiting_approval">
-      <span>{t('plans.list.awaiting.state')}</span>
+    <span
+      className="inline-flex flex-wrap items-center gap-x-3 gap-y-1"
+      data-plan-state="awaiting_approval"
+    >
+      <Badge variant="warning">{t('plans.list.awaiting.state')}</Badge>
       {href === undefined ? null : (
-        <Link href={href} className="text-xs text-primary underline focus-ring">
+        <Link
+          href={href}
+          aria-describedby={titleId}
+          className="text-xs text-primary underline focus-ring"
+        >
           {t('plans.list.awaiting.operation')}
         </Link>
       )}
@@ -369,7 +380,7 @@ function ListView<T>({
       }}
       ready={(value) => (
         <div className="flex flex-col gap-3">
-          <PlanTable rows={value.items.map(rowOf)} caption={caption} />
+          <PlanRows rows={value.items.map(rowOf)} caption={caption} />
           {value.nextCursor === null ? (
             <p className="m-0 text-xs text-foreground-light">
               {t('plans.list.all', { count: value.items.length })}
@@ -442,9 +453,10 @@ function AwaitingList({
           planId: operation.planId,
           kind: operation.kind,
           planClass: null,
-          targetPath: operation.subject.targetPath,
+          refs: refsOf(operation.subject),
+          migrationCount: null,
           tier: operation.subject.tier,
-          state: <AwaitingState operation={operation} />,
+          state: (titleId) => <AwaitingState operation={operation} titleId={titleId} />,
           createdAt: operation.createdAt,
         })}
         search={search}
@@ -456,75 +468,96 @@ function AwaitingList({
   )
 }
 
-function PlanTable({
+/**
+ * A row per plan: what it does in words (the link to its review), where, its state and its time.
+ * Everything wraps, so a phone shows the whole row.
+ */
+function PlanRows({
   rows,
   caption,
 }: {
   readonly rows: readonly Row[]
   readonly caption: string
 }): ReactNode {
-  const Link = useLinkComponent()
   return (
-    <Table>
-      <TableCaption className="sr-only">{caption}</TableCaption>
-      <TableHeader>
-        <TableRow>
-          <TableHead scope="col">{t('plans.list.column.plan')}</TableHead>
-          <TableHead scope="col">{t('plans.list.column.change')}</TableHead>
-          <TableHead scope="col">{t('plans.list.column.target')}</TableHead>
-          <TableHead scope="col">{t('plans.list.column.state')}</TableHead>
-          <TableHead scope="col">{t('plans.list.column.created')}</TableHead>
-        </TableRow>
-      </TableHeader>
-      <TableBody>
-        {rows.map((row) => {
-          const href = planPath(row.planId)
-          return (
-            <TableRow key={row.key} data-plan={row.planId ?? undefined}>
-              <TableCell className="font-mono text-xs">
-                {row.planId === null ? (
-                  <span className="font-sans">{t('plans.list.noPlan')}</span>
-                ) : href === undefined ? (
-                  <UntrustedName name={row.planId} mono label={t('plans.list.column.plan')} />
-                ) : (
-                  <Link href={href} className="text-primary underline focus-ring">
-                    {row.planId}
-                  </Link>
-                )}
-              </TableCell>
-              <TableCell>
-                <UntrustedName name={row.kind} mono label={t('plans.list.column.change')} />
-                {row.planClass === null ? null : (
-                  <>
-                    {' '}
-                    <span className="text-xs text-foreground-light">
-                      {t('approvals.item.class', { class: row.planClass })}
-                    </span>
-                  </>
-                )}
-              </TableCell>
-              <TableCell>
-                <span className="inline-flex flex-wrap items-center gap-2">
-                  {row.targetPath === null ? (
-                    t('approvals.item.noTarget')
-                  ) : (
-                    <UntrustedName
-                      name={row.targetPath}
-                      mono
-                      label={t('plans.list.column.target')}
-                    />
-                  )}
-                  {row.tier === null ? null : <TierChip tier={row.tier} />}
-                </span>
-              </TableCell>
-              <TableCell>{row.state}</TableCell>
-              <TableCell>
-                <ObservedTime observedAt={row.createdAt} withDate />
-              </TableCell>
-            </TableRow>
-          )
-        })}
-      </TableBody>
-    </Table>
+    <ul
+      aria-label={caption}
+      className="m-0 list-none overflow-hidden rounded-lg border border-default bg-surface-100 p-0"
+    >
+      {rows.map((row) => (
+        <PlanRow key={row.key} row={row} />
+      ))}
+    </ul>
+  )
+}
+
+function PlanRow({ row }: { readonly row: Row }): ReactNode {
+  const Link = useLinkComponent()
+  const id = useId()
+  const href = planPath(row.planId)
+  const subject = titleSubjectKind(row.kind)
+  // The operations read does not name the server of a plan: the title then says the kind only.
+  const title =
+    subject === 'server' && row.refs.serverId === null ? (
+      withNodes(t('plans.title.otherBare'), {
+        kind: <UntrustedName name={row.kind} mono label={t('plans.list.column.change')} />,
+      })
+    ) : (
+      <KindTitle
+        kind={row.kind}
+        refs={row.refs}
+        migrationCount={row.migrationCount}
+        expandable={false}
+      />
+    )
+  // A title about something else than the target leaves its path out; the row still names it.
+  const alsoOn =
+    subject === undefined || subject === 'target' ? null : (row.refs.targetPath ?? null)
+  return (
+    <li
+      data-plan={row.planId ?? undefined}
+      className="flex flex-col gap-1 border-b border-default px-4 py-3 text-sm last:border-b-0"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+        <span className="inline-flex min-w-0 max-w-full flex-wrap items-center gap-x-3 gap-y-1">
+          {href === undefined ? (
+            <span id={`${id}-title`} className="min-w-0 break-words font-medium">
+              {title}
+            </span>
+          ) : (
+            <Link
+              href={href}
+              id={`${id}-title`}
+              aria-describedby={`${id}-state ${id}-facts`}
+              className="min-w-0 break-words font-medium underline-offset-4 focus-ring hover:underline"
+            >
+              {title}
+            </Link>
+          )}
+          {row.tier === null ? null : <TierChip tier={row.tier} />}
+        </span>
+        <span id={`${id}-state`}>{row.state(`${id}-title`)}</span>
+      </div>
+      <div
+        id={`${id}-facts`}
+        className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-foreground-light"
+      >
+        {alsoOn === null ? null : (
+          <UntrustedName name={alsoOn} label={t('plans.list.column.target')} />
+        )}
+        <ObservedTime observedAt={row.createdAt} withDate />
+        {row.planClass === null ? null : (
+          <span>{t('approvals.item.class', { class: row.planClass })}</span>
+        )}
+        <UntrustedName name={row.kind} mono label={t('plans.list.column.change')} />
+        <span className="min-w-0 break-all">
+          {row.planId === null ? (
+            t('plans.list.noPlan')
+          ) : (
+            <UntrustedName name={row.planId} mono label={t('plans.list.column.plan')} />
+          )}
+        </span>
+      </div>
+    </li>
   )
 }

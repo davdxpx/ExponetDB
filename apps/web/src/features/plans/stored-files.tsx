@@ -56,6 +56,45 @@ export interface PlanBundleItem {
   readonly name: string | null
   readonly revision: number | null
   readonly bundleDigest: string | null
+  /** How the plan runs its SQL; `null` when the plan does not say it completely. */
+  readonly execution: PlanExecution | null
+}
+
+/** What PostgreSQL is told before the first statement of a migration runs. */
+export interface PlanExecution {
+  /** Untrusted: the database role the statements run as. */
+  readonly role: string
+  /** Untrusted: the schemas a name without a schema is looked up in, in this order. */
+  readonly searchPath: readonly string[]
+  readonly lockTimeoutMs: number
+  readonly statementTimeoutMs: number
+}
+
+function executionOf(item: ReturnType<typeof obj>): PlanExecution | null {
+  const role = str(item['executionRole'])
+  const searchPath = item['searchPath']
+  const lockTimeoutMs = item['lockTimeoutMs']
+  const statementTimeoutMs = item['statementTimeoutMs']
+  const isLimit = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v > 0
+  if (
+    role === null ||
+    role === '' ||
+    !Array.isArray(searchPath) ||
+    !searchPath.every((schema): schema is string => typeof schema === 'string') ||
+    !isLimit(lockTimeoutMs) ||
+    !isLimit(statementTimeoutMs)
+  ) {
+    return null
+  }
+  return { role, searchPath, lockTimeoutMs, statementTimeoutMs }
+}
+
+/** A time limit exactly as it is set: `5 s`, `10 min`, `1,500 ms`; never rounded. */
+export function limitText(ms: number): string {
+  if (ms % 3_600_000 === 0) return `${ms / 3_600_000} h`
+  if (ms % 60_000 === 0) return `${ms / 60_000} min`
+  if (ms % 1_000 === 0) return `${ms / 1_000} s`
+  return `${ms.toLocaleString('en-US')} ms`
 }
 
 /** The bundles of a migration plan (`content.projectId` and `content.migrations`), or `undefined`. */
@@ -80,6 +119,7 @@ export function planBundlesOf(
       name: str(item['name']),
       revision: isRevision(revision) ? revision : null,
       bundleDigest: str(item['bundleDigest']),
+      execution: executionOf(item),
     })
   }
   return { projectId, items }

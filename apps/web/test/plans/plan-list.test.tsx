@@ -7,6 +7,7 @@ import { BIDI, hostilePlan, mountApp, OP, operationFor, PLAN, World } from './su
 
 afterEach(cleanup)
 
+const TITLE = 'Apply 1 migration to shop/platform/production'
 const OTHER = 'pln_01M4S9000000000000000000BB'
 
 describe('the plan list', () => {
@@ -15,15 +16,33 @@ describe('the plan list', () => {
     world.plans.set(PLAN, hostilePlan())
     world.plans.set(`../admin${BIDI}`, hostilePlan({ id: `../admin${BIDI}` }))
     mountApp('/changes/plans', world)
-    const table = await screen.findByRole('table', { name: 'Plans, newest first' })
-    expect(within(table).getByRole('link', { name: PLAN })).toHaveAttribute(
+    const list = await screen.findByRole('list', { name: 'Plans, newest first' })
+    expect(within(list).getByRole('link', { name: TITLE })).toHaveAttribute(
       'href',
       `/changes/plans/${PLAN}`,
     )
     // A server value that is not a plan id is shown as marked text, never as a link.
-    expect(within(table).getAllByRole('link')).toHaveLength(1)
-    expect(table.textContent).toContain('../admin⟨U+202E⟩')
-    expect(table.textContent).not.toContain(BIDI)
+    expect(within(list).getAllByRole('link')).toHaveLength(1)
+    expect(list.textContent).toContain('../admin⟨U+202E⟩')
+    expect(list.textContent).not.toContain(BIDI)
+  })
+
+  it('names the target of a plan whose title leaves it out, and keeps a long name out of a button', async () => {
+    const world = new World()
+    const subject = hostilePlan().subject
+    world.plans.set(PLAN, hostilePlan({ kind: 'operation.force_release' }))
+    const long = `shop/${'p'.repeat(100)}/staging`
+    world.plans.set(OTHER, hostilePlan({ id: OTHER, subject: { ...subject, targetPath: long } }))
+    mountApp('/changes/plans', world)
+    const list = await screen.findByRole('list', { name: 'Plans, newest first' })
+    const [release, apply] = within(list).getAllByRole('listitem')
+    expect(release?.textContent).toContain('shop/platform/production')
+    // The state, the time and the id tell links with the same title apart.
+    expect(within(release as HTMLElement).getByRole('link')).toHaveAccessibleDescription(
+      new RegExp(`Accepted for apply.*${PLAN}`),
+    )
+    // A "Show all" button inside a link would follow the link.
+    expect(within(apply as HTMLElement).queryByRole('button')).toBeNull()
   })
 
   it('shows a partial list as partial: more plans exist than one read returns', async () => {
@@ -52,7 +71,7 @@ describe('the plan list', () => {
     const world = new World()
     world.plans.set(PLAN, hostilePlan())
     const { queryClient } = mountApp('/changes/plans', world)
-    await screen.findByRole('table', { name: 'Plans, newest first' })
+    await screen.findByRole('list', { name: 'Plans, newest first' })
     world.failures.set('GET /api/v1/plans', { status: 500, code: 'INTERNAL', message: 'Boom.' })
     await act(async () => {
       await queryClient.refetchQueries()
@@ -63,7 +82,7 @@ describe('the plan list', () => {
       ),
     )
     expect(screen.getByRole('button', { name: 'Refresh' })).toBeInTheDocument()
-    expect(screen.getByRole('table', { name: 'Plans, newest first' })).toBeInTheDocument()
+    expect(screen.getByRole('list', { name: 'Plans, newest first' })).toBeInTheDocument()
   })
 
   it('is empty only after a successful read', async () => {
@@ -77,7 +96,7 @@ describe('the plan list', () => {
     const world = new World()
     world.plans.set(PLAN, hostilePlan())
     mountApp('/changes/plans', world)
-    await screen.findByRole('table', { name: 'Plans, newest first' })
+    await screen.findByRole('list', { name: 'Plans, newest first' })
     expect(await axeViolations(document.body)).toEqual([])
   })
 })
@@ -97,7 +116,7 @@ describe('the plan list: filters and paging', () => {
       '/changes/plans?state=active&kind=migration.apply&actor=self&target=shop%2Fplatform%2Fstaging',
       world,
     )
-    await screen.findByRole('table', { name: 'Plans, newest first' })
+    await screen.findByRole('list', { name: 'Plans, newest first' })
     const query = listQueries(world)[0]
     expect(query?.get('state')).toBe('active')
     expect(query?.get('kind')).toBe('migration.apply')
@@ -114,7 +133,7 @@ describe('the plan list: filters and paging', () => {
       `/changes/plans?state=evil&kind=${encodeURIComponent('../x<script>')}&actor=root&target=${encodeURIComponent('<img src=x>')}&awaiting=yes`,
       world,
     )
-    await screen.findByRole('table', { name: 'Plans, newest first' })
+    await screen.findByRole('list', { name: 'Plans, newest first' })
     const query = listQueries(world)[0]
     expect([...(query?.keys() ?? [])].sort()).toEqual(['actor', 'limit'])
     expect(query?.get('actor')).toBe('any')
@@ -132,7 +151,7 @@ describe('the plan list: filters and paging', () => {
     const world = new World()
     world.plans.set(PLAN, hostilePlan())
     const { router } = mountApp('/changes/plans', world)
-    await screen.findByRole('table', { name: 'Plans, newest first' })
+    await screen.findByRole('list', { name: 'Plans, newest first' })
     await user.click(screen.getByRole('button', { name: 'My plans' }))
     await waitFor(() => expect(router.state.location.search).toEqual({ actor: 'self' }))
     await waitFor(() =>
@@ -146,19 +165,24 @@ describe('the plan list: filters and paging', () => {
     world.plans.set(PLAN, hostilePlan())
     world.listedOperations = [operationFor(OP, { state: 'awaiting_approval' })]
     const { router } = mountApp('/changes/plans?state=active', world)
-    await screen.findByRole('table', { name: 'Plans, newest first' })
+    await screen.findByRole('list', { name: 'Plans, newest first' })
     await user.click(screen.getByRole('button', { name: 'Awaiting approval' }))
     await waitFor(() => expect(router.state.location.search).toEqual({ awaiting: 'approval' }))
-    const table = await screen.findByRole('table', {
+    const list = await screen.findByRole('list', {
       name: 'Plans whose operation awaits approval, newest first',
     })
-    expect(within(table).getByRole('link', { name: PLAN })).toHaveAttribute(
-      'href',
-      `/changes/plans/${PLAN}`,
-    )
-    expect(within(table).getByRole('link', { name: 'View operation' })).toHaveAttribute(
+    expect(
+      within(list).getByRole('link', {
+        // The operations read does not carry the migrations, so the title does not count them.
+        name: 'Apply migrations to shop/platform/production',
+      }),
+    ).toHaveAttribute('href', `/changes/plans/${PLAN}`)
+    expect(within(list).getByRole('link', { name: 'View operation' })).toHaveAttribute(
       'href',
       `/changes/operations/${OP}`,
+    )
+    expect(within(list).getByRole('link', { name: 'View operation' })).toHaveAccessibleDescription(
+      'Apply migrations to shop/platform/production',
     )
     const query = new URL(world.gets('/api/v1/operations')[0]?.path ?? '', 'http://localhost')
       .searchParams
@@ -167,19 +191,31 @@ describe('the plan list: filters and paging', () => {
     expect(screen.getByLabelText('State')).toBeDisabled()
   })
 
+  it('names only the kind when the read does not carry the server of a plan', async () => {
+    const world = new World()
+    world.listedOperations = [
+      operationFor(OP, { state: 'awaiting_approval', kind: 'registry.server.retire' }),
+    ]
+    mountApp('/changes/plans?awaiting=approval', world)
+    expect(await screen.findByRole('link', { name: 'Run registry.server.retire' })).toHaveAttribute(
+      'href',
+      `/changes/plans/${PLAN}`,
+    )
+  })
+
   it('follows the cursor with "Load more"; the partial list says more exist until the last page', async () => {
     const user = userEvent.setup()
     const world = new World()
     world.planPages.set('', { items: [hostilePlan()], nextCursor: 'page2' })
     world.planPages.set('page2', { items: [hostilePlan({ id: OTHER })], nextCursor: null })
     mountApp('/changes/plans', world)
-    const table = await screen.findByRole('table', { name: 'Plans, newest first' })
-    expect(within(table).getAllByRole('link')).toHaveLength(1)
+    const list = await screen.findByRole('list', { name: 'Plans, newest first' })
+    expect(within(list).getAllByRole('link')).toHaveLength(1)
     expect(screen.getByText(/More plans exist than one read returns/)).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Load more plans' }))
     await waitFor(() =>
       expect(
-        within(screen.getByRole('table', { name: 'Plans, newest first' })).getAllByRole('link'),
+        within(screen.getByRole('list', { name: 'Plans, newest first' })).getAllByRole('link'),
       ).toHaveLength(2),
     )
     expect(listQueries(world).at(-1)?.get('cursor')).toBe('page2')

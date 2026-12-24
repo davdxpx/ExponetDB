@@ -82,7 +82,13 @@ import {
   rulesOf,
 } from './plan-model.ts'
 import { migrationCountOf, serverIdOf, type TitleRefs } from './plan-title.ts'
-import { planBundlesOf, StoredFilesBlock, useStoredFiles } from './stored-files.tsx'
+import {
+  limitText,
+  type PlanExecution,
+  planBundlesOf,
+  StoredFilesBlock,
+  useStoredFiles,
+} from './stored-files.tsx'
 import { canOfferWithdraw, WithdrawAction } from './withdraw-action.tsx'
 
 /**
@@ -717,6 +723,7 @@ function WhatChanges({
 function PlanBundles({ plan }: { readonly plan: PlanSource }): ReactNode {
   const bundles = planBundlesOf(plan)
   if (bundles === undefined || bundles.items.length === 0) return null
+  const appliesTo = executionAppliesTo(plan)
   const targetPath = plan.subject.targetPath ?? undefined
   return (
     <PlanBlock
@@ -730,30 +737,116 @@ function PlanBundles({ plan }: { readonly plan: PlanSource }): ReactNode {
           <li
             key={item.migrationId}
             data-plan-bundle={item.migrationId}
-            className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm"
+            className="flex flex-col gap-2 border-b border-default pb-3 text-sm last:border-b-0 last:pb-0"
           >
-            {item.name === null ? null : (
-              <UntrustedName name={item.name} label={t('plans.bundles.name')} />
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              {item.name === null ? null : (
+                <UntrustedName name={item.name} label={t('plans.bundles.name')} />
+              )}
+              <span className="font-mono text-xs text-foreground-lighter">{item.migrationId}</span>
+              {item.revision === null ? null : (
+                <span className="text-xs text-foreground-light">
+                  {t('plans.bundles.revision', { revision: item.revision })}
+                </span>
+              )}
+              <ViewSqlButton
+                bundle={{
+                  projectId: bundles.projectId,
+                  migrationId: item.migrationId,
+                  name: item.name ?? undefined,
+                  targetPath,
+                  revision: item.revision ?? undefined,
+                }}
+              />
+            </div>
+            {appliesTo === null ? null : (
+              <ExecutionFacts execution={item.execution} appliesTo={appliesTo} />
             )}
-            <span className="font-mono text-xs text-foreground-lighter">{item.migrationId}</span>
-            {item.revision === null ? null : (
-              <span className="text-xs text-foreground-light">
-                {t('plans.bundles.revision', { revision: item.revision })}
-              </span>
-            )}
-            <ViewSqlButton
-              bundle={{
-                projectId: bundles.projectId,
-                migrationId: item.migrationId,
-                name: item.name ?? undefined,
-                targetPath,
-                revision: item.revision ?? undefined,
-              }}
-            />
           </li>
         ))}
       </ul>
     </PlanBlock>
+  )
+}
+
+/** Which SQL of the plan runs with the settings of its migrations; `null` when none does. */
+type AppliesTo = 'up' | 'down' | 'cleanup'
+
+function executionAppliesTo(plan: PlanSource): AppliesTo | null {
+  switch (plan.kind) {
+    case 'migration.apply':
+    case 'migration.resume':
+      return 'up'
+    case 'migration.rollback':
+      return 'down'
+    case 'migration.give_up':
+      // Giving up runs SQL only to drop the invalid index of the stopped statement.
+      return (giveUpOf(plan.change?.content)?.dropped ?? null) === null ? null : 'cleanup'
+    default:
+      // The other kinds record or check.
+      return null
+  }
+}
+
+function Fact({ label, children }: { readonly label: string; readonly children: ReactNode }) {
+  return (
+    <div className="min-w-0">
+      <dt className="text-xs text-foreground-light">{label}</dt>
+      <dd className="m-0 break-words">{children}</dd>
+    </div>
+  )
+}
+
+/**
+ * As whom a migration runs, where it looks for names and when PostgreSQL stops it: what an
+ * approver cannot read from the SQL itself.
+ */
+function ExecutionFacts({
+  execution,
+  appliesTo,
+}: {
+  readonly execution: PlanExecution | null
+  readonly appliesTo: AppliesTo
+}): ReactNode {
+  if (execution === null) {
+    return (
+      <p className="m-0 text-xs text-foreground-light" data-execution="unknown">
+        {t('plans.execution.unknown')}
+      </p>
+    )
+  }
+  const { role, searchPath, lockTimeoutMs, statementTimeoutMs } = execution
+  return (
+    <div className="flex flex-col gap-2" data-execution={appliesTo}>
+      <dl className="m-0 grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-2 lg:grid-cols-4">
+        <Fact label={t('plans.execution.role')}>
+          <UntrustedName name={role} mono label={t('plans.execution.role')} />
+        </Fact>
+        {/* The drop of an index names its schema; no search path is set for it. */}
+        {appliesTo === 'cleanup' ? null : (
+          <Fact label={t('plans.execution.searchPath')}>
+            {searchPath.length === 0 ? (
+              t('plans.execution.searchPath.none')
+            ) : (
+              <UntrustedName
+                name={searchPath.join(', ')}
+                mono
+                label={t('plans.execution.searchPath')}
+              />
+            )}
+          </Fact>
+        )}
+        <Fact label={t('plans.execution.lock')}>{limitText(lockTimeoutMs)}</Fact>
+        <Fact label={t('plans.execution.statement')}>{limitText(statementTimeoutMs)}</Fact>
+      </dl>
+      <p className="m-0 text-xs text-foreground-light">
+        {appliesTo === 'up'
+          ? t('plans.execution.for.up')
+          : appliesTo === 'down'
+            ? t('plans.execution.for.down')
+            : t('plans.execution.for.cleanup')}
+      </p>
+    </div>
   )
 }
 

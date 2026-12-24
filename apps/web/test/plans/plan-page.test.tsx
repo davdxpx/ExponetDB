@@ -51,6 +51,27 @@ async function pageHeader(): Promise<HTMLElement> {
   })
 }
 
+/** A plan of `kind` with one migration per entry, each with the given execution fields. */
+function withMigrations(
+  kind: string,
+  items: readonly Record<string, unknown>[],
+  over: Record<string, unknown> = {},
+): PlanRead {
+  const plan = hostilePlan()
+  const content = plan.change?.content as Record<string, unknown>
+  const [first] = content['migrations'] as Record<string, unknown>[]
+  const migrations = items.map((over, i) => ({
+    ...first,
+    migrationId: `01M4S90000000000000000000${i + 1}`,
+    ...over,
+  }))
+  return {
+    ...plan,
+    kind,
+    change: { analysis: null, content: { ...content, migrations, ...over } },
+  } as unknown as PlanRead
+}
+
 /** Mounts the page and returns its header, for a plan without an operation. */
 async function mountAndHeader(world: World) {
   const mounted = mountApp(`/changes/plans/${PLAN}`, world)
@@ -428,6 +449,80 @@ describe('the plan review page', () => {
     )
     expect(await screen.findByText('What stays and what goes')).toBeVisible()
     expect(document.querySelector('[data-plan-block="change"]')).toBeNull()
+  })
+
+  const EXECUTION = {
+    executionRole: `shop_owner${BIDI}`,
+    searchPath: ['shop', 'public'],
+    lockTimeoutMs: 1500,
+    statementTimeoutMs: 600_000,
+  }
+
+  it('says for each migration as whom it runs, where names are looked up, and its limits', async () => {
+    const world = new World()
+    world.plans.set(
+      PLAN,
+      withMigrations('migration.apply', [
+        EXECUTION,
+        { ...EXECUTION, searchPath: [] },
+        { ...EXECUTION, lockTimeoutMs: 0 },
+      ]),
+    )
+    await mountAndHeader(world)
+    const [first, second] = document.querySelectorAll('[data-execution="up"]')
+    expect(first?.textContent).toContain(`shop_owner${label(0x202e)}`)
+    expect(first?.textContent).toContain('Looks for names inshop, public')
+    expect(first?.textContent).toContain('Waits for a lock at most1,500 ms')
+    expect(first?.textContent).toContain('Each statement runs at most10 min')
+    expect(first?.textContent).toContain('This applies to up.sql.')
+    expect(second?.textContent).toContain('Only the schema of PostgreSQL itself')
+    // One value that is not a limit makes the whole statement unknown, never a guess.
+    expect(document.querySelectorAll('[data-execution="up"]')).toHaveLength(2)
+    expect(document.querySelector('[data-execution="unknown"]')?.textContent).toBe(
+      'The plan does not say under which role and limits this runs.',
+    )
+  })
+
+  it.each([
+    ['migration.resume', 'up', 'This applies to up.sql.'],
+    ['migration.rollback', 'down', 'This applies to down.sql.'],
+  ])('says which file of a %s plan the role and the limits are for', async (kind, part, text) => {
+    const world = new World()
+    world.plans.set(PLAN, withMigrations(kind, [EXECUTION]))
+    await mountAndHeader(world)
+    expect(document.querySelector(`[data-execution="${part}"]`)?.textContent).toContain(text)
+  })
+
+  it('says as whom giving up drops an index, and nothing when it drops none', async () => {
+    const giveUp = { finished: [], finishedCount: 0, statements: 1, stopped: null }
+    const world = new World()
+    const index = { schema: 'shop', name: 'orders_idx' }
+    world.plans.set(
+      PLAN,
+      withMigrations('migration.give_up', [EXECUTION], { giveUp: { ...giveUp, cleanup: index } }),
+    )
+    await mountAndHeader(world)
+    const facts = document.querySelector('[data-execution="cleanup"]')
+    expect(facts?.textContent).toContain('This applies to dropping the index.')
+    expect(facts?.textContent).toContain('1,500 ms')
+    // No search path is set for it.
+    expect(facts?.textContent).not.toContain('Looks for names in')
+    cleanup()
+    world.plans.set(
+      PLAN,
+      withMigrations('migration.give_up', [EXECUTION], { giveUp: { ...giveUp, cleanup: null } }),
+    )
+    await mountAndHeader(world)
+    expect(document.querySelector('[data-plan-block="bundles"]')).not.toBeNull()
+    expect(document.querySelector('[data-execution]')).toBeNull()
+  })
+
+  it('says nothing about a role for a plan that runs no SQL of its migrations', async () => {
+    const world = new World()
+    world.plans.set(PLAN, withMigrations('migration.baseline', [EXECUTION]))
+    await mountAndHeader(world)
+    expect(document.querySelector('[data-plan-block="bundles"]')).not.toBeNull()
+    expect(document.querySelector('[data-execution]')).toBeNull()
   })
 
   it('titles a plan of two migrations, and a hostile server name stays text', async () => {

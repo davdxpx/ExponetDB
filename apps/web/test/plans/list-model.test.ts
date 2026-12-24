@@ -98,7 +98,15 @@ describe('the bundles of a plan and the stored revision it runs', () => {
     const plan = hostilePlan()
     expect(planBundlesOf(plan)).toEqual({
       projectId: PROJECT,
-      items: [{ migrationId: MIGRATION, name: 'add­notes', revision: 1, bundleDigest: null }],
+      items: [
+        {
+          migrationId: MIGRATION,
+          name: 'add­notes',
+          revision: 1,
+          bundleDigest: null,
+          execution: null,
+        },
+      ],
     })
     const hostile = {
       ...plan,
@@ -122,7 +130,7 @@ describe('the bundles of a plan and the stored revision it runs', () => {
       },
     } as PlanView
     expect(planBundlesOf(badItems)?.items).toEqual([
-      { migrationId: MIGRATION, name: null, revision: null, bundleDigest: null },
+      { migrationId: MIGRATION, name: null, revision: null, bundleDigest: null, execution: null },
     ])
     expect(
       planBundlesOf({ ...plan, kind: 'target.register' } as unknown as PlanView),
@@ -136,7 +144,7 @@ describe('the bundles of a plan and the stored revision it runs', () => {
         { revision: 2, bundleDigest: `sha256:c1:${'77'.repeat(32)}` },
       ],
     } as unknown as MigrationBundle
-    const item = { migrationId: MIGRATION, name: null }
+    const item = { migrationId: MIGRATION, name: null, execution: null }
     expect(matchRevision(stored, { ...item, revision: 1, bundleDigest: null })).toBe(1)
     expect(matchRevision(stored, { ...item, revision: 1, bundleDigest: BUNDLE_DIGEST })).toBe(1)
     expect(

@@ -158,7 +158,7 @@ export const DYNAMIC_KEY_CALLS: Readonly<
       'a key looked up in a literal key map of this module (PLAN_STATES, the title table of titleOf) and MessageKey fields',
   },
   'src/features/plans/plan-list.tsx': {
-    calls: 2,
+    calls: 1,
     reason: 'a key looked up in a literal key map of this module (STATE_TEXT)',
   },
   'src/features/projects/project-environments.tsx': {

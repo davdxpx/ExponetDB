@@ -62,10 +62,13 @@ export function KindTitle({
   kind,
   refs,
   migrationCount = null,
+  expandable = true,
 }: {
   readonly kind: string
   readonly refs: TitleRefs
   readonly migrationCount?: number | null
+  /** `false` inside a link, where a "Show all" button may not stand. */
+  readonly expandable?: boolean
 }): ReactNode {
   const names = useSubjectNames(kind, refs)
   const spec = titleOf(kind, refs, names, migrationCount)
@@ -77,6 +80,7 @@ export function KindTitle({
         name={spec.subject.text}
         mono={spec.subject.kind === 'id'}
         label={t('plans.subject.label')}
+        expandable={expandable}
         data-title-subject={spec.subject.kind}
       />
     )
@@ -86,7 +90,16 @@ export function KindTitle({
         ...(subject === undefined ? {} : { subject }),
         ...(spec.kind === undefined
           ? {}
-          : { kind: <UntrustedName name={spec.kind} mono label={t('changes.column.kind')} /> }),
+          : {
+              kind: (
+                <UntrustedName
+                  name={spec.kind}
+                  mono
+                  label={t('changes.column.kind')}
+                  expandable={expandable}
+                />
+              ),
+            }),
       })}
     </span>
   )
