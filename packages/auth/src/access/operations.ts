@@ -938,7 +938,7 @@ abstract class AccessKind implements OperationKind {
   abstract checkBindings(plan: PlanRecord): Promise<readonly ChangedBinding[]>
   abstract execute(
     ctx: ExecutionContext,
-  ): Promise<'applied' | 'not_applied' | 'partially_applied' | 'unknown' | typeof REACH_LOST>
+  ): Promise<'applied' | 'not_applied' | 'partially_applied' | 'unknown' | NotWritten>
   abstract verify(ctx: ExecutionContext): Promise<'passed' | 'failed' | 'partial' | 'error'>
   abstract reconcile(ctx: ExecutionContext): Promise<'applied' | 'not_applied' | 'unknown'>
 
@@ -985,8 +985,8 @@ abstract class AccessKind implements OperationKind {
 
   /** Runs one effect transaction; a refusal of a Control Store guard means nothing was applied. */
   protected async effect(
-    fn: (tx: Tx) => Promise<boolean | typeof REACH_LOST>,
-  ): Promise<'applied' | 'not_applied' | 'unknown' | typeof REACH_LOST> {
+    fn: (tx: Tx) => Promise<boolean | NotWritten>,
+  ): Promise<'applied' | 'not_applied' | 'unknown' | NotWritten> {
     try {
       const applied = await this.store.transaction(`auth.kind.${this.kind}`, fn)
       if (typeof applied === 'object') return applied
@@ -1048,12 +1048,19 @@ async function lockPeopleOfPlan(tx: Tx, ctx: ExecutionContext, identityId: strin
   )
 }
 
+/** A change that was not written, with its reason. */
+interface NotWritten {
+  readonly outcome: 'not_applied'
+  readonly errorCode: 'GRANT_REVOKED' | 'PLAN_STALE'
+  readonly detail: JsonObject
+}
+
 /** Why such a change was not written: the giver, an approver or the person changed since the apply. */
-const REACH_LOST = {
+const REACH_LOST: NotWritten = {
   outcome: 'not_applied',
   errorCode: 'GRANT_REVOKED',
   detail: {},
-} as const
+}
 
 /**
  * Whether the change of a partial administrator is still theirs to make, judged once more in the
@@ -1081,6 +1088,25 @@ async function stillWithinReach(
   )
 }
 
+async function readIdentityState(q: Queryable, identityId: string): Promise<string | null> {
+  const { rows } = await q.query(
+    'auth.kind.binding_create.check',
+    'SELECT state FROM auth.identities WHERE identity_id = $1',
+    [identityId],
+  )
+  return rows[0]?.text('state') ?? null
+}
+
+/**
+ * The state of the person the role was planned for. Somebody who set themselves up since then is
+ * looked at again: the role needs a new plan (identity.md §9).
+ */
+function plannedIdentityState(plan: PlanRecord): 'invited' | 'active' | undefined {
+  const expected = plan.body['expectedState']
+  const state = isJsonObject(expected) ? expected['identityState'] : undefined
+  return state === 'invited' || state === 'active' ? state : undefined
+}
+
 export class RoleBindingCreateKind extends AccessKind {
   readonly kind = 'access.role_binding.create'
   readonly actionClass = 'high'
@@ -1090,15 +1116,15 @@ export class RoleBindingCreateKind extends AccessKind {
     if (content === undefined) {
       return [{ binding: 'content', actual: 'invalid' }]
     }
-    const { rows } = await this.store.query(
-      'auth.kind.binding_create.check',
-      'SELECT state FROM auth.identities WHERE identity_id = $1',
-      [content.identityId],
-    )
-    const state = rows[0]?.text('state') ?? null
+    const state = await readIdentityState(this.store, content.identityId)
+    const planned = plannedIdentityState(plan)
     const changed: ChangedBinding[] = []
-    if (state !== 'invited' && state !== 'active') {
-      changed.push({ binding: 'identityState', expected: 'invited|active', actual: state })
+    if (planned === undefined || state !== planned) {
+      changed.push({
+        binding: 'identityState',
+        expected: planned ?? 'invited|active',
+        actual: state,
+      })
     }
     if (await activeBinding(this.store, content.identityId, content.roleId, content.scope)) {
       changed.push({ binding: 'bindingExists', expected: false, actual: true })
@@ -1133,6 +1159,12 @@ export class RoleBindingCreateKind extends AccessKind {
         if (!(await stillWithinReach(tx, ctx, change))) return REACH_LOST
       } else {
         await lockIdentityFirst(tx, { identityId: content.identityId })
+      }
+      // Judged once more under the lock: the role is for the person as they were when it was planned.
+      const identity = await readIdentityState(tx, content.identityId)
+      if (identity === null || identity !== plannedIdentityState(ctx.plan)) {
+        const detail = { changedBindings: ['identityState'] }
+        return { outcome: 'not_applied', errorCode: 'PLAN_STALE', detail }
       }
       // A lapsed binding of the same identity, role and scope still holds the
       // one-active slot until the sweep marks it; mark it now (audited), so the
