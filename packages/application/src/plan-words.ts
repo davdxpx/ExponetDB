@@ -175,6 +175,7 @@ const EVIDENCE: Readonly<Record<string, Risk>> = {
 const PLAIN: readonly (readonly [RegExp, string])[] = [
   [/^ALTER TABLE\b.*\b(OWNER|ROW SECURITY)\b/, 'change who controls or sees'],
   [/^CREATE (TEMP )?TABLE\b/, 'create a table'],
+  [/^ALTER TABLE\b.*\b(TRIGGER|RULE) (OFF|ON)\b/, 'make changes to'],
   [/^ALTER TABLE\b/, 'change the structure of'],
   [/^DROP TABLE\b/, 'remove a table'],
   [/^CREATE( UNIQUE)? INDEX\b/, 'build an index on'],
@@ -186,6 +187,17 @@ const PLAIN: readonly (readonly [RegExp, string])[] = [
   [/^TRUNCATE\b/, 'empty'],
   [/^GRANT\b/, 'give rights'],
   [/^REVOKE\b/, 'take rights away'],
+]
+
+/** What a statement does beside its verb, in the order it is said. */
+const ALSO: readonly (readonly [RegExp, string])[] = [
+  [/\bWITH DELETE\b/, 'delete rows'],
+  [/\bWITH UPDATE\b/, 'change rows'],
+  [/\bTRIGGER OFF\b/, 'switch triggers off'],
+  [/\bRULE OFF\b/, 'switch rules off'],
+  [/\bTRIGGER ON\b/, 'switch triggers on'],
+  [/\bRULE ON\b/, 'switch rules on'],
+  [/ AND MORE$/, 'do more than that'],
 ]
 
 /**
@@ -202,11 +214,9 @@ function plainStatement(s: JsonObject): string {
   const first = names.slice(0, count).join(' and ')
   const rest = names.slice(count).join(' and ')
   const along = rest === '' ? '' : `, ${count > 0 ? 'also ' : ''}locks ${rest}`
-  const inside = /\bWITH DELETE\b/.test(kind)
-    ? ' and delete rows'
-    : /\bWITH UPDATE\b/.test(kind)
-      ? ' and change rows'
-      : ''
+  const inside = ALSO.filter(([pattern]) => pattern.test(kind))
+    .map(([, also]) => ` and ${also}`)
+    .join('')
   return `${words}${own ? ` ${first === '' ? 'a table' : first}` : ''}${inside} (${kind}${along})`
 }
 
@@ -254,7 +264,7 @@ const total = (values: readonly (number | undefined)[]): number | undefined =>
 
 /** Statements that can read tables nobody counts: the size of what they change is not all the work. */
 const READS_MORE =
-  /^(INSERT|UPDATE|DELETE|MERGE|SELECT|REFRESH|EXPLAIN|COPY|LOCK|ANALYZE|VACUUM|CLUSTER|REINDEX|CREATE (\w+ )*(TABLE AS|MATERIALIZED VIEW))\b|\bWITH (DELETE|UPDATE|FUNCTION CALL)\b/
+  /^(INSERT|UPDATE|DELETE|MERGE|SELECT|REFRESH|EXPLAIN|COPY|LOCK|ANALYZE|VACUUM|CLUSTER|REINDEX|CREATE (\w+ )*(TABLE AS|MATERIALIZED VIEW))\b|\bWITH (DELETE|UPDATE|FUNCTION CALL)\b| AND MORE$/
 
 /** Below both, a measured change is short enough to be no more than good to know. */
 const SMALL_BYTES = 64 * 1024 * 1024
@@ -421,6 +431,15 @@ interface Effects {
   /** Statements that run functions, or make a rule that turns later writes into others. */
   readonly calls: readonly JsonObject[]
   readonly rules: readonly JsonObject[]
+  /** Statements that switch triggers or rules of a table off, or on. */
+  readonly off: readonly JsonObject[]
+  readonly on: readonly JsonObject[]
+  /** Statements whose kind does not have room for everything they do. */
+  readonly more: readonly JsonObject[]
+  /** Something it does may change data without being named: a function, or what had no room. */
+  readonly unseen: boolean
+  /** Triggers and functions written over ones that may be there: the old text is gone. */
+  readonly replaced: readonly JsonObject[]
   /** Views written anew: PostgreSQL drops the security options the new text does not repeat. */
   readonly replacedViews: readonly JsonObject[]
   /** Whether every statement could be classified; false also for a plan without an analysis. */
@@ -462,6 +481,8 @@ function effects(analysis: JsonObject): Effects {
   const cascade = statements.filter((s) => /\bCASCADE\b/.test(text(s, 'kind') ?? ''))
   const unread = of('unknown')
   const kinds = (pattern: RegExp) => statements.filter((s) => pattern.test(text(s, 'kind') ?? ''))
+  const calls = kinds(/\bWITH FUNCTION CALL\b/)
+  const more = kinds(/ AND MORE$/)
   return {
     dropped: data,
     removed: dropped.filter((d) => WITHOUT_ROWS.test(d)),
@@ -477,8 +498,13 @@ function effects(analysis: JsonObject): Effects {
     access: statements.filter((s) => ACCESS.test(text(s, 'kind') ?? '')),
     cascade,
     unread,
-    calls: kinds(/\bWITH FUNCTION CALL\b/),
+    calls,
     rules: kinds(/^CREATE RULE\b/),
+    off: kinds(/\b(TRIGGER|RULE) OFF\b/),
+    on: kinds(/\b(TRIGGER|RULE) ON\b/),
+    more,
+    unseen: calls.length + more.length > 0,
+    replaced: kinds(/^CREATE OR REPLACE (TRIGGER|FUNCTION|PROCEDURE)\b/),
     replacedViews: kinds(/^CREATE OR REPLACE VIEW$/),
     known:
       summary !== undefined &&
@@ -571,6 +597,30 @@ function statementRisks(analysis: JsonObject): Risk[] {
             says('access', 'Changes access', does.access),
           ),
         ]),
+    ...(does.off.length === 0
+      ? []
+      : [
+          danger(
+            'Switches triggers or rules off: {off}. What they do at every write, such as checks or a record of changes, then no longer happens. What is written until somebody switches them on again is not checked or recorded later.',
+            says('off', 'Switched off', does.off),
+          ),
+        ]),
+    ...(does.more.length === 0
+      ? []
+      : [
+          danger(
+            'Does more than this short name says: {more}. Read these statements before you approve.',
+            says('more', 'Not said in full', does.more),
+          ),
+        ]),
+    ...(does.on.length === 0
+      ? []
+      : [
+          warning(
+            'Switches triggers or rules on: {on}. Later writes can then do more, do something else or be refused.',
+            says('on', 'Switched on', does.on),
+          ),
+        ]),
     ...(does.calls.length === 0
       ? []
       : [
@@ -584,6 +634,14 @@ function statementRisks(analysis: JsonObject): Risk[] {
       : [
           warning(
             'Creates a rule: later writes can then do something else, also delete data. Read it before you approve.',
+          ),
+        ]),
+    ...(does.replaced.length === 0
+      ? []
+      : [
+          warning(
+            'Writes over a trigger or function where one of that name is there: {replaced}. The new text can check less or do something else.',
+            says('replaced', 'Written over', does.replaced),
           ),
         ]),
     ...(does.replacedViews.length === 0
@@ -726,12 +784,12 @@ const migrationApply: KindWords = {
       return back('unknown', 'The plan does not say whether this can be undone.')
     const rollbacks = per.map((m) => obj(m, 'rollback'))
     const available = rollbacks.filter((r) => r['available'] === true)
-    const { deletes, known, changed, calls } = effects(analysis)
+    const { deletes, known, changed, unseen } = effects(analysis)
     const lost = deletes
-      ? known && calls.length === 0 && changed.length === 0
+      ? known && !unseen && changed.length === 0
         ? ' Deleted data comes back only from a backup.'
         : ' Data that is deleted or overwritten comes back only from a backup.'
-      : known && calls.length === 0
+      : known && !unseen
         ? changed.length === 0
           ? ''
           : ' Values that this overwrites may come back only from a backup.'
@@ -785,7 +843,7 @@ const migrationRollback: KindWords = {
     effects(analysis).known &&
     !effects(analysis).deletes &&
     effects(analysis).changed.length === 0 &&
-    effects(analysis).calls.length === 0
+    !effects(analysis).unseen
       ? back(
           'partly',
           'A new migration can make the change again. This one is not undone by itself.',
