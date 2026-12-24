@@ -86,7 +86,7 @@ export {
   type LedgerReconcileRequest,
   planLedgerReconcile,
 } from './reconcile.ts'
-export { type Progress, readProgress } from './records.ts'
+export { namesNoStatement, type Progress, readProgress } from './records.ts'
 export {
   planMigrationResume,
   type Readback,

@@ -4,6 +4,7 @@ import { droppedObjects, statementKind } from '../src/analysis.ts'
 import { compareLedger, recordKey } from '../src/divergence.ts'
 import {
   aggregate,
+  namesNoStatement,
   type PlanContent,
   type Progress,
   resumeLog,
@@ -258,6 +259,15 @@ describe('the event log of an incomplete non-transactional start', () => {
     expect(
       resumeLog([ev('nontx_started', OP1), ev('ledger_reconciled', OP1), ev('nontx_started', OP2)]),
     ).toMatchObject({ originalOperationId: OP2, next: 0 })
+  })
+})
+
+describe('namesNoStatement', () => {
+  it('holds for the check after the last statement and for a cleanup, not for a guard', () => {
+    expect(namesNoStatement({ layer: 'L0', checks: 1, failed: 1, first: 'x' })).toBe(true)
+    expect(namesNoStatement({ cleanup: 'drop_invalid_index' })).toBe(true)
+    expect(namesNoStatement({ guard: 'current_user' })).toBe(false)
+    expect(namesNoStatement(null)).toBe(false)
   })
 })
 
