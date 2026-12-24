@@ -280,8 +280,8 @@ never reach another. The script removes the cluster's configuration and data
 directories after `pg_dropcluster`, which keeps files it did not create (a
 managed fragment, TLS files, `*.exponetdb-previous` copies); a recreated
 cluster that still holds such a file is refused as `fixture_stale`.
-The scenarios `update` (ADR-0042), `agent-in-place` and `backup-storage` install
-the agent at the places of a real host and need systemd as PID 1; they refuse a
+The scenarios `update` (ADR-0042), `agent-in-place`, `agent-stop` and
+`backup-storage` install the agent at the places of a real host and need systemd as PID 1; they refuse a
 machine that has an agent. `agent-in-place` builds the newest released agent from
 its tag (`git fetch --tags`); `backup-storage` needs pgBackRest and brings its own
 object storage.

@@ -75,6 +75,8 @@ type Options struct {
 	MendInterval      time.Duration
 	// RunLimit overrides every capability's run limit (tests only).
 	RunLimit time.Duration
+	// StopLimit overrides how long a stop waits for a begun change (tests only).
+	StopLimit time.Duration
 	// Dial overrides the gateway URL of the state (tests only).
 	Dial string
 	// Boundary is called at a job's consequential boundaries (end-to-end
@@ -934,7 +936,7 @@ func (a *Agent) unstarted(ctx context.Context, job *verify.Job, reason string) {
 		return
 	}
 	if a.commit(job.Capability, job.JobID, data, "rejected", func() error { return a.journal.Abandon(job.JobID) }) == closed {
-		a.deliver(ctx, job.JobID)
+		a.report(ctx, job.JobID)
 	}
 }
 
@@ -999,14 +1001,17 @@ func (a *Agent) execute(ctx context.Context, job *verify.Job) {
 	c, _ := a.registry.Get(job.Capability)
 	run := &Run{effect: c.EffectStep(), now: a.now, onStep: func(index int, name, state string) error {
 		return a.journal.Step(job.JobID, index, name, state)
-	}, onEffect: func() { a.boundary(job.Capability, "effect") }}
+	}, onEffect: func() { a.boundary(job.Capability, "effect") }, stopping: func() bool { return ctx.Err() != nil }}
 	a.mu.Lock()
 	installationID, secret := a.st.InstallationID, state.Seed(a.id.NodeEncryptionSecret)
 	a.mu.Unlock()
 	run.Open = func(field string, value canon.Value) ([]byte, bool) {
 		return verify.OpenSealed(secret, installationID, job, field, value)
 	}
-	pctx, stopProgress := context.WithCancel(ctx)
+	// A stop of the agent does not cut off a change it began on the host.
+	wctx, release := a.untilFinished(ctx, job, run)
+	defer release()
+	pctx, stopProgress := context.WithCancel(wctx)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -1021,9 +1026,10 @@ func (a *Agent) execute(ctx context.Context, job *verify.Job) {
 	if limit <= 0 {
 		limit = defaultRunLimit
 	}
-	rctx, stopRun := context.WithTimeout(ctx, limit)
+	rctx, stopRun := context.WithTimeout(wctx, limit)
 	result, err := c.Run(rctx, job, run)
 	overran := errors.Is(rctx.Err(), context.DeadlineExceeded)
+	cutOff := wctx.Err() != nil
 	stopRun()
 	stopProgress()
 	<-done
@@ -1042,6 +1048,8 @@ func (a *Agent) execute(ctx context.Context, job *verify.Job) {
 		if overran {
 			// excerptCause (packages/nodes) recognizes this beginning; so with the schema text below.
 			msg = "stopped at the job's run limit: " + msg
+		} else if cutOff || errors.Is(err, errStopped) {
+			msg = "interrupted: the agent stopped: " + msg
 		}
 		msg = clean(msg, 32*1024)
 		excerpt = &msg
@@ -1065,8 +1073,56 @@ func (a *Agent) execute(ctx context.Context, job *verify.Job) {
 		return
 	}
 	if a.commit(job.Capability, job.JobID, data, stated, func() error { return a.journal.Complete(job.JobID, stated) }) == closed {
-		a.deliver(ctx, job.JobID)
+		if ctx.Err() != nil {
+			a.log.Info("the running job ended while the agent stops", "jobId", job.JobID, "outcome", stated)
+		}
+		a.report(ctx, job.JobID)
 	}
+}
+
+// report delivers the stored statement of the job that just ended. When the
+// agent stops meanwhile it gets one short try, so that nobody waits for the
+// next start, which sends the statement otherwise.
+func (a *Agent) report(ctx context.Context, jobID string) {
+	if ctx.Err() != nil {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), stopDeliveryLimit)
+		defer cancel()
+	}
+	a.deliver(ctx, jobID)
+}
+
+// How long a stop of the agent waits for a job that began to change the host,
+// and then for its report. Together they stay below TimeoutStopSec of the
+// agent's unit (30 s), after which systemd kills the agent.
+const (
+	stopRunLimit      = 20 * time.Second
+	stopDeliveryLimit = 5 * time.Second
+)
+
+// untilFinished is the context a job runs in. When ctx ends, because the agent
+// is asked to stop, a job that has not touched the host ends at once and will
+// not touch it. One that began its effect gets stopRunLimit to end: cut off
+// halfway, a new setting would stand in the file without being in effect.
+func (a *Agent) untilFinished(ctx context.Context, job *verify.Job, run *Run) (context.Context, func()) {
+	limit := a.o.StopLimit
+	if limit <= 0 {
+		limit = stopRunLimit
+	}
+	wctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	stop := context.AfterFunc(ctx, func() {
+		if run.halt() {
+			cancel()
+			return
+		}
+		a.log.Info("the agent stops once its running job ends", "jobId", job.JobID, "atMost", limit.String())
+		select {
+		case <-wctx.Done():
+		case <-time.After(limit):
+			cancel()
+		}
+	})
+	return wctx, func() { stop(); cancel() }
 }
 
 // defaultRunLimit applies to a capability the schema gives no limit (never

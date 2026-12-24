@@ -851,7 +851,7 @@ jobs:
     # whole flow in one test (control-plane.md §9: REST plans, the gateway and
     # worker roles, the e2e-built agent and helper, a restart through systemd);
     # it is first in its group, because it uses the cluster of the step below as it is.
-    # `update`, `agent-in-place` and `backup-storage` install an agent at the places of a real host and
+    # `update`, `agent-in-place`, `agent-stop` and `backup-storage` install an agent at the places of a real host and
     # remove it; they refuse a machine that has one. `agent-in-place` builds the newest released agent from its tag.
     # The groups take about the same time. A runner per scenario costs more than it
     # saves: preparing one takes longer than most scenarios, and pull requests wait for runners.
@@ -868,7 +868,7 @@ jobs:
           - capabilities enrollment
           - roles-tls-credentials secrets job-keys identity production
           - update agent-in-place
-          - backup-storage
+          - backup-storage agent-stop
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         timeout-minutes: 5

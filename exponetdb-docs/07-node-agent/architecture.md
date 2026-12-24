@@ -313,6 +313,17 @@ directory belong to root and no one else can write them.
 3. On disconnect: exponential backoff with jitter (1 s → 60 s), buffering of
    heartbeat summaries (last 24 h, downsampled) and of job results until
    delivered.
+4. On a stop (SIGTERM: an operator, an update, a restart of the host) the agent
+   claims nothing more. A running job that has not reached its effect step ends
+   at once and can no longer reach it. One that has gets up to 20 s to end,
+   because a change cut off halfway leaves, for example, a setting in the file
+   that PostgreSQL never loaded; whether the root helper has done its part does
+   not matter, a begun effect step counts as begun. Then the agent tries once,
+   for at most 5 s, to deliver the statement; if that fails, the next start
+   sends the stored one. Both limits together stay below the unit's
+   `TimeoutStopSec` of 30 s. The unit is ordered after the service of its helper,
+   so when both are stopped the helper goes last. A longer job (a restart of PostgreSQL) is stated as
+   not finished, and the Control Plane finds out what the host shows.
 
 Why pull instead of the control plane connecting to the agent: no listening port
 on database hosts, NAT and firewall friendliness, and the agent controls when it
