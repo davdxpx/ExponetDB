@@ -627,7 +627,7 @@ const ClusterReplicationServerSchema = z
       .object({
         follows: z.enum(['yes', 'no', 'unknown']).meta({
           description:
-            'Whether the standby followed this primary around the time of the two answers. yes: it was streaming and all three checks passed. no: it said that it does not stream, or a check failed: its data came from another server, or its slot was dropped and made again between the answers. unknown: not proven, for one because the two were read more than ten minutes apart or the standby uses no replication slot.',
+            'Whether the standby followed this primary around the time of the two answers. yes: it was streaming and all three checks passed. no: it said that it does not stream, or a check failed: its data came from another server, the primary was put back to an earlier state, or its slot was dropped and made again between the answers. unknown: not proven, for one because the two were read more than ten minutes apart or the standby uses no replication slot. It says from where the standby reads, never that both have the same data.',
         }),
         primaryObservedAt: TimestampSchema.nullable().meta({
           description: 'When the primary was read; null when its last answer cannot be compared.',

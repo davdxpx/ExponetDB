@@ -257,7 +257,7 @@ export const infrastructureMessages = {
     'Check again first. If it stays, the standby may receive from another server than this primary: do not switch to it.',
   'infra.replication.foreign.title': 'A standby does not follow this primary',
   'infra.replication.foreign.body':
-    'Check again first: its slot may have been made again. If it stays, the standby receives from another server: do not switch to it.',
+    'Check again first: its slot may have been made again. If it stays, the standby receives from another server, or the primary was put back to an earlier state: do not switch.',
   'infra.replication.settings.title': 'The standby has lower settings than the primary',
   'infra.replication.settings.body':
     'Raise {settings} on the standby. Otherwise it can stop replaying or not start.',

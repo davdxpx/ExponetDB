@@ -8,7 +8,8 @@
  * order is taken from the Control Store's own clock: an answer that had arrived before
  * the other server was asked is the older one, and nothing else is.
  *
- * `failed` means that the WAL comes from somewhere else. A standby that is behind, waits,
+ * `failed` means that the WAL comes from somewhere else, or that the primary was put back to an earlier
+ * state. `yes` says from where the standby reads, never that both have the same data. A standby that is behind, waits,
  * is paused or still streams an earlier timeline can follow all the same: `unknown`.
  */
 

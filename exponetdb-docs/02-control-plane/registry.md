@@ -657,7 +657,7 @@ changes anything on a host.
   that is in use on this primary, and its **replay** had reached what the primary had written
   before, or, behind that, moved since the answer before. The last answer is the one asked for last,
   and the order of two answers comes from the Control Store's clock (asked and arrived), never from
-  the clocks of the hosts. A check fails only when the data came from another server: no such slot on
+  the clocks of the hosts. A check fails only when the data came from another server or the primary was put back: no such slot on
   the primary between two moments at which the standby streamed through it, or more WAL than the
   primary had written later. Everything else is `unknown`: a standby without a slot, one that waits,
   is paused, or still streams an earlier timeline, and one that was ahead some minutes ago. The system
