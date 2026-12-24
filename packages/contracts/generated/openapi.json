@@ -1862,7 +1862,7 @@
                   "type": "array"
                 },
                 "approvals": {
-                  "description": "Approvals the rule requires at the installation (0: the rule asks none).",
+                  "description": "Approvals the rule requires at the installation. 0 when it names no approval: it asks for something else, or its parameters cannot be used. A rule that does not pass and names no requirement denies, unless break-glass overrides it.",
                   "maximum": 9007199254740991,
                   "minimum": 0,
                   "type": "integer"
