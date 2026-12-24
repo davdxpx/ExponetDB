@@ -9,10 +9,11 @@ import { fileURLToPath } from 'node:url'
  * run, because the unit tests read the documentation (gate records, metrics, limits).
  * A push to main always runs everything.
  *
- * The update lab runs only when the node agent or the CI itself changed.
+ * The update lab runs only when the node agent or the CI itself changed. The fault drills run
+ * every night, and for a pull request that changes them or what they break.
  *
  *   bun tooling/ci/changes.ts <base-sha> <head-sha>
- *     → `heavy=true|false` and `agent=true|false` in $GITHUB_OUTPUT
+ *     → `heavy`, `agent` and `drills` (each `true` or `false`) in $GITHUB_OUTPUT
  */
 
 /** Documents no heavy job reads; everything else counts as code. */
@@ -48,10 +49,42 @@ export function needsUpdateLab(paths: readonly string[]): boolean {
   )
 }
 
+/** Files and directories (`…/`) whose change starts the fault drills (nightly-drills.yml). */
+export const DRILL_PATHS: readonly string[] = [
+  '.github/workflows/nightly-drills.yml',
+  'apps/server/test/drills/',
+  'apps/server/test/host/',
+  'apps/server/test/support/',
+  'apps/server/vitest.drill.config.ts',
+  'packages/testkit/src/proxy.ts',
+  'agent/node/internal/helper/storage_drill_test.go',
+  'agent/node/internal/helper/ledger_test.go',
+  'agent/node/cmd/exponetdb-node/',
+  'agent/node/internal/agent/',
+  'agent/node/internal/journal/',
+  'agent/node/internal/testdisk/',
+  'agent/node/internal/replica/',
+  'agent/node/packaging/systemd/',
+  'tooling/dev/agent-abilities.txt',
+  'tooling/dev/mixed-versions.sh',
+  'tooling/dev/node-clusters.sh',
+  'tooling/dev/slow-postgres.sh',
+]
+
+/** Fails safe like the heavy jobs. */
+export function needsDrills(paths: readonly string[]): boolean {
+  return (
+    paths.length === 0 ||
+    paths.some((p) => DRILL_PATHS.some((d) => (d.endsWith('/') ? p.startsWith(d) : p === d)))
+  )
+}
+
 if (process.argv[1] !== undefined && fileURLToPath(import.meta.url) === process.argv[1]) {
   const [base, head] = process.argv.slice(2)
   let heavy = true
   let agent = true
+  // A push runs none: the drills run every night on main.
+  let drills = false
   let reason = 'push or no base: everything runs'
   if (base !== undefined && base !== '' && head !== undefined && head !== '') {
     // -z: without it git quotes names with special characters, and no prefix matches.
@@ -66,11 +99,14 @@ if (process.argv[1] !== undefined && fileURLToPath(import.meta.url) === process.
       .filter((p) => p.length > 0)
     heavy = needsHeavyJobs(paths)
     agent = needsUpdateLab(paths)
+    drills = needsDrills(paths)
     reason = heavy
       ? `${paths.length} changed files include code: everything runs`
       : `${paths.length} changed files are documentation only: heavy jobs skipped`
   }
-  console.log(`heavy=${heavy} agent=${agent} (${reason})`)
+  console.log(`heavy=${heavy} agent=${agent} drills=${drills} (${reason})`)
   const out = process.env['GITHUB_OUTPUT']
-  if (out !== undefined && out !== '') appendFileSync(out, `heavy=${heavy}\nagent=${agent}\n`)
+  if (out !== undefined && out !== '') {
+    appendFileSync(out, `heavy=${heavy}\nagent=${agent}\ndrills=${drills}\n`)
+  }
 }
