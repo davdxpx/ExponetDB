@@ -1769,7 +1769,7 @@ export const PLAN_WORDS: Readonly<Record<string, KindWords>> = {
         'The new version gets full rights on the server. The server only takes a release that carries a valid signature.',
       ),
       warning(
-        'Backups and settings changes of every cluster on this server wait until the update has ended.',
+        'Other changes and backups in ExponetDB wait until the update has ended, also those of other servers. That takes a few minutes, and up to about 40 if the server stops answering.',
       ),
       warning(
         'If the new version fails and the old one does not start again, a person has to repair the agent on the server.',
@@ -1779,7 +1779,7 @@ export const PLAN_WORDS: Readonly<Record<string, KindWords>> = {
     wayBack: () =>
       back(
         'partly',
-        'If the new version does not work within about 15 minutes, the server goes back to the old one by itself. After that, only a person on the server can install an older version.',
+        'If ExponetDB cannot confirm within about 15 minutes that the new version works, the server goes back to the old one by itself. After that, only a person on the server can install an older version.',
       ),
   },
 
