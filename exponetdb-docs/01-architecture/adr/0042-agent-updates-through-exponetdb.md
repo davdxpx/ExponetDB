@@ -298,7 +298,8 @@ the host returns) or pass a genuine one on.
   job of 12 minutes would use up the watch. `node:<nodeId>:packages` alone does
   not prevent that; other changes hold the domains of their cluster. So the
   operation also holds the configuration, backup and restore domains of every
-  cluster of the node; the helper refuses an update while a backup or restore
+  cluster whose primary runs there (a member's node, ADR-0043, runs no such job
+  yet; the pieces that add one add its domains); the helper refuses an update while a backup or restore
   run is active or a TLS installation is unsettled, and refuses every other
   effect while an update record is open. The helper takes one request at a
   time and the record is open before the guard looks for a run once more, so

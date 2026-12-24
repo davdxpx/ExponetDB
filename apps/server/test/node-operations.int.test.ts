@@ -1092,8 +1092,18 @@ describe('the second server of a cluster (ADR-0043 §1)', () => {
       code: 'REGISTRY_CONFLICT',
       details: { reason: 'node_not_of_cluster' },
     })
-    expect([...answered]).toEqual(['replication.inspect@1'])
+    // Also while the primary's node is silent: that is when somebody asks.
     await primary.stop()
+    await asReplica(
+      `UPDATE nodes.nodes SET last_heartbeat_at = now() - interval '10 minutes' WHERE node_id = $1`,
+      [primary.nodeId],
+    )
+    expect((await ask('postgres.status@1')).body).toMatchObject({
+      details: { reason: 'node_not_of_cluster' },
+    })
+    expect((await ask('replication.inspect@1')).status).toBe(202)
+    await drive()
+    expect([...answered]).toEqual(['replication.inspect@1'])
     await standby.stop()
   })
 })

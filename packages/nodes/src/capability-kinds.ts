@@ -2398,7 +2398,7 @@ export class NodeAgentUpdateKind extends CapabilityKind {
   readonly kind = 'node.agent.update' as const
 
   /**
-   * The node, and every cluster of its server: stopping the agent would cancel
+   * The node, and every cluster whose primary runs on its server: stopping the agent would cancel
    * a job of any of them, and a long job would use up the watch (ADR-0042 §6).
    */
   override exclusivity(plan: PlanRecord): readonly string[] {

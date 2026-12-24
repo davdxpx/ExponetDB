@@ -635,7 +635,8 @@ changes anything on a host.
   `registry.server_clusters`. A node-wide operation planned before is
   checked again when it is applied and when it starts: with stricter
   requirements it is refused and planned anew. An operation that already runs
-  goes on. A change of one named cluster keeps the tier of that cluster.
+  goes on. A cluster declared `nonprod` without a target gives the server no tier
+  to show, as it does for its primary. A change of one named cluster keeps the tier of that cluster.
 - **Reads.** The node of a member answers `replication.inspect@1` for the
   cluster; every other capability goes to the primary's node only
   (`node_not_of_cluster`). The list

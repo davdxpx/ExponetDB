@@ -400,6 +400,15 @@ describe('an update planned before its server got a copy of production data (ADR
     await joinsProduction(w, node)
     await drive()
     expect(await view(operationId)).toMatchObject({ state: 'failed', applyOutcome: 'not_started' })
+    const { rows } = await db.asSuperuser((c) =>
+      c.query(
+        `SELECT detail FROM operations.operation_events WHERE operation_id = $1 AND detail ? 'errorCode'`,
+        [operationId],
+      ),
+    )
+    expect(rows).toMatchObject([
+      { detail: { errorCode: 'PLAN_STALE', changedBindings: ['policy'] } },
+    ])
     expect(await jobsOf(operationId)).toEqual([])
     await node.stop()
   })

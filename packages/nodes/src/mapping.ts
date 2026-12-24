@@ -203,8 +203,9 @@ export async function mapCluster(
     (nodeId !== undefined && memberMayAnswer
       ? await memberServer(q, clusterId, nodeId)
       : undefined) ?? cluster.serverId
-  const node = await servedNode(q, { serverId }, nowMs)
-  if (nodeId !== undefined && node.nodeId !== nodeId) {
+  // A named node answers for itself: whether the primary's is live says nothing about it.
+  const node = await servedNode(q, nodeId === undefined ? { serverId } : { nodeId }, nowMs)
+  if (node.serverId !== serverId) {
     throw new NodeError('REGISTRY_CONFLICT', { reason: 'node_not_of_cluster' })
   }
   const matches = node.clusters.filter((c) => c.systemIdentifier === cluster.systemIdentifier)
