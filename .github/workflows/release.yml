@@ -31,8 +31,8 @@
 # warning (D-16). A missing base tag fails the run with an explanation; it is
 # never a green no-op.
 #
-# After every cut run, the newest published node agent release gets its package
-# when it lacks one (versioning.md §8): built from the release's tag in a job
+# After every cut run, the newest published node agent release on main gets its
+# package when it lacks one (versioning.md §8): built from the release's commit in a job
 # without any write permission, then attested and attached. A failed run is red
 # and the next cut run, at the latest the daily one, tries again.
 #
@@ -302,13 +302,14 @@ jobs:
     if: ${{ !cancelled() && needs.cut.outputs.agent_tag != '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    # Builds the code of the tag: read access only, no environment, no secret.
+    # Builds the code of the release: read access only, no environment, no secret.
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
-          ref: refs/tags/${{ needs.cut.outputs.agent_tag }}
+          # The commit the cut found on main, not the tag, which could move meanwhile.
+          ref: ${{ needs.cut.outputs.agent_commit }}
           persist-credentials: false
 
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
@@ -316,7 +317,7 @@ jobs:
           go-version-file: agent/node/go.mod
           cache: false
 
-      # The version comes from agent/node/VERSION at the tag and must be the tag's.
+      # The version comes from agent/node/VERSION at that commit and must be the tag's.
       - name: Build and verify
         env:
           TAG: ${{ needs.cut.outputs.agent_tag }}
@@ -324,7 +325,7 @@ jobs:
           set -euo pipefail
           version="${TAG#node-agent@}"
           if [ "$(tr -d '[:space:]' < agent/node/VERSION)" != "$version" ]; then
-            echo "::error::agent/node/VERSION at $TAG is not $version"
+            echo "::error::agent/node/VERSION of $TAG is not $version"
             exit 1
           fi
           bash agent/node/packaging/build.sh "$version" "$RUNNER_TEMP/dist"
@@ -425,7 +426,8 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           TAG: ${{ needs.cut.outputs.agent_tag }}
-        run: bun tooling/release/main.ts attach-agent "$TAG" "$RUNNER_TEMP/release" --dry-run
+          COMMIT: ${{ needs.cut.outputs.agent_commit }}
+        run: bun tooling/release/main.ts attach-agent "$TAG" "$COMMIT" "$RUNNER_TEMP/release" --dry-run
 
       - id: sbom
         name: Name of the bill of materials
@@ -445,7 +447,8 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           TAG: ${{ needs.cut.outputs.agent_tag }}
-        run: bun tooling/release/main.ts attach-agent "$TAG" "$RUNNER_TEMP/release"
+          COMMIT: ${{ needs.cut.outputs.agent_commit }}
+        run: bun tooling/release/main.ts attach-agent "$TAG" "$COMMIT" "$RUNNER_TEMP/release"
 
   server-sbom:
     name: ExponetDB bill of materials (make, sign, attach)

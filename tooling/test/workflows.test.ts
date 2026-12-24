@@ -358,8 +358,10 @@ describe('release.yml', () => {
     const all = jobs(release)
     const build = all.get('agent-package') ?? ''
     expect(build).toContain('    permissions:\n      contents: read\n    steps:')
-    expect(build).toContain('ref: refs/tags/$' + '{{ needs.cut.outputs.agent_tag }}')
+    expect(build).toContain('ref: $' + '{{ needs.cut.outputs.agent_commit }}')
     const attach = all.get('agent-attach') ?? ''
+    expect(attach.match(/attach-agent "\$TAG" "\$COMMIT"/g)).toHaveLength(2)
+    expect(all.get('agent-sign')).toContain('sign-agent "$TAG" "$COMMIT"')
     expect(attach).toContain('needs: [cut, agent-package, agent-sign]')
     expect(attach).toContain('ref: main')
     expect(attach).not.toContain('packaging/')
