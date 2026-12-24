@@ -17,6 +17,9 @@
 # pull request, or the update lab because nothing of the node agent changed. A failed, cancelled or unexpectedly skipped job makes it red.
 # A push to main always runs every job.
 #
+# Order: GitHub starts waiting jobs roughly in the order of this file, so the longest come first.
+# A long job that starts last is what a pull request waits for (pull-requests.md §5).
+#
 # Caching: only Bun's download cache, keyed on bun.lock; `bun install
 # --frozen-lockfile` checks every package against the lockfile's integrity
 # hashes, and a pull request's cache is never visible to main (GitHub scopes
@@ -62,6 +65,7 @@ jobs:
     outputs:
       heavy: ${{ steps.classify.outputs.heavy }}
       agent: ${{ steps.classify.outputs.agent }}
+      drills: ${{ steps.classify.outputs.drills }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         timeout-minutes: 5
@@ -82,10 +86,133 @@ jobs:
           HEAD: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || '' }}
         run: bun tooling/ci/changes.ts "$BASE" "$HEAD"
 
-  workflows:
-    name: Workflows and labels (actionlint)
+  node-host-scenarios:
+    needs: changes
+    if: needs.changes.outputs.heavy == 'true'
+    # The same host, a few scenarios per runner, one after the other (G6
+    # record, Part A §9): each recreates its PostgreSQL 17 cluster and Control
+    # Store database, and a failed one never stops the next, so one scenario's
+    # failure never hides another's evidence. Every run writes its record
+    # (running, then passed, failed or lab_unavailable) under
+    # EXDB_LAB_RUN_DIR, printed at the end of the job. `capabilities` is the
+    # whole flow in one test (control-plane.md §9: REST plans, the gateway and
+    # worker roles, the e2e-built agent and helper, a restart through systemd);
+    # it is first in its group, because it uses the cluster of the step below as it is.
+    # `update`, `agent-in-place`, `agent-stop` and `backup-storage` install an agent at the places of a real host and
+    # remove it; they refuse a machine that has one. `agent-in-place` builds the newest released agent from its tag.
+    # The groups take about the same time. A runner per scenario costs more than it
+    # saves: preparing one takes longer than most scenarios, and pull requests wait for runners.
+    name: Host scenarios ${{ matrix.scenarios }} (systemd)
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        scenarios:
+          - backup-storage
+          - roles-tls-credentials secrets job-keys identity production agent-stop
+          - update agent-in-place
+          - capabilities enrollment
+          - partition journal
+          - crash-points hba
+          - helper-crash-points config
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        timeout-minutes: 5
+        with:
+          persist-credentials: false
+          # Full history where a release is read from its tag.
+          fetch-depth: ${{ contains(matrix.scenarios, 'agent-in-place') && '0' || '1' }}
+
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        timeout-minutes: 5
+        with:
+          go-version-file: agent/node/go.mod
+          cache: false
+
+      - name: PostgreSQL 17 from PGDG
+        run: sudo bash tooling/ci/download.sh "90 300" bash tooling/ci/install-postgresql.sh postgresql-17 pgbackrest
+
+      - name: Disposable cluster
+        run: |
+          sudo useradd --system --no-create-home --shell /usr/sbin/nologin exdbagent
+          sudo EXDB_NODE_PG_VERSIONS=17 EXDB_NODE_AGENT_USER="root exdbagent" tooling/dev/node-clusters.sh "$RUNNER_TEMP/exdb-node" | tee "$RUNNER_TEMP/clusters.env"
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        timeout-minutes: 5
+        with:
+          bun-version: 1.4.4
+
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        timeout-minutes: 5
+        with:
+          node-version: 24.22.1
+
+      - name: Start PostgreSQL 17 for the Control Store
+        timeout-minutes: 5
+        run: |
+          password="$(openssl rand -hex 24)"
+          echo "::add-mask::$password"
+          # max_connections: the parallel test installations share this server; its roles get a
+          # test-only connection limit (packages/control-store src/testing TEST_CONNECTION_LIMITS).
+          image=postgres:17.11@sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f
+          bash tooling/ci/pull-images.sh "$image"
+          docker run -d --pull=never --name exdb-pg17 -e POSTGRES_PASSWORD="$password" \
+            -p 127.0.0.1:15432:5432 "$image" \
+            -c max_connections=400
+          for _ in $(seq 1 90); do
+            docker exec exdb-pg17 psql -h 127.0.0.1 -U postgres -tAc 'SELECT 1' >/dev/null 2>&1 && break
+            sleep 1
+          done
+          printf 'EXDB_TEST_PG_URL=postgres://%s:%s@127.0.0.1:15432/postgres\n' postgres "$password" >> "$GITHUB_ENV"
+
+      # Download cache only; --frozen-lockfile verifies every package (see the header).
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        timeout-minutes: 5
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+
+      - name: Install (lockfile must be current)
+        run: bash tooling/ci/download.sh "60 120" bun install --frozen-lockfile
+
+      - name: Scenarios
+        working-directory: apps/server
+        env:
+          GROUP: ${{ matrix.scenarios }}
+        run: |
+          eval "$(cat "$RUNNER_TEMP/clusters.env")"
+          test -d /run/systemd/system
+          failed=""
+          read -ra scenarios <<<"$GROUP"
+          for scenario in "${scenarios[@]}"; do
+            file="test/host/$scenario.host.test.ts"
+            if [ "$scenario" = capabilities ]; then file=test/agent-capabilities.host.test.ts; fi
+            sudo -E env "PATH=$PATH" "EXDB_TEST_PG_URL=$EXDB_TEST_PG_URL" "EXDB_NODE_CLUSTERS=$EXDB_NODE_CLUSTERS" \
+              EXDB_NODE_E2E_AGENT_USER=exdbagent "EXDB_LAB_RUN_DIR=$RUNNER_TEMP/lab-runs" \
+              bun run test:host "$file" || failed="$failed $scenario"
+          done
+          if [ -n "$failed" ]; then echo "::error::failed:$failed"; exit 1; fi
+
+      - name: Run record
+        if: always()
+        # The directory is root's (mode 0700), so root's shell expands the names.
+        run: sudo sh -c 'cat "$1"/*.json' _ "$RUNNER_TEMP/lab-runs" || echo "no run record written"
+
+  node-pg:
+    needs: changes
+    if: needs.changes.outputs.heavy == 'true'
+    # The node agent's capabilities against PostgreSQL 16, 17 and 18 in the
+    # Debian packaging layout (Wave 5 Phase 5), on a runner with systemd as
+    # PID 1: restarts go through systemctl and the postgresql@ units. The
+    # clusters are disposable (tooling/dev/node-clusters.sh); nothing here is
+    # a real host or real data.
+    name: Node agent on PostgreSQL 16, 17, 18 (systemd)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: agent/node
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         timeout-minutes: 5
@@ -98,118 +225,28 @@ jobs:
           go-version-file: agent/node/go.mod
           cache: false
 
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        timeout-minutes: 5
-        with:
-          bun-version: 1.4.4
+      - name: PostgreSQL 16, 17 and 18 from PGDG
+        working-directory: .
+        run: sudo bash tooling/ci/download.sh "90 300" bash tooling/ci/install-postgresql.sh postgresql-16 postgresql-17 postgresql-18
 
-      # Pinned like govulncheck below; checks every workflow's syntax, expressions and shell.
-      - name: actionlint
-        timeout-minutes: 5
-        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.7 -color
-
-      - name: labels.yml
-        run: bun tooling/pr/labels.ts check
-
-  typescript:
-    name: TypeScript (lint, types, build, contracts, boundaries)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-        timeout-minutes: 5
-        with:
-          persist-credentials: false
-          # Full history: the golden history guard reads the base commit.
-          fetch-depth: 0
-
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        timeout-minutes: 5
-        with:
-          bun-version: 1.4.4
-
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
-        timeout-minutes: 5
-        with:
-          node-version: 24.22.1
-
-      # Download cache only; --frozen-lockfile verifies every package (see the header).
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        timeout-minutes: 5
-        with:
-          path: ~/.bun/install/cache
-          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
-
-      - name: Install (lockfile must be current)
-        run: bash tooling/ci/download.sh "60 120" bun install --frozen-lockfile
-
-      - name: Lint and format (Biome)
-        run: bunx biome ci .
-
-      - name: Typecheck
-        run: bun run typecheck
-
-      - name: Build
-        run: bun run build
-
-      # Wave 7: the pinned MCP conformance suite and the pinned MCP Inspector CLI
-      # (`--strict`) against the test composition of /mcp, both revisions; expected
-      # failures are listed with reasons in apps/server/test/conformance/. The same
-      # entry points locally: `bun run mcp:conformance`, `bun run mcp:inspect`.
-      - name: MCP conformance and Inspector (both eras)
-        run: bun run --cwd apps/server test:conformance
-
-      - name: Generated artifacts are deterministic and committed
-        run: bun run verify:generated
-
-      - name: Golden vectors are locked and append-only
-        run: bun run golden:check
-
-      # G1 freeze: no locked vector, file member or lock entry of the base
-      # changes. Pull requests compare with their base commit; pushes to main
-      # with the previous head of main. A base that cannot be read fails.
-      - name: Golden history is immutable
-        env:
-          GOLDEN_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
-        run: bun run golden:history "$GOLDEN_BASE"
-
-      # G4 freeze (gates/4.md §10): the acceptance and freeze commit is a
-      # second, fixed base, so fp1, its vectors and the Wave 4 bundles stay
-      # guarded in a diff whose base does not contain the freeze yet (Wave 5
-      # starts from it). It must stay reachable: merge, never squash, the
-      # pull request that carries it. 51776844 is 6e556f6b after the history
-      # rewrite of December 2026 (the same tree; gates/4.md and 5.md name the
-      # original).
-      - name: Golden history is immutable since the G4 freeze
-        run: bun run golden:history 51776844683ee943f422be82d975fa2311a921f1
-
-      - name: Package boundaries
-        run: bun run boundaries
-
-      - name: Secret scan
-        run: bun run secrets
-
-      # Part of `bun run verify`; each runs in under two seconds (VC-081).
-      - name: Third-party register
-        run: bun run third-party
-
-      - name: Dependency licenses
-        run: bun run licenses
-
-      - name: UI safety
-        run: bun run ui-safety
-
-      - name: Dependency audit
-        run: bun audit
-
-      - name: Working tree is unchanged
+      # The capability tests run as root.
+      - name: Disposable clusters
+        working-directory: .
         run: |
-          status="$(git status --porcelain --untracked-files=all)"
-          if [ -n "$status" ]; then
-            echo "$status"
-            echo "::error::a CI step changed or created tracked files"
-            exit 1
-          fi
+          sudo useradd --system --no-create-home --shell /usr/sbin/nologin exdbagent
+          sudo EXDB_NODE_AGENT_USER="root exdbagent" tooling/dev/node-clusters.sh "$RUNNER_TEMP/exdb-node" | tee "$RUNNER_TEMP/clusters.env"
+
+      - name: The wire client and the capabilities (race detector)
+        run: |
+          eval "$(cat "$RUNNER_TEMP/clusters.env")"
+          test -d /run/systemd/system
+          sudo -E env "PATH=$PATH" "EXDB_NODE_CLUSTERS=$EXDB_NODE_CLUSTERS" \
+            go test -race -count=1 -tags pgit ./internal/pgwire ./internal/capabilities
+
+      # A short run; a failure names its seed. By hand with more rounds:
+      # verify-host.ts. The tests mostly wait, so more run at once than cores.
+      - name: Switchovers between two servers under faults (pglab)
+        run: sudo -E env "PATH=$PATH" EXDB_REPLICA_ROUNDS=12 go test -tags pglab -count=1 -parallel 8 -run TestPglab ./internal/replica
 
   unit:
     # `bun run test` in three parts, each on its own runner: together they are every package's unit
@@ -223,14 +260,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - part: web 1 of 2
-            run: bun run --cwd apps/web test --shard=1/2
-          - part: web 2 of 2
-            run: bun run --cwd apps/web test --shard=2/2
           # By exclusion, so a new package is tested without a change here.
           - part: every other package
             chromium: true
             run: bun run test --filter='!@exponetdb/web'
+          - part: web 1 of 2
+            run: bun run --cwd apps/web test --shard=1/2
+          - part: web 2 of 2
+            run: bun run --cwd apps/web test --shard=2/2
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         timeout-minutes: 5
@@ -289,6 +326,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # By exclusion, so a new package is tested without a change here. The packed CLI runs
+          # here too.
+          - part: every other package
+            cli: true
+            filter: --filter=!@exponetdb/server --filter=!@exponetdb/migrations-engine
           - part: server
             filter: --filter=@exponetdb/server
           # Its suites run one after the other (vitest.integration.config.ts), so on two runners.
@@ -296,11 +338,6 @@ jobs:
             filter: --filter=@exponetdb/migrations-engine -- --shard=1/2
           - part: migrations-engine 2 of 2
             filter: --filter=@exponetdb/migrations-engine -- --shard=2/2
-          # By exclusion, so a new package is tested without a change here. The packed CLI runs in
-          # the shortest part.
-          - part: every other package
-            cli: true
-            filter: --filter=!@exponetdb/server --filter=!@exponetdb/migrations-engine
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         timeout-minutes: 5
@@ -598,46 +635,31 @@ jobs:
           EXDB_CLI_BIN="$prefix/bin/exponetdb" EXDB_LAB_IMAGE=exponetdb:ci \
             bun run --cwd apps/server test:lab test/quickstart.lab.test.ts
 
-  mcp-lab:
+  update-lab:
     needs: changes
-    if: needs.changes.outputs.heavy == 'true'
-    # The lab suites of `/mcp` that need no image of this tree: behind a disposable Traefik, and the
-    # heap over 40 000 requests (one file at a time, nothing else on the runner).
-    name: MCP lab (Traefik, stability)
+    if: needs.changes.outputs.agent == 'true'
+    # The node agent's switch to another version and its way back (ADR-0042) on containers with
+    # a real systemd: crashes, power cuts and broken versions. Only for changes the agent sees.
+    name: Node agent update lab (switch and return under systemd)
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         timeout-minutes: 5
         with:
           persist-credentials: false
 
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         timeout-minutes: 5
         with:
-          bun-version: 1.4.4
+          go-version-file: agent/node/go.mod
+          cache: false
 
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
-        timeout-minutes: 5
-        with:
-          node-version: 24.22.1
+      - name: Every scenario
+        run: bash agent/node/packaging/update-lab/run.sh
 
-      # Download cache only; --frozen-lockfile verifies every package (see the header).
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        timeout-minutes: 5
-        with:
-          path: ~/.bun/install/cache
-          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
-
-      - name: Install (lockfile must be current)
-        run: bash tooling/ci/download.sh "60 120" bun install --frozen-lockfile
-
-      - name: Fetch Traefik
-        timeout-minutes: 5
-        run: bash tooling/ci/pull-images.sh apps/server/test/traefik.lab.test.ts
-
-      - name: /mcp behind Traefik, and the stability of the stateless endpoint
-        run: bun run --cwd apps/server test:lab test/traefik.lab.test.ts test/mcp-stability.lab.test.ts
+      - name: Setup of a new server, every scenario
+        run: bash agent/node/packaging/setup-lab/run.sh
 
   go:
     needs: changes
@@ -708,80 +730,146 @@ jobs:
           # and mode are checked (the unprivileged run only reads the configuration back).
           sudo bash packaging/verify-units.sh
 
-  update-lab:
-    needs: changes
-    if: needs.changes.outputs.agent == 'true'
-    # The node agent's switch to another version and its way back (ADR-0042) on containers with
-    # a real systemd: crashes, power cuts and broken versions. Only for changes the agent sees.
-    name: Node agent update lab (switch and return under systemd)
+  typescript:
+    name: TypeScript (lint, types, build, contracts, boundaries)
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         timeout-minutes: 5
         with:
           persist-credentials: false
+          # Full history: the golden history guard reads the base commit.
+          fetch-depth: 0
 
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         timeout-minutes: 5
         with:
-          go-version-file: agent/node/go.mod
-          cache: false
+          bun-version: 1.4.4
 
-      - name: Every scenario
-        run: bash agent/node/packaging/update-lab/run.sh
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        timeout-minutes: 5
+        with:
+          node-version: 24.22.1
 
-      - name: Setup of a new server, every scenario
-        run: bash agent/node/packaging/setup-lab/run.sh
+      # Download cache only; --frozen-lockfile verifies every package (see the header).
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        timeout-minutes: 5
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
 
-  node-pg:
+      - name: Install (lockfile must be current)
+        run: bash tooling/ci/download.sh "60 120" bun install --frozen-lockfile
+
+      - name: Lint and format (Biome)
+        run: bunx biome ci .
+
+      - name: Typecheck
+        run: bun run typecheck
+
+      - name: Build
+        run: bun run build
+
+      # Wave 7: the pinned MCP conformance suite and the pinned MCP Inspector CLI
+      # (`--strict`) against the test composition of /mcp, both revisions; expected
+      # failures are listed with reasons in apps/server/test/conformance/. The same
+      # entry points locally: `bun run mcp:conformance`, `bun run mcp:inspect`.
+      - name: MCP conformance and Inspector (both eras)
+        run: bun run --cwd apps/server test:conformance
+
+      - name: Generated artifacts are deterministic and committed
+        run: bun run verify:generated
+
+      - name: Golden vectors are locked and append-only
+        run: bun run golden:check
+
+      # G1 freeze: no locked vector, file member or lock entry of the base
+      # changes. Pull requests compare with their base commit; pushes to main
+      # with the previous head of main. A base that cannot be read fails.
+      - name: Golden history is immutable
+        env:
+          GOLDEN_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        run: bun run golden:history "$GOLDEN_BASE"
+
+      # G4 freeze (gates/4.md §10): the acceptance and freeze commit is a
+      # second, fixed base, so fp1, its vectors and the Wave 4 bundles stay
+      # guarded in a diff whose base does not contain the freeze yet (Wave 5
+      # starts from it). It must stay reachable: merge, never squash, the
+      # pull request that carries it. 51776844 is 6e556f6b after the history
+      # rewrite of December 2026 (the same tree; gates/4.md and 5.md name the
+      # original).
+      - name: Golden history is immutable since the G4 freeze
+        run: bun run golden:history 51776844683ee943f422be82d975fa2311a921f1
+
+      - name: Package boundaries
+        run: bun run boundaries
+
+      - name: Secret scan
+        run: bun run secrets
+
+      # Part of `bun run verify`; each runs in under two seconds (VC-081).
+      - name: Third-party register
+        run: bun run third-party
+
+      - name: Dependency licenses
+        run: bun run licenses
+
+      - name: UI safety
+        run: bun run ui-safety
+
+      - name: Dependency audit
+        run: bun audit
+
+      - name: Working tree is unchanged
+        run: |
+          status="$(git status --porcelain --untracked-files=all)"
+          if [ -n "$status" ]; then
+            echo "$status"
+            echo "::error::a CI step changed or created tracked files"
+            exit 1
+          fi
+
+  mcp-lab:
     needs: changes
     if: needs.changes.outputs.heavy == 'true'
-    # The node agent's capabilities against PostgreSQL 16, 17 and 18 in the
-    # Debian packaging layout (Wave 5 Phase 5), on a runner with systemd as
-    # PID 1: restarts go through systemctl and the postgresql@ units. The
-    # clusters are disposable (tooling/dev/node-clusters.sh); nothing here is
-    # a real host or real data.
-    name: Node agent on PostgreSQL 16, 17, 18 (systemd)
+    # The lab suites of `/mcp` that need no image of this tree: behind a disposable Traefik, and the
+    # heap over 40 000 requests (one file at a time, nothing else on the runner).
+    name: MCP lab (Traefik, stability)
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
-    defaults:
-      run:
-        working-directory: agent/node
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         timeout-minutes: 5
         with:
           persist-credentials: false
 
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         timeout-minutes: 5
         with:
-          go-version-file: agent/node/go.mod
-          cache: false
+          bun-version: 1.4.4
 
-      - name: PostgreSQL 16, 17 and 18 from PGDG
-        working-directory: .
-        run: sudo bash tooling/ci/download.sh "90 300" bash tooling/ci/install-postgresql.sh postgresql-16 postgresql-17 postgresql-18
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        timeout-minutes: 5
+        with:
+          node-version: 24.22.1
 
-      # The capability tests run as root.
-      - name: Disposable clusters
-        working-directory: .
-        run: |
-          sudo useradd --system --no-create-home --shell /usr/sbin/nologin exdbagent
-          sudo EXDB_NODE_AGENT_USER="root exdbagent" tooling/dev/node-clusters.sh "$RUNNER_TEMP/exdb-node" | tee "$RUNNER_TEMP/clusters.env"
+      # Download cache only; --frozen-lockfile verifies every package (see the header).
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        timeout-minutes: 5
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
 
-      - name: The wire client and the capabilities (race detector)
-        run: |
-          eval "$(cat "$RUNNER_TEMP/clusters.env")"
-          test -d /run/systemd/system
-          sudo -E env "PATH=$PATH" "EXDB_NODE_CLUSTERS=$EXDB_NODE_CLUSTERS" \
-            go test -race -count=1 -tags pgit ./internal/pgwire ./internal/capabilities
+      - name: Install (lockfile must be current)
+        run: bash tooling/ci/download.sh "60 120" bun install --frozen-lockfile
 
-      # A short run; a failure names its seed. By hand with more rounds:
-      # verify-host.ts. The tests mostly wait, so more run at once than cores.
-      - name: Switchovers between two servers under faults (pglab)
-        run: sudo -E env "PATH=$PATH" EXDB_REPLICA_ROUNDS=12 go test -tags pglab -count=1 -parallel 8 -run TestPglab ./internal/replica
+      - name: Fetch Traefik
+        timeout-minutes: 5
+        run: bash tooling/ci/pull-images.sh apps/server/test/traefik.lab.test.ts
+
+      - name: /mcp behind Traefik, and the stability of the stateless endpoint
+        run: bun run --cwd apps/server test:lab test/traefik.lab.test.ts test/mcp-stability.lab.test.ts
 
   backup-lab:
     needs: changes
@@ -839,43 +927,15 @@ jobs:
       - name: The offline restore from the generated runbook (C-35)
         run: sudo -E env "PATH=$PATH" bun run --cwd packages/backups test:lab
 
-  node-host-scenarios:
-    needs: changes
-    if: needs.changes.outputs.heavy == 'true'
-    # The same host, a few scenarios per runner, one after the other (G6
-    # record, Part A §9): each recreates its PostgreSQL 17 cluster and Control
-    # Store database, and a failed one never stops the next, so one scenario's
-    # failure never hides another's evidence. Every run writes its record
-    # (running, then passed, failed or lab_unavailable) under
-    # EXDB_LAB_RUN_DIR, printed at the end of the job. `capabilities` is the
-    # whole flow in one test (control-plane.md §9: REST plans, the gateway and
-    # worker roles, the e2e-built agent and helper, a restart through systemd);
-    # it is first in its group, because it uses the cluster of the step below as it is.
-    # `update`, `agent-in-place`, `agent-stop` and `backup-storage` install an agent at the places of a real host and
-    # remove it; they refuse a machine that has one. `agent-in-place` builds the newest released agent from its tag.
-    # The groups take about the same time. A runner per scenario costs more than it
-    # saves: preparing one takes longer than most scenarios, and pull requests wait for runners.
-    name: Host scenarios ${{ matrix.scenarios }} (systemd)
+  workflows:
+    name: Workflows and labels (actionlint)
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
-    strategy:
-      fail-fast: false
-      matrix:
-        scenarios:
-          - crash-points hba
-          - helper-crash-points config
-          - partition journal
-          - capabilities enrollment
-          - roles-tls-credentials secrets job-keys identity production agent-stop
-          - update agent-in-place
-          - backup-storage
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         timeout-minutes: 5
         with:
           persist-credentials: false
-          # Full history where a release is read from its tag.
-          fetch-depth: ${{ contains(matrix.scenarios, 'agent-in-place') && '0' || '1' }}
 
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         timeout-minutes: 5
@@ -883,74 +943,18 @@ jobs:
           go-version-file: agent/node/go.mod
           cache: false
 
-      - name: PostgreSQL 17 from PGDG
-        run: sudo bash tooling/ci/download.sh "90 300" bash tooling/ci/install-postgresql.sh postgresql-17 pgbackrest
-
-      - name: Disposable cluster
-        run: |
-          sudo useradd --system --no-create-home --shell /usr/sbin/nologin exdbagent
-          sudo EXDB_NODE_PG_VERSIONS=17 EXDB_NODE_AGENT_USER="root exdbagent" tooling/dev/node-clusters.sh "$RUNNER_TEMP/exdb-node" | tee "$RUNNER_TEMP/clusters.env"
-
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         timeout-minutes: 5
         with:
           bun-version: 1.4.4
 
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+      # Pinned like govulncheck below; checks every workflow's syntax, expressions and shell.
+      - name: actionlint
         timeout-minutes: 5
-        with:
-          node-version: 24.22.1
+        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.7 -color
 
-      - name: Start PostgreSQL 17 for the Control Store
-        timeout-minutes: 5
-        run: |
-          password="$(openssl rand -hex 24)"
-          echo "::add-mask::$password"
-          # max_connections: the parallel test installations share this server; its roles get a
-          # test-only connection limit (packages/control-store src/testing TEST_CONNECTION_LIMITS).
-          image=postgres:17.11@sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f
-          bash tooling/ci/pull-images.sh "$image"
-          docker run -d --pull=never --name exdb-pg17 -e POSTGRES_PASSWORD="$password" \
-            -p 127.0.0.1:15432:5432 "$image" \
-            -c max_connections=400
-          for _ in $(seq 1 90); do
-            docker exec exdb-pg17 psql -h 127.0.0.1 -U postgres -tAc 'SELECT 1' >/dev/null 2>&1 && break
-            sleep 1
-          done
-          printf 'EXDB_TEST_PG_URL=postgres://%s:%s@127.0.0.1:15432/postgres\n' postgres "$password" >> "$GITHUB_ENV"
-
-      # Download cache only; --frozen-lockfile verifies every package (see the header).
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        timeout-minutes: 5
-        with:
-          path: ~/.bun/install/cache
-          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
-
-      - name: Install (lockfile must be current)
-        run: bash tooling/ci/download.sh "60 120" bun install --frozen-lockfile
-
-      - name: Scenarios
-        working-directory: apps/server
-        env:
-          GROUP: ${{ matrix.scenarios }}
-        run: |
-          eval "$(cat "$RUNNER_TEMP/clusters.env")"
-          test -d /run/systemd/system
-          failed=""
-          read -ra scenarios <<<"$GROUP"
-          for scenario in "${scenarios[@]}"; do
-            file="test/host/$scenario.host.test.ts"
-            if [ "$scenario" = capabilities ]; then file=test/agent-capabilities.host.test.ts; fi
-            sudo -E env "PATH=$PATH" "EXDB_TEST_PG_URL=$EXDB_TEST_PG_URL" "EXDB_NODE_CLUSTERS=$EXDB_NODE_CLUSTERS" \
-              EXDB_NODE_E2E_AGENT_USER=exdbagent "EXDB_LAB_RUN_DIR=$RUNNER_TEMP/lab-runs" \
-              bun run test:host "$file" || failed="$failed $scenario"
-          done
-          if [ -n "$failed" ]; then echo "::error::failed:$failed"; exit 1; fi
-
-      - name: Run record
-        if: always()
-        # The directory is root's (mode 0700), so root's shell expands the names.
-        run: sudo sh -c 'cat "$1"/*.json' _ "$RUNNER_TEMP/lab-runs" || echo "no run record written"
+      - name: labels.yml
+        run: bun tooling/pr/labels.ts check
 
   ci-ok:
     # The single required check (see the header). `if: always()` so that a
@@ -985,3 +989,13 @@ jobs:
             fi
           done
           exit "$fail"
+
+  drills:
+    # The fault drills of nightly-drills.yml, when a pull request changes them or what they break.
+    # They start once every required job has ended, red or green: they take up to an hour, and
+    # until then they would hold runners that the required checks wait for. Not part of ci-ok, as
+    # before; they need the same jobs, so they are visible as waiting before ci-ok is green.
+    name: Fault drills
+    needs: [changes, workflows, typescript, unit, postgres, browser, image, mcp-lab, go, update-lab, node-pg, backup-lab, node-host-scenarios]
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.changes.outputs.drills != 'false' }}
+    uses: ./.github/workflows/nightly-drills.yml
