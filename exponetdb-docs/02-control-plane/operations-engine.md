@@ -298,6 +298,18 @@ and the worker task `operations.approvals_expire` (every minute) cancels the
 operation (`canceled`, error `APPROVAL_EXPIRED`, nothing ran), which also
 frees its place in the caller's queue of at most 20 waiting approvals. The
 plan's own lifetime (§3.3 above) ends at acceptance.
+**[DECIDED]** (2026-12-23) An approval does not hold for ever either: an approved
+operation that has not started 24 hours after it entered the queue (a worker that was
+stopped, a target that stayed busy) ends the same way (`canceled`, `APPROVAL_EXPIRED`,
+detail `start_window`, nothing ran). The start asks it itself before anything else, so a worker
+that comes back after days does not run an old approval; the same worker task ends those nobody
+starts. An operation that needed no approval has no such limit: its bindings are
+checked again at the start.
+A migration plan that ended before anything ran (expired, stale, denied, withdrawn, rejected, approval
+too old; not one whose requester canceled its operation) is made again in one step: "Plan again" on
+its page, or `exponetdb plan again <plan>`. It is a new plan of the same stored migrations, with every check
+and approval anew, without the lint settings and invariants of a project file and without a
+break-glass grant.
 
 ### 3.4 Plan states
 
@@ -1135,7 +1147,7 @@ checksums.
 | Control Plane restarts during `running` | Lease expires, another worker reconciles (§4.2). |
 | Policy configuration changed after plan creation | Policy binding re-evaluates; stricter result → `PLAN_STALE` (`policy`). |
 | Approver approves an outdated plan view | Approval binds `planHash`; a different plan cannot be approved by that click. |
-| Operation waits for a lock held by a long-running operation | `queued` with `waitingFor` details; the caller sees it. Lock wait has no automatic timeout in the queue; approval windows and operator cancellation bound it. |
+| Operation waits for a lock held by a long-running operation | `queued` with `waitingFor` details; the caller sees it. Lock wait has no automatic timeout in the queue; the start window of an approved operation (§3.3) and operator cancellation bound it. |
 
 ## 11. Implementation (Wave 2)
 
@@ -1296,7 +1308,8 @@ call the application use cases that REST calls.
 - `approval` `{required, given, outcome, expiresAt}`, present when the
   plan required approvals. `outcome` is `pending`, `approved`, `rejected`
   (a person's `rejected` row in `approvals.plan_approvals`), `expired`
-  (`errorCode` `APPROVAL_EXPIRED`) or `withdrawn` (the requester canceled
+  (`errorCode` `APPROVAL_EXPIRED`; also when it was approved and did not start in time, then `given`
+  is at least `required`) or `withdrawn` (the requester canceled
   before a decision). Rejection and expiry both cancel with nothing run and
   consume the plan. `expiresAt` is set while pending: the request (or the
   end of the latest approval's cooling period) plus `APPROVAL_WINDOW_SECONDS`

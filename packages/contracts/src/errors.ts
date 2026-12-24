@@ -392,7 +392,7 @@ export const ERRORS = {
     retryable: false,
     title: 'Approval window passed',
     message:
-      'The operation waited for an approval longer than the approval window (4 hours); it is canceled and nothing ran.',
+      'The operation waited longer than 4 hours for an approval, or longer than a day for its start after it; it is canceled and nothing ran.',
     remediation: 'Plan the change again and approve the new plan within the window.',
   },
   APPROVAL_DUPLICATE: {

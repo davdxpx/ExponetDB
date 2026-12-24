@@ -2,6 +2,7 @@ import type { ControlStore, Tx } from '@exponetdb/control-store'
 import type { Clock, ProcessInstanceId } from '@exponetdb/kernel'
 import { BINDING_CHECK_DEADLINE_MS } from './accept.ts'
 import { WORKER_ACTOR } from './actors.ts'
+import { approvedTooLongAgo, START_WINDOW_PASSED } from './approval-window.ts'
 import { type ChangedBinding, OperationError, refusalOf } from './errors.ts'
 import type { ExecutionContext, KindRegistry, OperationKind } from './kinds.ts'
 import {
@@ -355,6 +356,14 @@ async function drive(
     // one that lost it learns so at its transition and gives up.
     const started = await withLease(store, claim, options, (leaseSignal) =>
       store.transaction('operations.driver.start', async (tx) => {
+        // The worker's sweep may not have run: a worker that was away for days starts here first.
+        if (await approvedTooLongAgo(tx, id)) {
+          return transitionOperation(
+            tx,
+            { ...START_WINDOW_PASSED, operationId: id, lease, actor: WORKER_ACTOR },
+            clock,
+          )
+        }
         // The close of a superseded operation frees the domain this one takes, so it comes first;
         // it holds only if the locks, the bindings and the admission pass too (VC-044): a refusal
         // or a wait rolls back to the savepoint and the named operation keeps its state and lock.
@@ -449,7 +458,7 @@ async function drive(
       }
     }
     operation = started
-    if (operation.state === 'failed') {
+    if (operation.state === 'failed' || operation.state === 'canceled') {
       return { status: 'done', operation, takenOver: claim.takenOver }
     }
     const executeStep = /^[a-z][a-z0-9_.]{0,63}$/.test(kind.executeStep ?? '')
