@@ -38,6 +38,10 @@ A token, a session, a key or a second factor in the wrong hands.
 | They remove or disable the other owners during the wait | the wait stays | `apps/server/test/http-breakglass-objection.int.test.ts` "removing or disabling the other owner during the wait shortens nothing" |
 | They remove the other owners first and ask then | the wait applies for 24 hours more | `apps/server/test/http-breakglass-objection.int.test.ts` "removing the other owner first does not avoid the wait within 24 hours" |
 | An emergency grant runs out while its operation waits for approval | refused when it would start | `apps/server/test/http-migrations.int.test.ts` "refuses at dispatch an operation whose grant expired while it waited for its approval" |
+| The administrator of one project makes a colleague an approver of their own changes | somebody above has to approve that role | `apps/server/test/http-scope-roles.int.test.ts` "is approved by somebody above only: not the giver, not the receiver, not a peer" |
+| They give a role that lasts longer than their own | shortened to their own end | `apps/server/test/http-scope-roles.int.test.ts` "a role never lasts longer than the giver’s own" |
+| They lose their role while a role they gave is being written | nothing is written | `apps/server/test/http-scope-roles.int.test.ts` "writes nothing when the giver lost the role after the apply" |
+| They try addresses to learn who has an account | one answer, then slowed down and locked | `apps/server/test/http-scope-roles.int.test.ts` "answers the same for an unknown, an invited and a disabled person, then slows down" |
 
 ## 2. Forged agent
 
@@ -90,6 +94,7 @@ Someone changes what happened: the audit chain or the ledger of a target.
 | The next check fails to finish, or starts behind the finding | it stays until a full check passes | `apps/server/test/server.int.test.ts` "stays when the next check fails to finish or starts behind it, until a full check passes" |
 | A change is to happen without its event | both or none | `packages/audit/test/chain.int.test.ts` "fails the audited change when the audit append fails (same transaction)" |
 | A migration forges a ledger row | rolled back | `packages/migrations-engine/test/ledger-guard.int.test.ts` "refuses dynamic EXECUTE that forges an applied migration and changes the marker" |
+| A database holds a schema that only looks like the ledger of ExponetDB | refused by its owner and shape, before a statement names its tables | `packages/postgres/test/ledger-trust.int.test.ts` "refuses the marker of another role without reading the table" |
 | Handwritten ledger rows are to pass as the proof from staging | no evidence | `packages/migrations-engine/test/ledger-integrity.int.test.ts` "does not take two hand-written rows that quote the genuine operation id as evidence" |
 
 ## 5. Text that instructs an AI

@@ -145,6 +145,13 @@ export {
   type VerificationRecord,
 } from './ledger-history.ts'
 export {
+  type LedgerTable,
+  type LedgerTrust,
+  type LedgerUse,
+  ledgerTrust,
+  requireLedger,
+} from './ledger-trust.ts'
+export {
   blocksExecution,
   changedGuards,
   type EngineGuards,

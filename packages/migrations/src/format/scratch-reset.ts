@@ -103,9 +103,9 @@ export function scratchResetSql(input: ScratchResetInput): string {
   e record;
 BEGIN
   -- The marker and the ledger are read only once the catalog shows them as ExponetDB made
-  -- them: plain tables of the ledger owner, without children or row security, of built-in
-  -- column types. A replay that reached the ledger owner could have put a view or a type
-  -- there whose code would run as the superuser running this script.
+  -- them: plain tables of the ledger owner, without children, row security or indexes and
+  -- statistics on expressions, of built-in column types. A replay that reached the ledger owner
+  -- could have put something there whose code would run as the superuser running this script.
   IF EXISTS (
        SELECT FROM pg_catalog.unnest(ARRAY['target_identity', 'schema_migrations']) AS t(name)
         WHERE NOT EXISTS (
@@ -115,6 +115,12 @@ BEGIN
                    AND c.relname OPERATOR(pg_catalog.=) t.name
                    AND c.relkind OPERATOR(pg_catalog.=) 'r'
                    AND NOT c.relrowsecurity AND NOT c.relhassubclass
+                   AND NOT EXISTS (SELECT FROM pg_catalog.pg_index ix
+                                    WHERE ix.indrelid OPERATOR(pg_catalog.=) c.oid
+                                      AND (ix.indexprs IS NOT NULL OR ix.indpred IS NOT NULL))
+                   AND NOT EXISTS (SELECT FROM pg_catalog.pg_statistic_ext xs
+                                    WHERE xs.stxrelid OPERATOR(pg_catalog.=) c.oid AND xs.stxexprs IS NOT NULL)
+                   AND pg_catalog.pg_get_userbyid(n.nspowner) OPERATOR(pg_catalog.=) 'exponetdb_ledger_owner'
                    AND pg_catalog.pg_get_userbyid(c.relowner) OPERATOR(pg_catalog.=) 'exponetdb_ledger_owner'
                    AND NOT EXISTS (
                          SELECT FROM pg_catalog.pg_attribute a

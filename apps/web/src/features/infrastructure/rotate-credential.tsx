@@ -3,7 +3,7 @@ import type { ReactNode } from 'react'
 import { useApi } from '../../lib/api/context.tsx'
 import { t } from '../../lib/i18n/i18n.ts'
 import { useMe } from '../../lib/session/guard.tsx'
-import { holds } from '../access/fields.tsx'
+import { holdsForAll } from '../../lib/session/holds-at.ts'
 import { CreatePlanButton } from '../plans/create-plan-button.tsx'
 
 /**
@@ -22,7 +22,7 @@ export function RotateCredential(props: {
   readonly role: AccessRole
   readonly tier: 'prod' | 'nonprod'
 }): ReactNode {
-  const allowed = holds(useMe(), 'registry.manage')
+  const allowed = holdsForAll(useMe(), 'registry.manage')
   const { client } = useApi()
   if (!allowed || props.cluster.managementMode !== 'agent' || props.cluster.state !== 'active') {
     return null

@@ -197,7 +197,10 @@ export function meWith(permissions: readonly Permission[]): Me {
       reauthAt: null,
     },
     bindings: [],
-    effectivePermissions: permissions.map((permission) => ({ permission, scopes: [] })),
+    effectivePermissions: permissions.map((permission) => ({
+      permission,
+      scopes: [{ kind: 'global' as const }],
+    })),
   }
 }
 

@@ -1447,6 +1447,8 @@
               "role.list",
               "role.get",
               "role_binding.list",
+              "product.role.list",
+              "project.role.list",
               "access_review.list",
               "policy_settings.get",
               "approval.list",
@@ -19314,6 +19316,8 @@
               "role.list",
               "role.get",
               "role_binding.list",
+              "product.role.list",
+              "project.role.list",
               "access_review.list",
               "policy_settings.get",
               "approval.list",
@@ -20404,6 +20408,8 @@
               "role.list",
               "role.get",
               "role_binding.list",
+              "product.role.list",
+              "project.role.list",
               "access_review.list",
               "policy_settings.get",
               "approval.list",
@@ -21691,6 +21697,8 @@
               "role.list",
               "role.get",
               "role_binding.list",
+              "product.role.list",
+              "project.role.list",
               "access_review.list",
               "policy_settings.get",
               "approval.list",
@@ -22234,6 +22242,8 @@
                     "role.list",
                     "role.get",
                     "role_binding.list",
+                    "product.role.list",
+                    "project.role.list",
                     "access_review.list",
                     "policy_settings.get",
                     "approval.list",
@@ -22724,6 +22734,8 @@
               "role.list",
               "role.get",
               "role_binding.list",
+              "product.role.list",
+              "project.role.list",
               "access_review.list",
               "policy_settings.get",
               "approval.list",
@@ -23313,6 +23325,8 @@
               "role.list",
               "role.get",
               "role_binding.list",
+              "product.role.list",
+              "project.role.list",
               "access_review.list",
               "policy_settings.get",
               "approval.list",
@@ -28813,6 +28827,172 @@
             "type": "object"
           }
         ]
+      },
+      "ScopeRole": {
+        "properties": {
+          "bindingId": {
+            "description": "rlb_ id (ULID).",
+            "pattern": "^rlb_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+            "type": "string"
+          },
+          "cannotRemove": {
+            "anyOf": [
+              {
+                "enum": [
+                  "own",
+                  "owner",
+                  "above",
+                  "service_account",
+                  "beyond_own_role"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the caller cannot take it away: their own, an owner, given above, a service account (the installation changes those) or a role beyond their own. Null: they can plan the removal."
+          },
+          "expiresAt": {
+            "anyOf": [
+              {
+                "description": "RFC 3339, UTC (Z).",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null: no end."
+          },
+          "givenAbove": {
+            "description": "The role is bound above this product or project, or to an environment it shares, and reaches into it.",
+            "type": "boolean"
+          },
+          "givenBy": {
+            "anyOf": [
+              {
+                "properties": {
+                  "displayName": {
+                    "anyOf": [
+                      {
+                        "description": "Display name; null when unset.",
+                        "maxLength": 128,
+                        "type": "string",
+                        "x-untrusted": true
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "identityId": {
+                    "description": "idn_ id (ULID).",
+                    "pattern": "^idn_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                    "type": "string"
+                  },
+                  "label": {
+                    "description": "Pseudonymous label used in audit events.",
+                    "pattern": "^(?:human|service) #[1-9][0-9]{0,9}$",
+                    "type": "string"
+                  },
+                  "stillManages": {
+                    "description": "Whether that person still manages access at the scope of this role.",
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "identityId",
+                  "label",
+                  "displayName",
+                  "stillManages"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who gave it; null when no operation recorded it (the first owner)."
+          },
+          "identity": {
+            "properties": {
+              "displayName": {
+                "anyOf": [
+                  {
+                    "description": "Display name; null when unset.",
+                    "maxLength": 128,
+                    "type": "string",
+                    "x-untrusted": true
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "id": {
+                "description": "idn_ id (ULID).",
+                "pattern": "^idn_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "human",
+                  "service"
+                ],
+                "type": "string"
+              },
+              "label": {
+                "description": "Pseudonymous label used in audit events.",
+                "pattern": "^(?:human|service) #[1-9][0-9]{0,9}$",
+                "type": "string"
+              },
+              "state": {
+                "$ref": "#/components/schemas/IdentityState"
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "label",
+              "displayName",
+              "state"
+            ],
+            "type": "object"
+          },
+          "roleId": {
+            "$ref": "#/components/schemas/RoleId"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/BindingScope"
+          },
+          "scopeName": {
+            "anyOf": [
+              {
+                "maxLength": 160,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The registry name of the scope (a path or slugs); null for the installation."
+          }
+        },
+        "required": [
+          "bindingId",
+          "identity",
+          "roleId",
+          "scope",
+          "scopeName",
+          "expiresAt",
+          "givenAbove",
+          "givenBy",
+          "cannotRemove"
+        ],
+        "type": "object"
       },
       "ScratchCheck": {
         "properties": {
@@ -47621,6 +47801,136 @@
         "x-exponetdb-wave": "4"
       }
     },
+    "/products/{productId}/roles": {
+      "get": {
+        "operationId": "listProductRoles",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "productId",
+            "required": true,
+            "schema": {
+              "description": "prd_ id (ULID).",
+              "pattern": "^prd_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "pattern": "^[A-Za-z0-9_-]{1,512}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "items": {
+                      "items": {
+                        "$ref": "#/components/schemas/ScopeRole"
+                      },
+                      "type": "array"
+                    },
+                    "nextCursor": {
+                      "anyOf": [
+                        {
+                          "pattern": "^[A-Za-z0-9_-]{1,512}$",
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Cursor for the next page, null on the last page."
+                    }
+                  },
+                  "required": [
+                    "items",
+                    "nextCursor"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK."
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: GRANT_REVOKED, TOKEN_EXPIRED, UNAUTHENTICATED."
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: INSUFFICIENT_SCOPE, PERMISSION_DENIED."
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: NOT_FOUND."
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: VALIDATION_FAILED."
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: RATE_LIMITED."
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: INTERNAL."
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: CONTROL_PLANE_DEGRADED."
+          }
+        },
+        "security": [
+          {
+            "oauth2": [
+              "access.manage"
+            ]
+          },
+          {
+            "session": []
+          }
+        ],
+        "summary": "Live roles that reach something in a product, with who gave each; for whoever manages access there.",
+        "tags": [
+          "products"
+        ],
+        "x-exponetdb-action": "product.role.list",
+        "x-exponetdb-action-class": "read",
+        "x-exponetdb-errors": [
+          "CONTROL_PLANE_DEGRADED",
+          "GRANT_REVOKED",
+          "INSUFFICIENT_SCOPE",
+          "INTERNAL",
+          "NOT_FOUND",
+          "PERMISSION_DENIED",
+          "RATE_LIMITED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-exponetdb-wave": "4"
+      }
+    },
     "/projects": {
       "get": {
         "operationId": "listProjects",
@@ -49338,6 +49648,136 @@
         "x-exponetdb-wave": "6"
       }
     },
+    "/projects/{projectId}/roles": {
+      "get": {
+        "operationId": "listProjectRoles",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "projectId",
+            "required": true,
+            "schema": {
+              "description": "prj_ id (ULID).",
+              "pattern": "^prj_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "pattern": "^[A-Za-z0-9_-]{1,512}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "items": {
+                      "items": {
+                        "$ref": "#/components/schemas/ScopeRole"
+                      },
+                      "type": "array"
+                    },
+                    "nextCursor": {
+                      "anyOf": [
+                        {
+                          "pattern": "^[A-Za-z0-9_-]{1,512}$",
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Cursor for the next page, null on the last page."
+                    }
+                  },
+                  "required": [
+                    "items",
+                    "nextCursor"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK."
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: GRANT_REVOKED, TOKEN_EXPIRED, UNAUTHENTICATED."
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: INSUFFICIENT_SCOPE, PERMISSION_DENIED."
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: NOT_FOUND."
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: VALIDATION_FAILED."
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: RATE_LIMITED."
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: INTERNAL."
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: CONTROL_PLANE_DEGRADED."
+          }
+        },
+        "security": [
+          {
+            "oauth2": [
+              "access.manage"
+            ]
+          },
+          {
+            "session": []
+          }
+        ],
+        "summary": "Live roles that reach something in a project, with who gave each; for whoever manages access there.",
+        "tags": [
+          "projects"
+        ],
+        "x-exponetdb-action": "project.role.list",
+        "x-exponetdb-action-class": "read",
+        "x-exponetdb-errors": [
+          "CONTROL_PLANE_DEGRADED",
+          "GRANT_REVOKED",
+          "INSUFFICIENT_SCOPE",
+          "INTERNAL",
+          "NOT_FOUND",
+          "PERMISSION_DENIED",
+          "RATE_LIMITED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-exponetdb-wave": "4"
+      }
+    },
     "/role-bindings": {
       "get": {
         "operationId": "listRoleBindings",
@@ -49483,8 +49923,15 @@
               "schema": {
                 "additionalProperties": false,
                 "properties": {
+                  "email": {
+                    "description": "The person by their exact address (additive); exactly one of `identityId` and `email`. Only an active person is found: an unknown address and that of an invited or disabled person answer the same `NOT_FOUND`. Tries that find nobody are limited per person and per client address (`RATE_LIMITED`).",
+                    "maxLength": 254,
+                    "minLength": 3,
+                    "pattern": "^[^\\s@\\p{Cc}]{1,64}@[^\\s@\\p{Cc}]{1,190}\\.[^\\s@\\p{Cc}]{1,63}$",
+                    "type": "string"
+                  },
                   "identityId": {
-                    "description": "idn_ id (ULID).",
+                    "description": "The person or service account by id; exactly one of `identityId` and `email`. Who manages access for one product or project only names a person this way who already has a role there.",
                     "pattern": "^idn_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
                     "type": "string"
                   },
@@ -49515,7 +49962,6 @@
                   }
                 },
                 "required": [
-                  "identityId",
                   "roleId",
                   "scope"
                 ],

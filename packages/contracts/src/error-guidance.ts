@@ -879,13 +879,18 @@ export const ERROR_GUIDANCE = {
   TARGET_IDENTITY_MISMATCH: {
     resolution: ADMIN,
     remediation:
-      'Stop: the database is not the registered target. An administrator must investigate before any write.',
+      'Stop: the database is not the registered target. An administrator must investigate before any write. When the name and the place are right, look at who owns the schema exponetdb and its tables: ExponetDB reads them only when they belong to exponetdb_ledger_owner or a superuser and are as it created them. If a restore or an ownership change moved them, a superuser first compares what is attached to the tables (triggers, checks, defaults, indexes) and the text of the functions in the schema with a recently registered database, then gives the schema, its tables and its functions back (ALTER SCHEMA, ALTER TABLE and ALTER FUNCTION ... OWNER TO exponetdb_ledger_owner).',
   },
   TARGET_READ_ONLY: { resolution: ADMIN },
   CLUSTER_IDENTITY_MISMATCH: { resolution: ADMIN },
   TARGET_REGISTRATION_REFUSED: {
     resolution: 'fix_input',
     byReason: {
+      marker_unreadable: {
+        resolution: ADMIN,
+        remediation:
+          'The database already has a table exponetdb.target_identity that ExponetDB does not read: it belongs to a role other than exponetdb_ledger_owner or a superuser, was changed, is empty, or cannot be read by the ExponetDB roles. Find out as a superuser who created the schema exponetdb. If it is not a ledger of ExponetDB, its owner renames or drops it; if a restore moved the ownership of a real ledger, give the schema, its tables and its functions back to exponetdb_ledger_owner. Then plan the registration again. Nothing was written to the database.',
+      },
       // UXT-2 round 2 F-N1: the cluster's bootstrap SQL grants CREATE per registered database.
       ledger_owner_cannot_create: {
         resolution: ADMIN,

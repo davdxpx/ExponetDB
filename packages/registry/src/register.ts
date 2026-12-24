@@ -279,9 +279,12 @@ export class TargetRegisterKind extends RegistryKind {
     ) {
       return { ok: false, reason: 'marker_mismatch' }
     }
-    if (!isEmptyLedger(await ledgerShape(session))) {
-      return { ok: false, reason: 'ledger_shape' }
-    }
+    const empty = await ledgerShape(session).then(isEmptyLedger, (error: unknown) => {
+      // The marker was readable, so what is refused here is the shape of the other tables.
+      if (error instanceof TargetError && error.code === 'TARGET_IDENTITY_MISMATCH') return false
+      throw error
+    })
+    if (!empty) return { ok: false, reason: 'ledger_shape' }
     if (session.facts.systemIdentifier !== c.text('systemIdentifier')) {
       return { ok: false, reason: 'system_identifier' }
     }

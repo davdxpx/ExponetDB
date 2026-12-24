@@ -54,6 +54,8 @@ export type TargetErrorReason =
   | 'database_name'
   | 'marker_missing'
   | 'marker_mismatch'
+  /** The ledger tables belong to another role or are not as ExponetDB creates them; none was read. */
+  | 'ledger_not_trusted'
   | 'server_error'
   /** The result of an untrusted statement went past the receive bound; the connection was closed. */
   | 'receive_limit'

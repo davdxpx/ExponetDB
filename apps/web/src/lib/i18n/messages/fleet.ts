@@ -46,8 +46,14 @@ export const fleetMessages = {
   'fleet.critical.open': 'Open the findings of {target}',
   'fleet.cp.title': 'Control Plane',
   'fleet.cp.what': 'Control Plane health',
+  'fleet.noRole.title': 'You have no role',
+  'fleet.noRole.body':
+    'Your account works, but no role is active for it, so there are no databases to show. Ask an owner or administrator for one: they give it on the page People.',
+  'fleet.noRole.check': 'Check again',
+  'fleet.noRole.account': 'Your account',
+  'fleet.noRole.failed': 'Your roles could not be read just now. Try again.',
   'fleet.cp.notPermitted':
-    'How ExponetDB itself is doing is shown to people who may read the infrastructure (nodes.read).',
+    'How ExponetDB itself is doing is shown to people who may read the servers of the whole installation (nodes.read).',
   'fleet.cp.state': 'Overall: {state}',
   'fleet.cp.state.operational': 'Operational',
   'fleet.cp.state.degraded': 'Degraded',

@@ -19,10 +19,11 @@ import { useApi } from '../../lib/api/context.tsx'
 import { t } from '../../lib/i18n/i18n.ts'
 import { toReadable } from '../../lib/query/readable.ts'
 import { useMe } from '../../lib/session/guard.tsx'
+import { holdsForAll } from '../../lib/session/holds-at.ts'
 import { LoadMore } from '../target-ops/paged.tsx'
 import { useAccessAction } from './actions.ts'
 import { type ConnectedAppsSearch, FILTERS, isFilter } from './connected-apps-search.ts'
-import { Field, holds, NativeSelect } from './fields.tsx'
+import { Field, NativeSelect } from './fields.tsx'
 import { ACCESS_PAGE_LIMIT } from './keys.ts'
 import { ListView } from './list-view.tsx'
 import { tiersLabel } from './model.ts'
@@ -73,7 +74,7 @@ export function ConnectedAppsPage({
 }): ReactNode {
   const { client } = useApi()
   const me = useMe()
-  const canManage = holds(me, 'access.manage')
+  const canManage = holdsForAll(me, 'access.manage')
   const line = useStatusLine()
   const filterId = useId()
   const filter: GrantFilter = search.state ?? 'active'

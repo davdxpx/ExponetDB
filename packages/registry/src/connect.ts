@@ -411,7 +411,12 @@ async function requireMarker(
 ): Promise<void> {
   const marker = await readMarker(session)
   if (marker.status !== 'present') {
-    throw new TargetError('TARGET_IDENTITY_MISMATCH', 'marker_missing')
+    throw new TargetError(
+      'TARGET_IDENTITY_MISMATCH',
+      marker.status === 'unreadable' && (marker.reason === 'owner' || marker.reason === 'shape')
+        ? 'ledger_not_trusted'
+        : 'marker_missing',
+    )
   }
   const m = marker.marker
   if (

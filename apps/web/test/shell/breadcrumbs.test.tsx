@@ -12,7 +12,7 @@ const ULID = `01M4S9${'0'.repeat(19)}A`
 /** A person who may read the nodes: the infrastructure pages are offered to them. */
 function reader(): World {
   const world = new World()
-  world.permissions = ['nodes.read']
+  world.permissions = ['nodes.read', 'targets.read']
   return world
 }
 
@@ -130,7 +130,7 @@ describe('the breadcrumbs of detail pages', () => {
     ['/account', ['ExponetDB', 'Account', 'Profile'], ['/']],
     ['/account/security', ['ExponetDB', 'Account', 'Security'], ['/', '/account']],
   ] as const)('says where %s is, and links the steps above it', async (path, labels, hrefs) => {
-    mountApp(path, new World())
+    mountApp(path, reader())
     const nav = await crumbs()
     expect(names(nav)).toEqual([...labels])
     expect(

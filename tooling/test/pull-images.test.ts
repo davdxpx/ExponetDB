@@ -179,8 +179,8 @@ describe('container images in the workflows', () => {
         return [{ at, before, never }]
       }),
     )
-    // Six in the workflows, two builds, two servers of targets.sh, two of the smokes, two labs.
-    expect(starts).toHaveLength(14)
+    // Seven in the workflows, two builds, two servers of targets.sh, two of the smokes, two labs.
+    expect(starts).toHaveLength(15)
     expect(starts.filter((s) => !s.before || !s.never)).toEqual([])
   })
 

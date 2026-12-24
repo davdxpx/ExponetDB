@@ -116,6 +116,7 @@ function grantsStore(
           binding_id: newId('rlb', 1000 + i),
           role_id: 'custom',
           scope_kind: g.scope.kind,
+          expires_at: null,
           scope_id: scopeId,
           permission: g.permission,
         })

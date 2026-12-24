@@ -6,6 +6,7 @@ import { useApi } from '../../lib/api/context.tsx'
 import { describeError, t } from '../../lib/i18n/i18n.ts'
 import { classifyFailure } from '../../lib/query/errors.ts'
 import { useMe } from '../../lib/session/guard.tsx'
+import { holdsForAll } from '../../lib/session/holds-at.ts'
 import { holds } from '../access/fields.tsx'
 import { targetOfPathname } from '../target/params.ts'
 import { useRenderAt } from './clock.ts'
@@ -49,7 +50,7 @@ import { RevokeGrantButton } from './revoke.tsx'
 export function BreakGlassBanner({ pathname }: { readonly pathname: string }): ReactNode {
   const me = useMe()
   const target = targetOfPathname(pathname)
-  const manager = holds(me, 'policy.manage')
+  const manager = holdsForAll(me, 'policy.manage')
   return (
     <div className="flex flex-col empty:hidden" data-break-glass-banner="">
       {holds(me, 'breakglass.activate') ? <OwnGrants /> : null}

@@ -1,5 +1,6 @@
 import { sha256 } from '@exponetdb/kernel/hash'
 import { TargetError } from './errors.ts'
+import { ledgerTrust, requireLedger } from './ledger-trust.ts'
 import type { TargetRow } from './rows.ts'
 import { type CatalogReader, LEDGER_OWNER_ROLE, ROLE_NAMES, type TargetSession } from './session.ts'
 import { ident, literal, sql, type TrustedSql } from './sql.ts'
@@ -53,10 +54,6 @@ export async function controlStoreSigns(session: TargetSession): Promise<string[
   return rows.map((r) => r.text('sign'))
 }
 
-// From the catalogs, not `to_regclass`: a name lookup needs USAGE on the schema, existence does not.
-const MARKER_PRESENT = sql`SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-                       WHERE n.nspname = 'exponetdb' AND c.relname = 'target_identity' AND c.relkind = 'r') AS present`
-
 const MARKER_READ = sql`SELECT installation_id, target_id, target_path, tier, generation::text AS generation,
        stamped_at::text AS stamped_at, stamped_by_op, cluster_system_id
   FROM exponetdb.target_identity`
@@ -81,23 +78,21 @@ function markerFrom(row: TargetRow): IdentityMarker {
 export type MarkerState =
   | { readonly status: 'absent' }
   | { readonly status: 'present'; readonly marker: IdentityMarker }
-  /** The table exists but has no row, more than one, or this role cannot read it. */
-  | { readonly status: 'unreadable'; readonly reason: 'empty' | 'privilege' | 'shape' }
+  /**
+   * The table exists but has no row or more than one, this role cannot read it, it belongs to a
+   * role that is not trusted with the ledger, or it is not the table ExponetDB creates.
+   */
+  | { readonly status: 'unreadable'; readonly reason: 'empty' | 'privilege' | 'owner' | 'shape' }
 
 /**
  * The identity marker as an open transaction sees it (planning reads it in
  * the same read-only snapshot as the ledger and the fingerprint).
  */
 export async function markerWithin(reader: CatalogReader): Promise<MarkerState> {
-  const present = await reader.query(MARKER_PRESENT)
-  if (present[0]?.bool('present') !== true) {
-    return { status: 'absent' }
-  }
-  const rows = await reader.query(MARKER_READ).catch((error: unknown) => {
-    if (error instanceof TargetError && error.code === 'PERMISSION_DENIED') return null
-    throw error
-  })
-  if (rows === null) return { status: 'unreadable', reason: 'privilege' }
+  const trust = await ledgerTrust(reader, ['target_identity'])
+  if (trust === 'absent') return { status: 'absent' }
+  if (trust !== 'trusted') return { status: 'unreadable', reason: trust }
+  const rows = await reader.query(MARKER_READ)
   const row = rows[0]
   if (rows.length !== 1 || row === undefined) {
     return { status: 'unreadable', reason: 'empty' }
@@ -109,30 +104,9 @@ export async function markerWithin(reader: CatalogReader): Promise<MarkerState> 
   }
 }
 
-/** Reads the identity marker (observer, reader or migrator). */
+/** Reads the identity marker in a transaction of its own (observer, reader or migrator). */
 export async function readMarker(session: TargetSession): Promise<MarkerState> {
-  const present = await session.query(MARKER_PRESENT)
-  if (present[0]?.bool('present') !== true) {
-    return { status: 'absent' }
-  }
-  let rows: TargetRow[]
-  try {
-    rows = await session.query(MARKER_READ)
-  } catch (error) {
-    if (error instanceof TargetError && error.code === 'PERMISSION_DENIED') {
-      return { status: 'unreadable', reason: 'privilege' }
-    }
-    throw error
-  }
-  const row = rows[0]
-  if (rows.length !== 1 || row === undefined) {
-    return { status: 'unreadable', reason: 'empty' }
-  }
-  try {
-    return { status: 'present', marker: markerFrom(row) }
-  } catch {
-    return { status: 'unreadable', reason: 'shape' }
-  }
+  return await session.readOnly((tx) => markerWithin(tx))
 }
 
 const OBSERVER = ROLE_NAMES.observer
@@ -649,7 +623,10 @@ const EXPECTED_GRANTEES: ReadonlySet<string> = new Set([
 
 /** Reads the ledger's shape (any role with `USAGE` and `SELECT` on `exponetdb`). */
 export async function ledgerShape(session: TargetSession): Promise<LedgerShape> {
-  const row = (await session.query(LEDGER_SHAPE))[0]
+  const row = await session.readOnly(async (tx) => {
+    await requireLedger(tx, LEDGER_TABLES)
+    return (await tx.query(LEDGER_SHAPE))[0]
+  })
   if (row === undefined) {
     throw new TargetError('TARGET_IDENTITY_MISMATCH', 'marker_missing')
   }

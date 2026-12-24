@@ -394,7 +394,7 @@ const killedBeforeDone = (t: Target, run: () => Promise<Applied>) =>
   killedWhile(
     t,
     ['BEGIN', 'LOCK TABLE exponetdb.migration_events IN SHARE MODE'],
-    '%INSERT INTO exponetdb.migration_events%',
+    'LOCK TABLE exponetdb.%ROW EXCLUSIVE MODE',
     run,
   )
 
