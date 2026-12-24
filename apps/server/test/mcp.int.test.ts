@@ -389,9 +389,21 @@ describe('the engine decides; a grant sees only what it covers', () => {
     expect(restricted.isError).toBeUndefined()
     const items = restricted.structuredContent?.['items'] as {
       subject: { targetId: string | null }
+      refs: { planId: string | null }
     }[]
-    expect(items.length).toBeGreaterThan(0)
-    expect(items.every((e) => e.subject.targetId === w.ids.stagingTarget)).toBe(true)
+    // Drift events name their database; the events of a plan name it through the plan.
+    const { rows: plans } = await w.db.asSuperuser((c) =>
+      c.query<{ plan_id: string }>('SELECT plan_id FROM operations.plans WHERE target_id = $1', [
+        w.ids.stagingTarget,
+      ]),
+    )
+    const stagingPlans = plans.map((p) => p.plan_id)
+    const named = items.filter((e) => e.subject.targetId !== null)
+    expect(named.length).toBeGreaterThan(0)
+    expect(named.every((e) => e.subject.targetId === w.ids.stagingTarget)).toBe(true)
+    const through = items.filter((e) => e.subject.targetId === null)
+    expect(through.length).toBeGreaterThan(0)
+    expect(through.every((e) => stagingPlans.includes(e.refs.planId ?? ''))).toBe(true)
     expect(stable(restricted.structuredContent)).toEqual(
       stable((await w.rest(cli, 'GET', '/api/v1/audit-events')).body),
     )

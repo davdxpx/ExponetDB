@@ -241,6 +241,7 @@ import {
 } from '@exponetdb/registry'
 import { AuditChainReader } from './audit-chain.ts'
 import { type AuditExportQuery, auditExportNdjson, readAuditExport } from './audit-export.ts'
+import { AUDIT_TARGET } from './audit-target.ts'
 import { BackupUseCases } from './backups.ts'
 import { activationDigest, activationSummary, BreakGlassUseCases } from './breakglass.ts'
 import { confirmationOf, productionWrite } from './confirmation.ts'
@@ -2145,9 +2146,10 @@ export class Application {
   /**
    * Audit events, newest first (`audit.search`): `audit.read` at the
    * installation for everything, or covering one target for its events
-   * only (`target`). Without a target, a person or a grant that may not read
-   * everything gets the events of the targets they may. Actors stay pseudonymous; a change description, the
-   * request pseudonyms and the decision are not part of the read view.
+   * only (`target`; {@link AUDIT_TARGET} says which those are). Without a
+   * target, a person or a grant that may not read everything gets the events
+   * of the targets they may. Actors stay pseudonymous; a change description,
+   * the request pseudonyms and the decision are not part of the read view.
    */
   async auditEvents(
     caller: Caller,
@@ -2183,12 +2185,14 @@ export class Application {
         caller,
         query.target === undefined ? INSTALLATION : { kind: 'target', targetId: query.target },
       )
+      // Compiling the query takes longer than reading a page with it.
+      await tx.query('application.audit.search.jit', 'SET LOCAL jit = off')
       const { rows } = await tx.query(
         'application.audit.search',
         `SELECT seq, event FROM audit.audit_events
           WHERE ($1::timestamptz IS NULL OR occurred_at >= $1)
             AND ($2::timestamptz IS NULL OR occurred_at < $2)
-            AND ($3::text IS NULL OR event::jsonb -> 'subject' ->> 'targetId' = $3)
+            AND ($3::text IS NULL OR ${AUDIT_TARGET} = $3)
             AND ($4::text IS NULL OR action = $4)
             AND ($5::text IS NULL OR actor_id = $5)
             AND ($6::text IS NULL OR event::jsonb -> 'result' ->> 'status' = $6)
@@ -2257,11 +2261,13 @@ export class Application {
     const SCAN_LIMIT = 2000
     return this.#d.auth.store.transaction('application.audit.search', async (tx) => {
       await this.#admit(tx, 'audit.search', caller)
+      // Compiling the query takes longer than reading a page with it.
+      await tx.query('application.audit.search.jit', 'SET LOCAL jit = off')
       const { rows } = await tx.query(
         'application.audit.search.targets',
-        `SELECT seq, event, event::jsonb -> 'subject' ->> 'targetId' AS target_id
+        `SELECT seq, event, ${AUDIT_TARGET} AS target_id
            FROM audit.audit_events
-          WHERE event::jsonb -> 'subject' ->> 'targetId' IS NOT NULL
+          WHERE ${AUDIT_TARGET} IS NOT NULL
             AND ($1::timestamptz IS NULL OR occurred_at >= $1)
             AND ($2::timestamptz IS NULL OR occurred_at < $2)
             AND ($3::text IS NULL OR action = $3)

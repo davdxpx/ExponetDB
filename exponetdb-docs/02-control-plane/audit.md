@@ -584,6 +584,34 @@ and signed checkpoints with a key held outside the Control Plane.
   statement planned with its values, and a `client` filter is an index scan
   backward on each monthly partition's index, merged by `seq`; a generic
   plan would not use it.
+- **[DECIDED]** (2026-12-24) The database of an event, for the `target` filter
+  and for a reader whose `audit.read` covers some databases only: the event's
+  `subject.targetId`; for an event without a `subject` the target of the plan
+  in `refs` (`refs.planId`, or the plan of `refs.operationId`). It is resolved
+  when read, so older events are found as well and no stored event changes; a
+  plan keeps its target and is never deleted. **A reader of one database
+  therefore also sees its plans, their acceptance, the steps of their
+  operations, the approvals and the step-up for them, with the pseudonymous
+  person, and the reason of a rejection.** That reason is free text of the
+  person who rejected; it can name anything. Only readers of the whole log see
+  an event that names something else in its `subject` (a cluster, a node) or
+  several databases (a refused break-glass activation for more than one),
+  whose plan is unknown or stores no single database (backups of a cluster,
+  plans for access rules and roles), whose plan works on more than the
+  database it stores (`migration.import.replay` runs in a scratch database,
+  `restore.execute` and `restore.drill` bring back a cluster), whose plan and operation do not
+  belong together, or which has no plan at all (an approval of several
+  operations at once; the approval of each is an event of its own). The
+  operation kinds that work on their plan's database only are listed by name
+  (`ONE_DATABASE_KINDS`); a kind outside the list, a new one included, stays
+  with the readers of the whole log, also `operation.force_release`, which can
+  close an operation of any kind.
+- **[OBSERVED]** (2026-12-24, 400,000 synthetic events, 60,000 plans) A page
+  of a database with many events takes milliseconds. A database with few
+  events reads the whole log: 2 to 4 s, growing with the log. The statement
+  limit of 30 s comes near at about 3 to 5 million events. **[PLANNED]** From
+  about one million events (`audit.chain.get` returns the head `seq`) the
+  database is stored in a column of its own with an index, in a new bundle.
 - Audit is readable by agents with `audit.read` (useful for "what happened on
   production yesterday"), with personal fields minimized (§6).
 - Every audit view is paginated; no bulk export via MCP. The export of §5.1 is
