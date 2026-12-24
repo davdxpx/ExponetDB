@@ -139,6 +139,13 @@ export async function verifyClientAssertion(
   ) {
     return { ok: false, reason: 'lifetime' }
   }
+  // Recording the assertion holds the client, so its identity comes first, the order in which an
+  // ended account ends them.
+  await tx.query(
+    'oauth.assertion.identity',
+    'SELECT 1 FROM auth.identities WHERE identity_id = $1 FOR KEY SHARE',
+    [client.serviceIdentityId],
+  )
   try {
     await tx.savepoint((inner) =>
       inner.query(

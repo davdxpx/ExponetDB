@@ -39,6 +39,8 @@ the design; each process uses only what its Control Store login allows.
 | `pki.ts` | worker (`exponetdb node-pki init`), gateway | the ceremony (root key returned once for the owner, CA keys as gateway-consumer secrets, the first job key as a worker-consumer secret); the gateway's loader and its in-memory 72-hour TLS identity from the server CA |
 | `tokens.ts` | worker, serve | token record without a secret (worker, from `node.enroll`); the one-time reveal by the applying identity (serve), the only moment the secret exists |
 | `gateway.ts` | gateway | the agent API: proofs before the token, I-6, node certificates, the job state machine through the nodes schema's functions; never signs a job or judges a result |
+| `agent-package.ts` | gateway, serve, worker | the signed agent release this image carries (ADR-0042): the gateway serves it in pieces for an update job, and a request can name only parts of it; serve plans with it; the worker checks a plan against it |
+| `agent-version.ts` | serve | which of two agent versions is higher, decided as the root helper decides it |
 | `binding.ts` | worker | the bind proof check that makes a node active |
 | `jobs.ts` | worker | envelopes built, sealed (`ns1`) and signed; completions judged by `nr1`; what a judged completion proves (`jobEvidence`) |
 

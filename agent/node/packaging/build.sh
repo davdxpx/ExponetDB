@@ -69,7 +69,8 @@ for arch in amd64 arm64; do
 done
 mkdir -p "$out/systemd" "$out/sysusers.d" "$out/tmpfiles.d" "$out/doc"
 install -m 0644 packaging/systemd/exponetdb-node.service packaging/systemd/exponetdb-node-helper.service \
-  packaging/systemd/exponetdb-node-helper.socket "$out/systemd/"
+  packaging/systemd/exponetdb-node-helper.socket packaging/systemd/exponetdb-node-update-settle.service \
+  packaging/systemd/exponetdb-node-update-guard.service "$out/systemd/"
 install -m 0644 packaging/sysusers.d/exponetdb-node.conf "$out/sysusers.d/"
 install -m 0644 packaging/tmpfiles.d/exponetdb-node.conf packaging/tmpfiles.d/exponetdb-node-engine.conf "$out/tmpfiles.d/"
 install -m 0644 "$runbook" "$out/doc/node-runbook.md"
@@ -77,7 +78,8 @@ install -m 0644 "$license" "$out/doc/LICENSE"
 install -m 0644 "$(go env GOROOT)/LICENSE" "$out/doc/LICENSE-go"
 
 common=(systemd/exponetdb-node.service systemd/exponetdb-node-helper.service
-  systemd/exponetdb-node-helper.socket sysusers.d/exponetdb-node.conf
+  systemd/exponetdb-node-helper.socket systemd/exponetdb-node-update-settle.service
+  systemd/exponetdb-node-update-guard.service sysusers.d/exponetdb-node.conf
   tmpfiles.d/exponetdb-node.conf tmpfiles.d/exponetdb-node-engine.conf
   doc/node-runbook.md doc/LICENSE doc/LICENSE-go)
 binaries=()

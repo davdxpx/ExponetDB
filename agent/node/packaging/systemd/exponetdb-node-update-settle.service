@@ -1,0 +1,30 @@
+# Puts the links of the node agent right after a power loss during an update
+# (ADR-0042 §4), before the agent or its helper can start. It never starts a
+# unit, so it cannot wait for something that waits for it, and a failure of it
+# keeps nothing from starting. It runs the last confirmed version.
+[Unit]
+Description=ExponetDB node agent update: settle after a restart of the host
+Documentation=file:///usr/share/doc/exponetdb-node/node-runbook.md
+DefaultDependencies=no
+RequiresMountsFor=/usr/lib/exponetdb-node /var/lib/exponetdb-node-update
+After=local-fs.target
+Before=exponetdb-node.service exponetdb-node-helper.socket exponetdb-node-helper.service exponetdb-node-update-guard.service
+Conflicts=shutdown.target
+Before=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/exponetdb-node/guard/exponetdb-node-helper update-settle
+TimeoutStartSec=3min
+LimitCORE=0
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/usr/lib/exponetdb-node /var/lib/exponetdb-node-update
+ProtectHome=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

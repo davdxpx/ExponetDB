@@ -516,6 +516,22 @@ export class HostWorld {
     )
   }
 
+  /** The outcome and the journaled steps of the operation's one apply job. */
+  async statementOf(operationId: string) {
+    const jobs = await this.applyJobs(operationId)
+    expect(jobs.length, `apply jobs of ${operationId}`).toBe(1)
+    const rows = await this.sql(
+      `SELECT completion->>'outcome' AS outcome, completion->'steps' AS steps FROM nodes.jobs WHERE job_id = $1`,
+      [jobs[0]?.job_id],
+    )
+    return {
+      outcome: rows[0]?.outcome as string | undefined,
+      steps: ((rows[0]?.steps ?? []) as { name: string; state: string }[]).map(
+        (x) => `${x.name}:${x.state}`,
+      ),
+    }
+  }
+
   /** A REST call with a bearer credential (an API key or an access token). */
   async bearer(token: string, path: string, method = 'GET', body?: unknown) {
     const response = await this.app.request(`${ORIGIN}${path}`, {
@@ -606,6 +622,17 @@ export class HostWorld {
       ...(mark === undefined ? [] : ['--since', mark.since]),
     ])
     return stdout
+  }
+
+  /** No log line of the agent or the helper holds a verifier or the enrollment token, no audit event a verifier. */
+  async expectNoSecretLogged(): Promise<void> {
+    const text = await this.logs()
+    expect(text).not.toBe('')
+    expect(text).not.toContain('SCRAM-SHA-256$')
+    expect(text).not.toContain(this.requireNode().token.slice(7, 47))
+    const audit = await this.sql('SELECT event::text AS e FROM audit.audit_events')
+    expect(audit.length).toBeGreaterThan(0)
+    expect(audit.some((r) => (r.e as string).includes('SCRAM-SHA-256$'))).toBe(false)
   }
 
   /** Runs a server role until the returned stop is called (stopped at dispose at the latest). */
@@ -1156,11 +1183,8 @@ export class HostWorld {
       /^ExecStart=.*$/m,
       `ExecStart=${this.dir}/exponetdb-node-helper serve --config ${node.configPath} --trust ${node.trustPath} --state-dir ${node.helperDir}/state`,
     )
-    helper = swap(
-      helper,
-      /^ReadWritePaths=.*$/m,
-      `ReadWritePaths=/etc/postgresql ${node.helperDir}`,
-    )
+    // Only the configuration directory moves, so the helper reaches what the shipped unit lets it reach.
+    helper = swap(helper, /(?<=^ReadWritePaths=.*)\/etc\/exponetdb-node(?= |$)/m, node.helperDir)
     helper = swap(helper, /^StateDirectory=.*\n/m, '')
     helper = swap(helper, /^StateDirectoryMode=.*\n/m, '')
     helper = swap(helper, /^\[Service\]$/m, helperFaults).replaceAll(

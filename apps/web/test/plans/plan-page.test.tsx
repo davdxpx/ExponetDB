@@ -403,6 +403,33 @@ describe('the plan review page', () => {
     expect(title.querySelector('[data-title-subject="id"]')).not.toBeNull()
   })
 
+  it('shows the stored change when the part about giving up cannot be read', async () => {
+    const plan = hostilePlan({ state: 'active', operationId: null })
+    const content = plan.change?.content as Record<string, unknown>
+    const giving = (giveUp: unknown) => {
+      const world = new World()
+      world.plans.set(PLAN, {
+        ...plan,
+        kind: 'migration.give_up',
+        change: { analysis: {}, content: { migrations: content['migrations'], giveUp } },
+      } as PlanRead)
+      return world
+    }
+    mountApp(`/changes/plans/${PLAN}`, giving({ finished: 'of another version' }))
+    expect(await screen.findByText('What stays and what goes cannot be shown')).toBeVisible()
+    expect(document.querySelector('[data-plan-block="change"]')).toHaveTextContent(
+      'of another version',
+    )
+    expect(document.querySelector('[data-plan-details]')).not.toHaveTextContent(/classes|backup/i)
+    cleanup()
+    mountApp(
+      `/changes/plans/${PLAN}`,
+      giving({ finished: [], finishedCount: 0, cleanup: null, stopped: null }),
+    )
+    expect(await screen.findByText('What stays and what goes')).toBeVisible()
+    expect(document.querySelector('[data-plan-block="change"]')).toBeNull()
+  })
+
   it('titles a plan of two migrations, and a hostile server name stays text', async () => {
     const plan = hostilePlan({ state: 'active', operationId: null })
     const content = plan.change?.content as Record<string, unknown>

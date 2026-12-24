@@ -47,6 +47,19 @@ const (
 	OpRestoreExecute = "restore.execute"
 	OpRestoreVerify  = "restore.verify"
 	OpRestoreDiscard = "restore.discard"
+	// The update of the agent itself (ADR-0042).
+	OpUpdateStart   = "update.start"
+	OpUpdateStatus  = "update.status"
+	OpUpdateConfirm = "update.confirm"
+)
+
+// Where the agent puts a release for update.start, below its state directory:
+// the manifest, its signature, and each file under its SHA-256 in hex. The
+// directory is the agent's: the helper trusts nothing in it.
+const (
+	PackageDirectory = "update"
+	PackageManifest  = "manifest.json"
+	PackageSignature = "manifest.json.sig"
 )
 
 // Request is one call: an operation and the signed job envelope it serves.

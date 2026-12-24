@@ -3,6 +3,7 @@ import type { ApiClient } from '../../lib/api/client.ts'
 import { classifyFailure } from '../../lib/query/errors.ts'
 import { isTargetPath } from '../target/params.ts'
 import { isClusterId } from '../target-ops/ids.ts'
+import type { ActivityRange, StorageRange } from './history-model.ts'
 import {
   type ProtectionState,
   type StatementLimit,
@@ -10,6 +11,7 @@ import {
   type StatsWindow,
   windowRange,
 } from './model.ts'
+import { type HistoryRange, isPgQueryId } from './statement-model.ts'
 
 /**
  * Query keys and options of the Wave 9 pages. Every key is built from values
@@ -28,6 +30,18 @@ export const wave9Keys = {
   all: ['wave9'] as const,
   queryStats: (path: string, window: StatsWindow, order: StatsOrder, limit: StatementLimit) =>
     ['wave9', 'query-stats', path, window, order, limit] as const,
+  statementHistory: (path: string, queryId: string, range: HistoryRange, role?: string) =>
+    ['wave9', 'statement-history', path, queryId, range, role ?? null] as const,
+  statementAdvice: (path: string, queryId: string, role?: string) =>
+    ['wave9', 'statement-advice', path, queryId, role ?? null] as const,
+  observationCost: (path: string) => ['wave9', 'observation-cost', path] as const,
+  roleLimits: (path: string) => ['wave9', 'role-limits', path] as const,
+  activityHistory: (path: string, range: ActivityRange) =>
+    ['wave9', 'activity-history', path, range] as const,
+  storageHistory: (path: string, range: StorageRange) =>
+    ['wave9', 'storage-history', path, range] as const,
+  tableHistory: (path: string, schema: string, table: string, range: StorageRange) =>
+    ['wave9', 'table-history', path, schema, table, range] as const,
   tableStats: (path: string, schema: string | undefined) =>
     ['wave9', 'table-stats', path, schema ?? null] as const,
   advisorFindings: (path: string) => ['wave9', 'advisor-findings', path] as const,
@@ -48,6 +62,8 @@ export const wave9Keys = {
 
 /** How often an open page reads the Control Store's mirror again. */
 export const BACKUP_POLL_MS = 30_000
+/** The same while a check of a listed backup waits or runs. */
+export const CHECK_POLL_MS = 5_000
 /** How often the sampled statements and the live table statistics are read again. */
 export const STATS_POLL_MS = 60_000
 /** One page of a backup list. */
@@ -84,6 +100,109 @@ export function queryStatsQuery(
       }),
     enabled: isTargetPath(path),
     refetchInterval: poll(STATS_POLL_MS),
+  })
+}
+
+export function statementHistoryQuery(
+  client: ApiClient,
+  path: string,
+  queryId: string,
+  range: HistoryRange,
+  role: string | undefined,
+) {
+  return queryOptions({
+    queryKey: wave9Keys.statementHistory(path, queryId, range, role),
+    queryFn: ({ signal }) =>
+      client.operation('getStatementHistory', {
+        params: { target: path, pgQueryId: queryId },
+        query: { range, ...(role === undefined ? {} : { role }) },
+        signal,
+      }),
+    enabled: isTargetPath(path) && isPgQueryId(queryId),
+    refetchInterval: poll(5 * STATS_POLL_MS),
+  })
+}
+
+/** Read once per visit: it reads the target live, and an answer changes slowly. */
+export function statementAdviceQuery(
+  client: ApiClient,
+  path: string,
+  queryId: string,
+  role: string | undefined,
+) {
+  return queryOptions({
+    queryKey: wave9Keys.statementAdvice(path, queryId, role),
+    queryFn: ({ signal }) =>
+      client.operation('getStatementAdvice', {
+        params: { target: path, pgQueryId: queryId },
+        query: role === undefined ? {} : { role },
+        signal,
+      }),
+    enabled: isTargetPath(path) && isPgQueryId(queryId),
+    staleTime: 5 * STATS_POLL_MS,
+  })
+}
+
+export function activityHistoryQuery(client: ApiClient, path: string, range: ActivityRange) {
+  return queryOptions({
+    queryKey: wave9Keys.activityHistory(path, range),
+    queryFn: ({ signal }) =>
+      client.operation('getActivityHistory', {
+        params: { target: path },
+        query: { range },
+        signal,
+      }),
+    enabled: isTargetPath(path),
+    refetchInterval: poll(5 * STATS_POLL_MS),
+  })
+}
+
+/** Read live from the database: asked again when the page is looked at, not by a clock. */
+export function roleLimitsQuery(client: ApiClient, path: string) {
+  return queryOptions({
+    queryKey: wave9Keys.roleLimits(path),
+    queryFn: ({ signal }) =>
+      client.operation('getRoleLimits', { params: { target: path }, signal }),
+    enabled: isTargetPath(path),
+  })
+}
+
+/** Read live from the database: asked again when the page is looked at, not by a clock. */
+export function observationCostQuery(client: ApiClient, path: string) {
+  return queryOptions({
+    queryKey: wave9Keys.observationCost(path),
+    queryFn: ({ signal }) =>
+      client.operation('getObservationCost', { params: { target: path }, signal }),
+    enabled: isTargetPath(path),
+  })
+}
+
+/** The samples come every six hours: an open page asks again when it is looked at, not by a clock. */
+export function storageHistoryQuery(client: ApiClient, path: string, range: StorageRange) {
+  return queryOptions({
+    queryKey: wave9Keys.storageHistory(path, range),
+    queryFn: ({ signal }) =>
+      client.operation('getStorageHistory', { params: { target: path }, query: { range }, signal }),
+    enabled: isTargetPath(path),
+  })
+}
+
+export function tableHistoryQuery(
+  client: ApiClient,
+  path: string,
+  schema: string,
+  table: string,
+  range: StorageRange,
+) {
+  return queryOptions({
+    queryKey: wave9Keys.tableHistory(path, schema, table, range),
+    queryFn: ({ signal }) =>
+      client.operation('getTableHistory', {
+        params: { target: path },
+        query: { schema, table, range },
+        signal,
+      }),
+    enabled: isTargetPath(path),
   })
 }
 
@@ -139,7 +258,14 @@ export function catalogQuery(client: ApiClient, clusterId: string) {
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.nextCursor,
     enabled: isClusterId(clusterId),
-    refetchInterval: poll(BACKUP_POLL_MS),
+    refetchInterval: (query) => {
+      const checked = query.state.data?.pages.some((page) =>
+        page.backups.some(
+          (b) => b.latestCheck?.state === 'waiting' || b.latestCheck?.state === 'running',
+        ),
+      )
+      return poll(checked === true ? CHECK_POLL_MS : BACKUP_POLL_MS)(query)
+    },
   })
 }
 

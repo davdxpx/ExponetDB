@@ -4,6 +4,8 @@ import {
   analyzeMigrationSql,
   type Expectation,
   loadParser,
+  lockedRelation,
+  lockName,
   MAX_MIGRATION_PARSE_BYTES,
   MAX_PARSE_BYTES,
   mostSevere,
@@ -284,6 +286,76 @@ describe('locks, rewrites and compatibility (analysis.md §2, §3)', () => {
         severity,
         compatibility,
       ])
+    }
+  })
+
+  it('takes the strongest lock of several commands, wherever it stands', () => {
+    const lock = (sql: string) => one(sql).locks[0]
+    const weak = 'VALIDATE CONSTRAINT k'
+    for (const strong of ['ALTER COLUMN c SET NOT NULL', 'ADD CONSTRAINT q CHECK (c > 0)']) {
+      for (const cmds of [`${strong}, ${weak}`, `${weak}, ${strong}`]) {
+        expect(lock(`ALTER TABLE public.t ${cmds}`), cmds).toMatchObject({
+          mode: 'ACCESS EXCLUSIVE',
+          severity: 'critical',
+          duration: 'scan',
+        })
+      }
+    }
+    expect(lock(`ALTER TABLE public.t ${weak}, ${weak}2`)).toMatchObject({ severity: 'low' })
+  })
+
+  it('names the tables a statement locks beside its own', () => {
+    const on = (sql: string) => one(sql).locks.map((l) => [l.on, l.mode, l.severity])
+    const writes = ['public.u', 'SHARE ROW EXCLUSIVE', 'medium']
+    expect(on('CREATE TABLE public.t (a int REFERENCES public.u (id))')).toEqual([writes])
+    expect(on('CREATE TABLE public.t (a int REFERENCES public.t (id))')).toEqual([])
+    expect(on('CREATE TEMP TABLE t (a int)')).toEqual([])
+    expect(on('ALTER TABLE public.t ADD COLUMN a int REFERENCES public.u (id)')).toEqual([
+      ['public.t', 'ACCESS EXCLUSIVE', 'high'],
+      writes,
+    ])
+    // With a default there are rows to check.
+    expect(on('ALTER TABLE public.t ADD COLUMN a int DEFAULT 1 REFERENCES public.u (id)')).toEqual([
+      ['public.t', 'ACCESS EXCLUSIVE', 'critical'],
+      ['public.u', 'SHARE ROW EXCLUSIVE', 'high'],
+    ])
+    expect(on('CREATE TABLE public.t PARTITION OF public.p FOR VALUES IN (1)')).toEqual([
+      ['public.p', 'ACCESS EXCLUSIVE', 'high'],
+    ])
+    expect(on('DROP FUNCTION public.f() CASCADE')).toEqual([
+      ['tables and views that depend on public.f', 'ACCESS EXCLUSIVE', 'high'],
+    ])
+    expect(on('DROP FUNCTION public.f()')).toEqual([])
+    expect(on('DROP TABLE public.t CASCADE').map((l) => l[0])).toEqual([
+      'public.t',
+      'tables and views that depend on public.t',
+    ])
+    expect(on('VACUUM FULL')).toEqual([
+      ['every table of the database', 'ACCESS EXCLUSIVE', 'critical'],
+    ])
+    expect(on('CREATE OR REPLACE TEMP VIEW v AS SELECT 1')).toEqual([])
+    // No rule for the statement, none for its locks.
+    expect(on('DROP OWNED BY app')).toEqual([
+      ['tables the analysis cannot tell', 'ACCESS EXCLUSIVE', 'unknown'],
+    ])
+  })
+
+  it('names a relation so that its schema and its name can be told apart', () => {
+    const names: [string | null, string, string][] = [
+      ['public', 't', 'public.t'],
+      [null, 't', 't'],
+      ['a.b', 'c d', '"a.b"."c d"'],
+      [null, 'x.y', '"x.y"'],
+      ['s', 'q"q', 's."q""q"'],
+      ['s', '"', 's.""""'],
+    ]
+    for (const [schema, name, written] of names) {
+      expect(lockName({ schema, name })).toBe(written)
+      expect(lockedRelation(written)).toEqual({ schema, name })
+    }
+    expect(one('DROP TABLE "a.b"').locks[0]?.on).toBe('"a.b"')
+    for (const words of ['table of public.i', 'every table of the database', '']) {
+      expect(lockedRelation(words)).toBeNull()
     }
   })
 
@@ -898,6 +970,13 @@ describe('DETACH PARTITION ... CONCURRENTLY (VC-033)', () => {
     const s = one('ALTER TABLE public.p DETACH PARTITION public.c CONCURRENTLY;')
     expect(s.autocommitOnly).toBe(true)
     expect(s.locks[0]).toMatchObject({ mode: 'SHARE UPDATE EXCLUSIVE', severity: 'low' })
+  })
+
+  it('locks with FINALIZE what the second transaction of CONCURRENTLY locks', () => {
+    const locks = (how: string) =>
+      one(`ALTER TABLE public.p DETACH PARTITION public.c ${how};`).locks
+    expect(locks('FINALIZE')).toEqual(locks('CONCURRENTLY'))
+    expect(locks('FINALIZE')[1]).toMatchObject({ on: 'public.c', mode: 'ACCESS EXCLUSIVE' })
   })
 
   it('stays an ordinary transactional statement without CONCURRENTLY', () => {
