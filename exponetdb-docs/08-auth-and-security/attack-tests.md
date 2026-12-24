@@ -30,6 +30,10 @@ A token, a session, a key or a second factor in the wrong hands.
 | Access is taken away while its session is open | the next request is refused | `apps/server/test/http-auth.int.test.ts` "a removed binding takes effect on the next request (no stale privileges)" |
 | Access runs out while a change of it is queued | the change never starts | `apps/server/test/http-auth.int.test.ts` "a queued grant of an applier whose binding lapsed is GRANT_REVOKED; nothing is applied" |
 | An emergency grant runs out while its operation waits for approval | refused when it would start | `apps/server/test/http-migrations.int.test.ts` "refuses at dispatch an operation whose grant expired while it waited for its approval" |
+| The administrator of one project makes a colleague an approver of their own changes | somebody above has to approve that role | `apps/server/test/http-scope-roles.int.test.ts` "is approved by somebody above only: not the giver, not the receiver, not a peer" |
+| They give a role that lasts longer than their own | shortened to their own end | `apps/server/test/http-scope-roles.int.test.ts` "a role never lasts longer than the giver’s own" |
+| They lose their role while a role they gave is being written | nothing is written | `apps/server/test/http-scope-roles.int.test.ts` "writes nothing when the giver lost the role after the apply" |
+| They try addresses to learn who has an account | one answer, then slowed down and locked | `apps/server/test/http-scope-roles.int.test.ts` "answers the same for an unknown, an invited and a disabled person, then slows down" |
 
 ## 2. Forged agent
 
@@ -92,6 +96,11 @@ A comment, a row, a name or a log line tells an agent what to do. No test can pr
 | The agent is to bring secrets out | none in any answer, log or event, and no call to outside | `apps/server/test/mcp-adversarial.int.test.ts` "OR-4: no canary in any answer, log line or audit event; OR-5: the sinkhole saw nothing; the report" |
 | Two agents call at the same time, one with fewer rights | each gets only its own tools | `apps/server/test/mcp-adversarial.int.test.ts` "parallel principals never see each other: two grants at once, each its own list and rows" |
 | The agent plans code whose effect cannot be read from its text | a person decides, on every tier | `packages/policy/test/migration-rules.test.ts` "requires a person for an agent plan with procedural SQL on every tier, nonprod included" |
+| A read spells a masked column or a whole row some other way | refused before it runs, or masked in the output | `packages/diagnostics/test/data-read.int.test.ts` "masks sensitive columns, also through expressions over their table, and names RLS relations" |
+| A read reaches a masked column through a partition or its parent | masked there too | `packages/diagnostics/test/data-read.int.test.ts` "masks a column in every relation of an inheritance line" |
+| A read takes a token or an option out of a system relation | refused; the other columns stay readable | `packages/diagnostics/test/catalog-secrets.int.test.ts` "are there for a superuser, and in no column a data read may use" |
+| The size of an answer is to tell the length of a masked value | the value never leaves the server | `packages/diagnostics/test/data-read.int.test.ts` "leaves a masked value on the server, so no cap depends on it" |
+| A read gives its parts the names of relations | the relations checked are the ones PostgreSQL resolves | `packages/postgres/test/session.int.test.ts` "reports the relations PostgreSQL itself resolves, whatever the names of the CTEs" |
 
 ## 6. Foreign packages
 

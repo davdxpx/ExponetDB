@@ -48,6 +48,7 @@ export function worldWithFindings(
   nextCursor: string | null = null,
 ): World {
   const world = new World()
+  world.permissions = ['diagnostics.read']
   world.globalFindings = () => ({ items, nextCursor })
   return world
 }

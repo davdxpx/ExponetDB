@@ -82,6 +82,8 @@ export interface Grant {
   readonly roleId: string
   readonly permission: Permission
   readonly scope: BindingScope
+  /** The end of a time-bound binding (UTC text, sorts by time); null or absent: no end. */
+  readonly expiresAt?: string | null
 }
 
 export function bindingScope(kind: string, id: string | null): BindingScope | undefined {
@@ -135,7 +137,8 @@ export function liveBinding(alias: string): string {
 export async function loadGrants(q: Queryable, identityId: IdentityId): Promise<Grant[]> {
   const { rows } = await q.query(
     'auth.grants.load',
-    `SELECT b.binding_id, b.role_id, b.scope_kind, b.scope_id, rp.permission
+    `SELECT b.binding_id, b.role_id, b.scope_kind, b.scope_id, rp.permission,
+            to_char(b.expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS expires_at
        FROM auth.role_bindings b
        JOIN auth.role_permissions rp ON rp.role_id = b.role_id
        JOIN auth.identities i ON i.identity_id = b.identity_id
@@ -151,7 +154,13 @@ export async function loadGrants(q: Queryable, identityId: IdentityId): Promise<
       // A row the code cannot interpret never grants anything: refuse the decision.
       throw new AuthError('INTERNAL')
     }
-    return { bindingId, roleId: row.text('role_id'), permission, scope }
+    return {
+      bindingId,
+      roleId: row.text('role_id'),
+      permission,
+      scope,
+      expiresAt: row.textOrNull('expires_at'),
+    }
   })
 }
 

@@ -21,7 +21,10 @@ cleanup() {
 trap cleanup EXIT
 
 image="${LAB_IMAGE:-exponetdb-update-lab}"
-if [ -z "${LAB_IMAGE:-}" ]; then docker build -q -t "$image" packaging/update-lab > /dev/null; fi
+if [ -z "${LAB_IMAGE:-}" ]; then
+  bash ../../tooling/ci/pull-images.sh packaging/update-lab/Dockerfile
+  docker build -q -t "$image" packaging/update-lab > /dev/null
+fi
 CGO_ENABLED=0 go build -o "$work/pack" ./packaging/update-lab/pack
 for v in 1.0.0 1.1.0; do
   CGO_ENABLED=0 go build -tags e2e -trimpath -ldflags "-s -w -X main.version=$v" -o "$work/helper-$v" ./cmd/exponetdb-node-helper

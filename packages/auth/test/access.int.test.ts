@@ -235,7 +235,7 @@ describe('role bindings through the Operations Engine', () => {
         scope: { kind: 'global' },
       }),
     )
-    expect(failedRules(widened)).toEqual(['access.no-self-escalation'])
+    expect(failedRules(widened)).toEqual(['access.no-self-escalation', 'access.within-reach'])
     // The product-scoped admin does not even pass the central engine for identity management.
     const engine = new Authorizer(new ControlPlaneSubjectResolver())
     const principal = {

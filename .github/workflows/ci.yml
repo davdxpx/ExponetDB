@@ -336,9 +336,10 @@ jobs:
           echo "::add-mask::$password"
           # max_connections: the parallel test installations share this server; its roles get a
           # test-only connection limit (packages/control-store src/testing TEST_CONNECTION_LIMITS).
-          docker run -d --name exdb-pg17 -e POSTGRES_PASSWORD="$password" \
-            -p 127.0.0.1:15432:5432 \
-            postgres:17.11@sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f \
+          image=postgres:17.11@sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f
+          bash tooling/ci/pull-images.sh "$image"
+          docker run -d --pull=never --name exdb-pg17 -e POSTGRES_PASSWORD="$password" \
+            -p 127.0.0.1:15432:5432 "$image" \
             -c max_connections=400
           # Wait for the final server: during initialization the image runs a
           # temporary server on the Unix socket only, which pg_isready also
@@ -359,9 +360,10 @@ jobs:
         run: |
           secret="$(openssl rand -hex 24)"
           echo "::add-mask::$secret"
-          docker run -d --name exdb-s3 -e ROOT_ACCESS_KEY=exdbtest -e ROOT_SECRET_KEY="$secret" \
-            --tmpfs /data -p 127.0.0.1:17070:7070 \
-            versity/versitygw:v1.8.0@sha256:30292fc2eeacc67a36993b01f7a7a5e3361a19cced0e80c1d71cfa2a4b0a2499 \
+          image=versity/versitygw:v1.8.0@sha256:30292fc2eeacc67a36993b01f7a7a5e3361a19cced0e80c1d71cfa2a4b0a2499
+          bash tooling/ci/pull-images.sh "$image"
+          docker run -d --pull=never --name exdb-s3 -e ROOT_ACCESS_KEY=exdbtest -e ROOT_SECRET_KEY="$secret" \
+            --tmpfs /data -p 127.0.0.1:17070:7070 "$image" \
             --port :7070 posix /data
           for _ in $(seq 1 30); do
             curl -s -o /dev/null http://127.0.0.1:17070/ && break
@@ -445,9 +447,10 @@ jobs:
           echo "::add-mask::$password"
           # max_connections: the parallel test installations share this server; its roles get a
           # test-only connection limit (packages/control-store src/testing TEST_CONNECTION_LIMITS).
-          docker run -d --name exdb-pg17 -e POSTGRES_PASSWORD="$password" \
-            -p 127.0.0.1:15432:5432 \
-            postgres:17.11@sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f \
+          image=postgres:17.11@sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f
+          bash tooling/ci/pull-images.sh "$image"
+          docker run -d --pull=never --name exdb-pg17 -e POSTGRES_PASSWORD="$password" \
+            -p 127.0.0.1:15432:5432 "$image" \
             -c max_connections=400
           # Wait for the final server: during initialization the image runs a
           # temporary server on the Unix socket only, which pg_isready also
@@ -535,6 +538,10 @@ jobs:
       # Base images are pinned by digest in the Dockerfile; the commit is the
       # only build input that varies. This image is never deployed, so its build
       # does not wait for an agent release that is being published.
+      - name: Fetch the base images and the images of the test lab
+        timeout-minutes: 5
+        run: bash tooling/ci/pull-images.sh Dockerfile apps/cli/src/lab/state.ts
+
       - name: Build the image
         run: |
           docker build --build-arg EXPONETDB_BUILD_COMMIT="${GITHUB_SHA}" \
@@ -631,6 +638,10 @@ jobs:
 
       - name: Install (lockfile must be current)
         run: bash tooling/ci/download.sh "60 120" bun install --frozen-lockfile
+
+      - name: Fetch Traefik
+        timeout-minutes: 5
+        run: bash tooling/ci/pull-images.sh apps/server/test/traefik.lab.test.ts
 
       - name: /mcp behind Traefik, and the stability of the stateless endpoint
         run: bun run --cwd apps/server test:lab test/traefik.lab.test.ts test/mcp-stability.lab.test.ts
@@ -847,7 +858,8 @@ jobs:
     # whole flow in one test (control-plane.md §9: REST plans, the gateway and
     # worker roles, the e2e-built agent and helper, a restart through systemd);
     # it is first in its group, because it uses the cluster of the step below as it is.
-    # `update` installs an agent at the places of a real host and refuses a machine that has one: it is alone.
+    # `update` and `agent-in-place` install an agent at the places of a real host and remove it; both
+    # refuse a machine that has one. `agent-in-place` builds the newest released agent from its tag.
     # The groups take about the same time. A runner per scenario costs more than it
     # saves: preparing one takes longer than most scenarios, and pull requests wait for runners.
     name: Host scenarios ${{ matrix.scenarios }} (systemd)
@@ -862,12 +874,14 @@ jobs:
           - partition journal
           - capabilities enrollment
           - roles-tls-credentials secrets job-keys identity production
-          - update
+          - update agent-in-place
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         timeout-minutes: 5
         with:
           persist-credentials: false
+          # Full history where a release is read from its tag.
+          fetch-depth: ${{ contains(matrix.scenarios, 'agent-in-place') && '0' || '1' }}
 
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         timeout-minutes: 5
@@ -900,9 +914,10 @@ jobs:
           echo "::add-mask::$password"
           # max_connections: the parallel test installations share this server; its roles get a
           # test-only connection limit (packages/control-store src/testing TEST_CONNECTION_LIMITS).
-          docker run -d --name exdb-pg17 -e POSTGRES_PASSWORD="$password" \
-            -p 127.0.0.1:15432:5432 \
-            postgres:17.11@sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f \
+          image=postgres:17.11@sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f
+          bash tooling/ci/pull-images.sh "$image"
+          docker run -d --pull=never --name exdb-pg17 -e POSTGRES_PASSWORD="$password" \
+            -p 127.0.0.1:15432:5432 "$image" \
             -c max_connections=400
           for _ in $(seq 1 90); do
             docker exec exdb-pg17 psql -h 127.0.0.1 -U postgres -tAc 'SELECT 1' >/dev/null 2>&1 && break
