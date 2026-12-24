@@ -174,7 +174,7 @@ describe('the icon rail and the section menu', () => {
       await waitFor(() =>
         expect(screen.queryByRole('separator', { name: 'Resize the section menu' })).toBeNull(),
       )
-      expect(document.querySelector('[data-slot="resizable-panel-group"]')).toBeNull()
+      expect(document.querySelectorAll('[data-slot="resizable-panel"]')).toHaveLength(1)
       expect(screen.queryByRole('navigation', { name: 'Infrastructure pages' })).toBeNull()
     } finally {
       Object.defineProperty(window, 'innerWidth', {

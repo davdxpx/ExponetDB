@@ -33,7 +33,7 @@ import {
 } from '@exponetdb/ui-patterns'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRouterState } from '@tanstack/react-router'
-import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useMemo, useRef } from 'react'
 import { ProfileAvatar } from '../features/account/avatar.tsx'
 import { displayNameOf, type ProfileMe } from '../features/account/profile-model.ts'
 import { BreakGlassBanner } from '../features/break-glass/banner.tsx'
@@ -214,10 +214,15 @@ function ShellFrame({ children }: { readonly children: ReactNode }): ReactNode {
             className="hidden h-full w-64 shrink-0 overflow-y-auto border-r border-default bg-dash-sidebar md:flex"
           />
         )}
-        {/* Below md the section menu lives in the sheet; a panel group would still reserve its
-            256 px (the panel's own inline `display: flex` beats a `hidden` class). */}
-        {section !== undefined && menu.length > 0 && !isMobile ? (
-          <SectionMenuFrame section={section} items={menu} pathname={pathname}>
+        {/* The page keeps its place in the tree on every width: a turned phone or a resized window
+            must not build it anew, which would lose a half-filled form or a token shown once. */}
+        {section !== undefined && menu.length > 0 ? (
+          <SectionMenuFrame
+            section={section}
+            items={menu}
+            pathname={pathname}
+            menuShown={!isMobile}
+          >
             {page}
           </SectionMenuFrame>
         ) : (
@@ -235,43 +240,52 @@ function ShellFrame({ children }: { readonly children: ReactNode }): ReactNode {
  * appears and then left alone (the library takes `defaultSize` as the starting
  * size); the width a person drags it to is kept per browser, and layouts the
  * library sets itself (on mount, on a change of the window) are not a choice
- * and are not kept.
+ * and are not kept. Below md the menu lives in the sheet, so its panel and the
+ * divider go (hidden, the panel would still reserve its width: its own inline
+ * `display: flex` beats a `hidden` class) and the panel of the page stays.
  */
 function SectionMenuFrame({
   section,
   items,
   pathname,
+  menuShown,
   children,
 }: {
   readonly section: NavSection
   readonly items: readonly NavItem[]
   readonly pathname: string
+  readonly menuShown: boolean
   readonly children: ReactNode
 }): ReactNode {
   const panel = usePanelRef()
-  const [width] = useState(readSectionMenuWidth)
+  // Read again when the menu comes back: a person may have dragged it before it went.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the return of the menu is the trigger, not an input
+  const width = useMemo(readSectionMenuWidth, [menuShown])
   return (
     <ResizablePanelGroup
       orientation="horizontal"
-      className="min-h-0 min-w-0 flex-1"
+      // The library keeps sideways and pinch gestures for its dividers; a phone has none here, and
+      // the page must still zoom there.
+      className="min-h-0 min-w-0 flex-1 max-md:touch-auto!"
       onLayoutChanged={(_layout, meta) => {
         const pixels = panel.current?.getSize().inPixels
         if (meta.isUserInteraction && pixels !== undefined) rememberSectionMenuWidth(pixels)
       }}
     >
-      <ResizablePanel
-        id="section-menu"
-        panelRef={panel}
-        defaultSize={width}
-        minSize={SECTION_MENU_MIN_WIDTH}
-        maxSize={SECTION_MENU_MAX_WIDTH}
-        groupResizeBehavior="preserve-pixel-size"
-        className="hidden md:block"
-      >
-        <SectionMenu section={section} items={items} pathname={pathname} />
-      </ResizablePanel>
-      <ResizableHandle className="hidden md:flex" aria-label={t('shell.sectionMenu.resize')} />
-      <ResizablePanel id="page" className="flex min-w-0">
+      {menuShown ? (
+        <ResizablePanel
+          id="section-menu"
+          panelRef={panel}
+          defaultSize={width}
+          minSize={SECTION_MENU_MIN_WIDTH}
+          maxSize={SECTION_MENU_MAX_WIDTH}
+          groupResizeBehavior="preserve-pixel-size"
+        >
+          <SectionMenu section={section} items={items} pathname={pathname} />
+        </ResizablePanel>
+      ) : null}
+      {menuShown ? <ResizableHandle aria-label={t('shell.sectionMenu.resize')} /> : null}
+      <ResizablePanel id="page" className="flex min-w-0 max-md:touch-auto!">
         {children}
       </ResizablePanel>
     </ResizablePanelGroup>
