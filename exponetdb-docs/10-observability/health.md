@@ -62,6 +62,7 @@ through a pooler, see §4) are measured, not only ExponetDB's own direct path:
 | `extended` | `SELECT $1::int` with a bound parameter (parse/bind/execute) | the 2026-09-24 signature: poolers or proxies that pass simple queries but hang on the extended protocol |
 | `identity` | read `exponetdb.target_identity` | wrong database behind the address (C-27) |
 | `activity` | one parameter-free query over `pg_stat_activity` (client backends only) | stuck sessions, idle-in-transaction, saturation |
+| `limit` | the database's `CONNECTION LIMIT` and who holds its connections; asked on every session of the sample, never recorded as a probe | a database that is full while the server is not |
 | `settings` | `max_connections`, `superuser_reserved_connections`, `reserved_connections`, `server_version_num` | capacity denominators |
 
 Each probe has its own deadline (default 5 s) and is recorded separately with
@@ -78,6 +79,22 @@ extended protocol from the first message still opens and is reported as
 The identity, settings and activity reads share one separate diagnostic
 session on a direct path and are recorded one by one: a read that fails is a
 failed probe with its class, the others still count.
+
+**[DECIDED]** (2026-12-23) The diagnostic session stays a second connection, also
+when the endpoint's own session passed both probes. Sharing it was built and
+measured: 13.2 ms of processor time per check instead of 21.5 ms (450 checks each,
+PostgreSQL 17 in a container), less than a tenth of a percent of one processor at
+one check every 15 seconds. For that, the check would no longer notice beforehand
+that a role or a pooler has one place left, because only the refused second
+connection shows it, and behind an address that spreads connections over several
+servers it would reach one of them, not two.
+
+**[OBSERVED]** Two sessions that start at once can take the last place from each
+other. When an endpoint's session was refused with `too_many_connections` and no
+session could ask for the database's own limit, one more session
+(`health/limit/…`) asks for it 250 ms later. It changes no recorded probe, and
+when it is refused as well, the limit stays unnamed. A session that got in but could not
+read the limit names none either; the reads recorded as probes show what failed.
 
 ### 2.1 Connection capacity (Wave 8 completion)
 
@@ -115,7 +132,7 @@ derived from them. Thresholds are defaults, configurable per environment.
 | `probe_simple_failed` | simple probe failed or timed out | `unreachable` (if extended also failed) |
 | `extended_protocol_failing` | simple ok, extended failed or > 10× slower | `unhealthy`; explanation names the pooler/proxy path as the likely place |
 | `identity_mismatch` | marker differs | `suspended` (writes refused, critical finding) |
-| `connections_high` | client backends ≥ 75 % of usable slots (`max_connections − superuser_reserved_connections − reserved_connections`) | `degraded` |
+| `connections_high` | client backends ≥ 75 % of usable slots (`max_connections − superuser_reserved_connections − reserved_connections`); or the database has a `CONNECTION LIMIT` and other roles than ExponetDB's observer leave one connection of it at most (`databaseLimit: true`; the values are then those of the database, without the observer's sessions; it is also named when a session of the sample was refused while the database was full, the observer's sessions included, as behind a pooler that keeps some of them; the server's own shortage is named first, and a database with no place left at all reads as `unreachable` without this condition, because no session gets in to ask) | `degraded` |
 | `connections_critical` | ≥ 90 % or usable = 0 | `unhealthy` |
 | `stalled_sessions` | `state = active`, `wait_event = ClientRead`, query age ≥ 60 s, not a `COPY FROM` | `degraded`; count shown |
 | `idle_in_transaction` | `idle in transaction` (incl. aborted) for ≥ 10 s (warning) / ≥ 300 s (critical) | `degraded` / `unhealthy` |
@@ -133,9 +150,11 @@ derived from them. Thresholds are defaults, configurable per environment.
 | `activity_unreadable` | `pg_stat_activity` could not be read: "this does not mean nothing is stuck" (§6) | `degraded` |
 
 **[OPEN: OD-101]** The session conditions (`connections_high`, `connections_critical`,
-`stalled_sessions`, `idle_in_transaction`, `long_running`, `lock_waits`) are computed from
-`pg_stat_activity` of the **whole server** **[OBSERVED]**, so a busy neighbor database degrades
-every target on that server. Whether they should count only the target's database is open
+`stalled_sessions`, `idle_in_transaction`, `long_running`, `lock_waits`) are computed
+from `pg_stat_activity` of the **whole server** **[OBSERVED]**, so a busy neighbor
+database degrades every target on that server (the one exception is `connections_high`
+with `databaseLimit`, which is about the target's own database). Whether they should
+count only the target's database is open
 ([OD-101](../00-product/open-decisions.md#od-101-scope-of-the-session-conditions-of-target-health));
 nothing changes until the owner decides.
 

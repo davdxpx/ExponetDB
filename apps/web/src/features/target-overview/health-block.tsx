@@ -291,6 +291,11 @@ function detailText(detail: ConditionDetail): string {
         used: formatCount(detail.used),
         usable: formatCount(detail.usable),
       })
+    case 'databaseSlots':
+      return t('overview.health.condition.databaseSlots', {
+        used: formatCount(detail.used),
+        usable: formatCount(detail.usable),
+      })
     case 'oldest':
       return t('overview.health.condition.oldest', {
         duration: formatDuration(detail.seconds * 1_000),
@@ -304,7 +309,7 @@ function ConditionList(props: { readonly conditions: readonly HealthCondition[] 
   return (
     <ul className="flex flex-col gap-1 text-sm" aria-label={t('overview.health.conditions')}>
       {props.conditions.map((condition, index) => {
-        const key = conditionKey(condition.condition)
+        const key = conditionKey(condition)
         return (
           // biome-ignore lint/suspicious/noArrayIndexKey: a condition repeats per endpoint
           <li key={`${condition.condition}-${index}`} data-severity={condition.severity}>

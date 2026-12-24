@@ -1,5 +1,14 @@
 import type { HealthCondition, ProbeResult, TargetHealthState } from '@exponetdb/contracts'
-import type { ActivitySummary, CapacitySettings, ProbeOutcome } from '@exponetdb/postgres'
+import type {
+  ActivitySummary,
+  CapacitySettings,
+  DatabaseLimit,
+  ProbeOutcome,
+  TargetErrorReason,
+} from '@exponetdb/postgres'
+
+/** PostgreSQL refused a session: the server, the database or the role has no place left. */
+export const TOO_MANY_CONNECTIONS = 'too_many_connections' satisfies TargetErrorReason
 
 /**
  * The health reducer ([health.md §1, §3, §4](../../../exponetdb-docs/10-observability/health.md)):
@@ -70,6 +79,8 @@ export interface HealthSample {
   readonly identity: IdentitySample
   readonly settings: ReadSample<CapacitySettings>
   readonly activity: ReadSample<ActivitySummary>
+  /** The database's own connection limit; null: it has none, or no session could read it. */
+  readonly databaseLimit?: DatabaseLimit | null
   readonly observedAt: string
 }
 
@@ -121,6 +132,15 @@ const RANK: Readonly<Record<Effect, number>> = {
   degraded: 1,
   unhealthy: 2,
   unreachable: 3,
+}
+
+function sessionRefused(sample: HealthSample): boolean {
+  return (
+    sample.endpoints.some((e) => !e.connect.ok && e.connect.reason === TOO_MANY_CONNECTIONS) ||
+    [sample.settings, sample.activity].some(
+      (r) => r.status === 'failed' && r.errorClass === TOO_MANY_CONNECTIONS,
+    )
+  )
 }
 
 const isDown = (o: ProbeOutcome | undefined) => o === undefined || o.status !== 'ok'
@@ -397,6 +417,26 @@ export function reduceHealth(
     }
     if (a.plaintextRemote > 0) {
       add('plaintext_connections', 'warning', 'none', { count: a.plaintextRemote })
+    }
+  }
+
+  // The database's own limit leaves one more connection at most. That one is what this sample
+  // needs twice, so its other reads usually failed as well: this says why. The server's slots come
+  // first. ExponetDB's own sessions alone are no reason, unless the database was full with them
+  // and a session of this sample was refused: a pooler can keep some of them.
+  const own = sample.databaseLimit ?? null
+  if (own !== null && !conditions.some((c) => c.condition.startsWith('connections_'))) {
+    const taken =
+      own.others >= own.limit - 1
+        ? own.others
+        : own.held >= own.limit && sessionRefused(sample)
+          ? own.held
+          : undefined
+    if (taken !== undefined) {
+      add('connections_high', 'warning', 'degraded', {
+        count: taken,
+        values: { clientBackends: taken, usableSlots: own.limit, databaseLimit: true },
+      })
     }
   }
 
