@@ -14,8 +14,10 @@ import {
   probeSimple,
   readActivity,
   readCapacity,
+  sql,
   type TargetSession,
 } from '../src/index.ts'
+import { ACTIVITY_NOTES } from '../src/probes.ts'
 import { endpoint, open, prepareDatabase } from './targets.ts'
 
 /**
@@ -220,6 +222,45 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
       240_000,
     )
 
+    it.each([
+      ['idle in transaction', 'Client', 'ClientRead', 'is_idle_tx'],
+      ['active', 'IO', 'DataFileRead', 'is_long'],
+    ])(
+      'lists at most 50 sessions "%s", also when some of them wait for nothing',
+      async (state, type, event, flag) => {
+        // Hand-made sessions: every second one has no wait event, as PostgreSQL reports a session
+        // between two waits.
+        const observer = await open(server, db, 'observer')
+        try {
+          const rows = await observer.query(
+            sql`WITH a AS (
+            SELECT -n AS pid, $1::text AS state,
+                   CASE WHEN n % 2 = 0 THEN $2::text END AS wait_event_type,
+                   CASE WHEN n % 2 = 0 THEN $3::text END AS wait_event,
+                   pg_catalog.clock_timestamp() - interval '2 minutes' AS query_start,
+                   120::bigint AS query_age, 120::bigint AS state_age
+              FROM pg_catalog.generate_series(1, 60) n
+          ), ${ACTIVITY_NOTES}
+          SELECT (SELECT count(*) FROM notes WHERE rank <= 50) AS listed,
+                 (SELECT count(*) FROM notes) AS matching,
+                 (SELECT count(*) FROM marked WHERE is_stalled IS NULL OR is_idle_tx IS NULL
+                     OR is_long IS NULL OR is_lock_wait IS NULL) AS unknown,
+                 (SELECT string_agg(DISTINCT concat_ws(',', CASE WHEN is_stalled THEN 'is_stalled' END,
+                     CASE WHEN is_idle_tx THEN 'is_idle_tx' END, CASE WHEN is_long THEN 'is_long' END,
+                     CASE WHEN is_lock_wait THEN 'is_lock_wait' END), ';') FROM notes) AS flags`,
+            [state, type, event],
+          )
+          const row = rows[0]
+          expect(row?.int('matching')).toBe(60)
+          expect(row?.int('listed')).toBe(50)
+          expect(row?.int('unknown')).toBe(0)
+          expect(row?.text('flags')).toBe(flag)
+        } finally {
+          await observer.close()
+        }
+      },
+    )
+
     it(
       'counts every matching session exactly and says when the list is capped (C-28)',
       () =>
@@ -240,9 +281,9 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
             observer = await open(server, db, 'observer')
             const a = await readActivity(observer)
             expect(a.counts.idleInTransactionLong).toBeGreaterThanOrEqual(60)
-            // The read covers the whole server, and the cap is per flag combination: another suite's
-            // long idle transaction in another combination (also stalled, say) is listed besides these
-            // (51 seen on a full parallel run, 2026-12-06). The cap is asserted on this test's 60.
+            // The cap is per flag combination, and the read covers the whole server: this counts only
+            // the sessions of this test. They all meet the same one condition, whether or not they
+            // wait for something at this moment (the test above).
             const ours = a.idleInTransactionLong.filter((n) => n.applicationName === 'idle-tx')
             expect(ours.length).toBeLessThanOrEqual(50)
             expect(a.truncated).toBe(true)

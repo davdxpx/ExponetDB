@@ -50,7 +50,7 @@ export interface TimeSeriesPoint {
   /** ISO 8601 time with an offset (`2026-10-13T09:05:00Z`). A point with any other time is left out and counted. */
   readonly time: string
   /**
-   * The value of each series at this time. `null` is a gap: nothing was sampled,
+   * The value of each series at this time. `null` is a gap: there is no value,
    * and the chart never draws a line across it, never fills it and never reads
    * it as zero.
    */
@@ -183,6 +183,20 @@ export function findGapRuns(prepared: readonly PreparedPoint[], seriesCount: num
     close(prepared.length)
   }
   return runs
+}
+
+/** A gap as it is listed: of one series, or once for all of them when they miss the same span. */
+export function listGaps(
+  runs: readonly GapRun[],
+  seriesCount: number,
+): readonly { readonly run: GapRun; readonly shared: boolean }[] {
+  const nameOf = (run: GapRun) => JSON.stringify([run.fromMs, run.toMs, run.causes])
+  const times = new Map<string, number>()
+  for (const run of runs) times.set(nameOf(run), (times.get(nameOf(run)) ?? 0) + 1)
+  const isShared = (run: GapRun) => seriesCount > 1 && times.get(nameOf(run)) === seriesCount
+  return runs
+    .filter((run) => run.seriesIndex === 0 || !isShared(run))
+    .map((run) => ({ run, shared: isShared(run) }))
 }
 
 /** The time spans in which every series is missing: the whole chart has nothing to draw there. */
@@ -395,7 +409,7 @@ function TimeSeriesView({
     spanMs > 0 ? [first.t, last.t] : [first.t - MINUTE_MS, first.t + MINUTE_MS]
   const kind = variant === 'area' ? 'area chart' : 'line chart'
   const shownName = visibleText(name)
-  const summary = `${shownName}, ${kind}, ${resolved.length === 1 ? '1 series' : `${resolved.length} series`}, ${pointsLabel(prepared.length)} from ${formatDateTime(first.t, timeZone)} to ${formatDateTime(last.t, timeZone)}. Latest: ${latestValues(prepared, resolved, tooltipValue).join('; ')}. ${gapRuns.length === 0 ? 'No gaps.' : `${gapRuns.length === 1 ? '1 gap' : `${gapRuns.length} gaps`} where nothing was sampled.`}`
+  const summary = `${shownName}, ${kind}, ${resolved.length === 1 ? '1 series' : `${resolved.length} series`}, ${pointsLabel(prepared.length)} from ${formatDateTime(first.t, timeZone)} to ${formatDateTime(last.t, timeZone)}. Latest: ${latestValues(prepared, resolved, tooltipValue).join('; ')}. ${gapRuns.length === 0 ? 'No gaps.' : `${gapRuns.length === 1 ? '1 gap' : `${gapRuns.length} gaps`} without a value.`}`
 
   const columns: ChartDataColumn[] = [
     { id: 'time', header: `Time (${timeZone})` },
@@ -497,7 +511,8 @@ function TimeSeriesView({
   })
 
   const margin = { top: 8, right: 12, bottom: 0, left: 0 }
-  const gapsShown = gapRuns.slice(0, GAP_LIST_LIMIT)
+  const gapsListed = listGaps(gapRuns, resolved.length)
+  const gapsShown = gapsListed.slice(0, GAP_LIST_LIMIT)
 
   return (
     <figure
@@ -571,11 +586,11 @@ function TimeSeriesView({
       {gapRuns.length > 0 ? (
         <div className="mt-2 text-xs" data-slot="gaps">
           <p className="font-medium text-foreground-light">
-            Gaps: nothing was sampled, so no line is drawn across them
+            Gaps: no value, so no line is drawn across them
           </p>
           <ul className="mt-1 list-disc space-y-0.5 pl-5 text-foreground-light">
-            {gapsShown.map((run) => {
-              const label = resolved[run.seriesIndex]?.label ?? ''
+            {gapsShown.map(({ run, shared }) => {
+              const label = shared ? 'All series' : (resolved[run.seriesIndex]?.label ?? '')
               return (
                 <li key={`${run.seriesIndex}-${run.fromMs}`}>
                   {/* UntrustedText: the label and the causes are text from the registry and collectors. */}
@@ -584,9 +599,9 @@ function TimeSeriesView({
               )
             })}
           </ul>
-          {gapRuns.length > gapsShown.length ? (
+          {gapsListed.length > gapsShown.length ? (
             <p className="mt-1 text-foreground-lighter">
-              And {gapRuns.length - gapsShown.length} more in the data table.
+              And {gapsListed.length - gapsShown.length} more in the data table.
             </p>
           ) : null}
         </div>

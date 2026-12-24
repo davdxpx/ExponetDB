@@ -4,6 +4,7 @@ import {
   type AccessRole,
   actionDefinition,
   NODE_CAPABILITIES,
+  NODE_PROTOCOL_MAJOR,
   type NodeCapabilityKey,
   type NodeChange,
   type NodeConfigUpdateRequest,
@@ -25,6 +26,8 @@ import {
   type RegistryPolicyContext,
 } from '@exponetdb/registry'
 import type { Keyring } from '@exponetdb/secrets'
+import type { AgentRelease } from './agent-package.ts'
+import { newerVersion } from './agent-version.ts'
 import { NodeError } from './errors.ts'
 import { hbaLockOut } from './hba-lockout.ts'
 import { argsHashOf } from './jobs.ts'
@@ -60,11 +63,17 @@ export interface CapabilityPlanContext {
    * access from them (§9.6).
    */
   readonly egressAddresses?: readonly string[]
+  /** The agent release of this Control Plane's image; `undefined` when it carries none (ADR-0042 §3). */
+  readonly agentRelease?: OfferedAgentRelease
 }
+
+/** Reads the offered release; it fails when one is there and cannot be read. */
+export type OfferedAgentRelease = () => Promise<AgentRelease | undefined>
 
 export type CapabilityKindName =
   | NodePlanKind
   | 'credential.rotate'
+  | 'node.agent.update'
   | 'node.config.update'
   | 'postgres.roles.verifier.set'
 
@@ -75,9 +84,10 @@ export const BASIS: Readonly<Record<CapabilityKindName, NodeCapabilityKey>> = {
   'postgres.config.apply': 'postgres.config.plan@2',
   'postgres.hba.apply': 'postgres.hba.inspect@2',
   'postgres.roles.apply': 'postgres.roles.inspect@2',
-  'postgres.extensions.apply': 'postgres.extensions.inspect@1',
+  'postgres.extensions.apply': 'postgres.extensions.inspect@2',
   'postgres.tls.rotate': 'postgres.tls.inspect@1',
   'credential.rotate': 'postgres.roles.inspect@2',
+  'node.agent.update': 'agent.update.status@1',
   'node.config.update': 'agent.diagnostics@2',
   'postgres.roles.verifier.set': 'postgres.roles.inspect@2',
 }
@@ -85,7 +95,9 @@ export const BASIS: Readonly<Record<CapabilityKindName, NodeCapabilityKey>> = {
 /**
  * The capabilities a kind runs at apply time (each must be accepted by the
  * node). The majors the Wave 5 correction retired (F1) are never run: a node
- * whose agent does not accept the current major cannot be planned for.
+ * whose agent does not accept the current major cannot be planned for. The
+ * same holds for the first major of the extension capabilities, which `@2`
+ * replaces: it states the event triggers of the database.
  */
 export const RUNS: Readonly<Record<CapabilityKindName, readonly NodeCapabilityKey[]>> = {
   'postgres.reload': ['postgres.status@1', 'postgres.reload@2'],
@@ -97,9 +109,10 @@ export const RUNS: Readonly<Record<CapabilityKindName, readonly NodeCapabilityKe
   ],
   'postgres.hba.apply': ['postgres.hba.inspect@2', 'postgres.hba.apply@2'],
   'postgres.roles.apply': ['postgres.roles.inspect@2', 'postgres.roles.apply@2'],
-  'postgres.extensions.apply': ['postgres.extensions.inspect@1', 'postgres.extensions.apply@1'],
+  'postgres.extensions.apply': ['postgres.extensions.inspect@2', 'postgres.extensions.apply@2'],
   'postgres.tls.rotate': ['postgres.tls.inspect@1', 'postgres.tls.plan@1', 'postgres.tls.rotate@1'],
   'credential.rotate': ['postgres.roles.inspect@2', 'postgres.roles.apply@2'],
+  'node.agent.update': ['agent.update.status@1', 'agent.update.start@1', 'agent.update.confirm@1'],
   'node.config.update': ['agent.diagnostics@2', 'config.update@1'],
   'postgres.roles.verifier.set': ['postgres.roles.inspect@2', 'postgres.roles.apply@2'],
 }
@@ -317,6 +330,12 @@ export async function livePolicySubject(
 
 // ----- node.inspect -----
 
+/** Majors no inspection asks for any more, although an agent may still offer them (capabilities.md §1). */
+export const REPLACED_INSPECTIONS: Readonly<Partial<Record<NodeCapabilityKey, NodeCapabilityKey>>> =
+  {
+    'postgres.extensions.inspect@1': 'postgres.extensions.inspect@2',
+  }
+
 /** The tier of a server's clusters as the node rules see it (D-10), production when unknown. */
 async function serverTier(q: Queryable, serverId: string): Promise<'prod' | 'nonprod'> {
   return (await nodePolicySubject(q, { serverId })).tier ?? 'prod'
@@ -332,6 +351,13 @@ export async function planNodeInspection(
 ): Promise<PlanRecord> {
   const now = context.policy.clock.nowMs()
   const capability = request.capability
+  const replacement = REPLACED_INSPECTIONS[capability]
+  if (replacement !== undefined) {
+    throw invalid(
+      '/capability',
+      `Use ${replacement}. An exponetdb CLI that asks for the earlier version needs an update, and so does a node agent without it (docs: node-runbook.md, section 11).`,
+    )
+  }
   const node = await servedNode(tx, { nodeId }, now)
   requireCapabilities(node, [capability])
   if (Object.hasOwn(request.args, 'cluster')) {
@@ -510,6 +536,22 @@ function str(o: JsonValue | undefined, key: string): string | null {
   return typeof v === 'string' ? v : null
 }
 
+/**
+ * The enabled event triggers of the inspected database: none of them runs for
+ * an extension change, so the plan names them. A server that cannot keep them
+ * from running (PostgreSQL 16) is refused while one is enabled; an
+ * observation that does not say so counts as one that cannot.
+ */
+export function unrunEventTriggers(inspected: JsonObject): string[] {
+  const enabled = list(inspected['enabledEventTriggers']).filter(
+    (name): name is string => typeof name === 'string',
+  )
+  if (inspected['eventTriggersHeld'] !== true && enabled.length > 0) {
+    throw new NodeError('EVENT_TRIGGERS_ENABLED', { eventTriggers: enabled })
+  }
+  return enabled
+}
+
 /** Checks a change against its basis observation; returns the plan's analysis. */
 function analyze(kind: NodePlanKind, change: JsonObject, result: JsonObject): JsonObject {
   switch (kind) {
@@ -586,6 +628,7 @@ function analyze(kind: NodePlanKind, change: JsonObject, result: JsonObject): Js
       return { steps: classified }
     }
     case 'postgres.extensions.apply': {
+      const eventTriggers = unrunEventTriggers(result)
       const installed = new Map(
         list(result['installed']).flatMap((e) =>
           isJsonObject(e) && typeof e['name'] === 'string' ? [[e['name'], e]] : [],
@@ -614,7 +657,11 @@ function analyze(kind: NodePlanKind, change: JsonObject, result: JsonObject): Js
         }
         seen.add(name)
       }
-      return { database: change['database'] ?? null, installedBefore: [...installed.values()] }
+      return {
+        database: change['database'] ?? null,
+        installedBefore: [...installed.values()],
+        eventTriggersNotRun: eventTriggers,
+      }
     }
     case 'postgres.tls.rotate':
       return { certificateBefore: result['certificate'] ?? null, ssl: result['ssl'] ?? null }
@@ -1127,6 +1174,85 @@ export async function planNodeConfigUpdate(
       after: [...after].sort(),
       activeJobKey: active,
       gateway: 'unchanged',
+      source: 'control_store',
+    },
+  })
+}
+
+// ----- node.agent.update (§9.10, ADR-0042) -----
+
+/** What an update of a node's agent depends on, as the registry shows it now. */
+export async function agentUpdateBasis(
+  q: Queryable,
+  nodeId: string,
+): Promise<{ readonly agentVersion: string; readonly clusterIds: readonly string[] }> {
+  const { rows } = await q.query(
+    'nodes.plan.agent_update_basis',
+    `SELECT n.agent_version,
+            ARRAY(SELECT c.cluster_id FROM registry.clusters c
+                   WHERE c.server_id = n.server_id AND c.state <> 'retired'
+                   ORDER BY c.cluster_id) AS clusters
+       FROM nodes.nodes n WHERE n.node_id = $1`,
+    [nodeId],
+  )
+  const row = rows[0]
+  if (row === undefined) {
+    throw new NodeError('NOT_FOUND')
+  }
+  return { agentVersion: row.text('agent_version'), clusterIds: row.textArray('clusters') }
+}
+
+/**
+ * `node.agent.update` (ADR-0042 §8): the agent and the root helper of one node
+ * go to the release this Control Plane's image carries. The caller names only
+ * the node; there is no version, file or address to choose.
+ */
+export async function planNodeAgentUpdate(
+  tx: Tx,
+  context: CapabilityPlanContext,
+  actor: RegistryActor,
+  nodeId: string,
+): Promise<PlanRecord> {
+  const node = await servedNode(tx, { nodeId }, context.policy.clock.nowMs())
+  const release = await context.agentRelease?.()
+  if (release === undefined) {
+    throw new NodeError('REGISTRY_CONFLICT', { reason: 'agent_release_missing' })
+  }
+  const { agentVersion, clusterIds } = await agentUpdateBasis(tx, nodeId)
+  if (!newerVersion(release.version, agentVersion)) {
+    throw new NodeError('REGISTRY_CONFLICT', { reason: 'agent_release_not_newer' })
+  }
+  if (!release.protocolMajors.includes(NODE_PROTOCOL_MAJOR)) {
+    throw new NodeError('REGISTRY_CONFLICT', { reason: 'agent_release_incompatible' })
+  }
+  if (!RUNS['node.agent.update'].every((key) => node.capabilities.has(key))) {
+    throw new NodeError('CAPABILITY_UNAVAILABLE', { reason: 'agent_update_by_hand' })
+  }
+  const target = {
+    toVersion: release.version,
+    commit: release.commit,
+    manifestDigest: release.manifestDigest,
+  }
+  return storePlan(tx, context, actor, {
+    kind: 'node.agent.update',
+    tier: await serverTier(tx, node.serverId),
+    subject: { nodeId, serverId: node.serverId },
+    content: {
+      nodeId,
+      serverId: node.serverId,
+      fromVersion: agentVersion,
+      ...target,
+      clusterIds: [...clusterIds],
+    },
+    expectedState: { nodeId, agentVersion, clusterIds: [...clusterIds] },
+    analysis: {
+      fromVersion: agentVersion,
+      ...target,
+      postgres: 'not_touched',
+      confirmWithinMinutes: 15,
+      withoutConfirmation: 'returns_to_the_installed_version',
+      // The worker runs one operation at a time (ADR-0042 §9).
+      otherOperations: 'wait_until_it_ends',
       source: 'control_store',
     },
   })

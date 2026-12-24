@@ -31,6 +31,7 @@ import {
   NodeError,
   nodeState,
   planCredentialRotation,
+  planNodeAgentUpdate,
   planNodeConfigUpdate,
   planNodeDecommission,
   planNodeEnroll,
@@ -110,6 +111,27 @@ export class NodeUseCases {
       idem,
       () => this.#nodeSubject(nodeId),
       (tx, actor) => planNodeConfigUpdate(tx, { policy: plans.policy }, actor, nodeId, request),
+    )
+  }
+
+  /** `node.agent.update`: the agent of one node to the release of this image (control-plane.md §9.10). */
+  planAgentUpdate(caller: CallerLike, nodeId: string, idem?: Idempotency): Promise<PlanView> {
+    const { plans } = this.#services()
+    return this.#h.plan(
+      caller,
+      'node.agent.update.plan',
+      idem,
+      () => this.#nodeSubject(nodeId),
+      (tx, actor) =>
+        planNodeAgentUpdate(
+          tx,
+          {
+            policy: plans.policy,
+            ...(plans.agentRelease === undefined ? {} : { agentRelease: plans.agentRelease }),
+          },
+          actor,
+          nodeId,
+        ),
     )
   }
 

@@ -70,6 +70,19 @@ export interface GridPage {
   readonly loading: boolean
 }
 
+/**
+ * One action of the caller on the active cell, shown beside "Copy cell": the
+ * grid knows which cell is active, the caller knows what can be done with it.
+ * `column` is the index in `columns`; a masked cell and a cell without a value
+ * in its row are never offered.
+ */
+export interface GridCellAction {
+  /** The words on the button: "Filter by this value". */
+  readonly label: string
+  readonly isAvailable: (column: number, value: CellValue) => boolean
+  readonly onSelect: (column: number, value: CellValue) => void
+}
+
 /** The server cut the result at its row or byte cap. */
 export interface GridTruncation {
   /** What was exceeded, in words: "the 5,000 row limit". Untrusted text. */
@@ -122,6 +135,8 @@ export interface DataGridProps {
   page?: GridPage
   /** Makes the column headers sortable (the server orders). */
   sort?: GridSort
+  /** An action on the active cell. */
+  cellAction?: GridCellAction
   /** Export caps. Default `DEFAULT_EXPORT_LIMIT` (10,000 rows, 10 MiB). */
   exportLimit?: ExportLimit
   /** Base name of exported files, without extension. Default `result`. */

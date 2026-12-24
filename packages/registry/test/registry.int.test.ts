@@ -1,7 +1,12 @@
 import { CONTROL_STORE_ROLES, loadBundleSet } from '@exponetdb/control-store'
 import { newId } from '@exponetdb/kernel'
 import { readOperation } from '@exponetdb/operations'
-import { databaseBootstrapStatements, stampTarget, TargetSession } from '@exponetdb/postgres'
+import {
+  databaseBootstrapStatements,
+  stampTarget,
+  TargetError,
+  TargetSession,
+} from '@exponetdb/postgres'
 import {
   FaultProxy,
   rotationServer,
@@ -39,6 +44,7 @@ import {
   STAGED_SLOW_MS,
   stagedCheckDue,
   verifyCredentialLogin,
+  verifyNewCredentials,
   verifyPendingCredentials,
 } from '../src/index.ts'
 import {
@@ -324,6 +330,44 @@ describe('external cluster: register, observer credential, confirmation', () => 
     ).toEqual({ status: 'failed', failureCode: 'role_attributes' })
   })
 
+  it('logs in with a new first password once, however often it looks (operator)', async () => {
+    const logins: string[] = []
+    let reachable = false
+    const deps = {
+      store: h.worker,
+      clock: { nowMs: () => Date.now() },
+      connector: {
+        open: (request: Parameters<Connector['open']>[0]) => {
+          logins.push(request.purpose)
+          if (!reachable) throw new TargetError('TARGET_UNAVAILABLE', 'connect_timeout')
+          return h.workerConnector.open(request)
+        },
+      } as unknown as Connector,
+    }
+    const look = (tried: Set<string>, more = {}) =>
+      verifyNewCredentials({ ...deps, ...more }, tried)
+    const wrong = await submit(h, a, ids.cluster, 'operator', 'not-the-password-0123456789')
+    const answer = (state: string) => [{ credentialId: wrong.credentialId, state }]
+    // Decided by somebody else, or older than a round: not looked at.
+    expect(await look(new Set(), { owned: async () => ({ replaces: null }) })).toEqual([])
+    expect(await look(new Set(), { roundMs: 0 })).toEqual([])
+    expect(logins).toEqual([])
+    // The cluster does not answer: one login, then it waits for the round.
+    const tried = new Set<string>()
+    expect(await look(tried)).toEqual(answer('pending'))
+    expect(await look(tried)).toEqual([])
+    expect(logins).toHaveLength(1)
+    // A refused first password fails for good at its first login.
+    reachable = true
+    expect(await look(new Set())).toEqual(answer('failed'))
+    expect(await look(new Set())).toEqual([])
+    expect(await verifyPendingCredentials(deps)).toEqual([])
+    expect(logins).toHaveLength(2)
+    expect(tried.size).toBe(1)
+    await look(tried)
+    expect(tried.size).toBe(0)
+  })
+
   it('never shows a secret: the credential view has metadata only', async () => {
     const list = await listCredentials(h.worker, ids.cluster)
     for (const c of list) {
@@ -432,6 +476,35 @@ describe('credential rotation on a cluster', () => {
         credentialId: back.credentialId,
         state: 'active',
       })
+    }
+  })
+
+  it('leaves a waiting version to the round: the look for new passwords adds no login for it', async () => {
+    const logins: string[] = []
+    const deps = {
+      store: h.worker,
+      clock: { nowMs: () => Date.now() },
+      connector: {
+        open: (request: Parameters<Connector['open']>[0]) => {
+          logins.push(request.purpose)
+          return h.workerConnector.open(request)
+        },
+      } as unknown as Connector,
+    }
+    const tried = new Set<string>()
+    const staged = await submit(h, a, cluster, 'reader', 'never-set-on-the-cluster-0123456789')
+    try {
+      expect(await verifyNewCredentials(deps, tried)).toEqual([])
+      expect(await verifyNewCredentials(deps, new Set())).toEqual([])
+      expect(logins).toEqual([])
+      expect(await verifyPendingCredentials(deps)).toEqual([
+        { credentialId: staged.credentialId, state: 'pending' },
+      ])
+      expect(await verifyNewCredentials(deps, tried)).toEqual([])
+      expect(logins).toEqual([`credential/${staged.credentialId}`])
+    } finally {
+      await submit(h, a, cluster, 'reader')
+      await verifyCredentials(h)
     }
   })
 

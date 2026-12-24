@@ -13,16 +13,27 @@ import { type MessageKey, t } from '../../lib/i18n/i18n.ts'
 import { classifyFailure } from '../../lib/query/errors.ts'
 import type { AuditChain } from './keys.ts'
 
+type Break = NonNullable<AuditChain['workerVerification']['standingBreaks']>[number]
+
+const standing = (chain: AuditChain): readonly Break[] =>
+  chain.workerVerification.standingBreaks ?? []
+
 /**
  * The chain verification indicator (audit.md §4, `GET /audit-events/chain`):
  * "verified up to sequence N at time T", the failure with its sequence and
  * reason, or "not verified yet" with why. A failed read says the state is not
  * known: it is never shown as intact. The facts below it are the server's
- * (head, scope of the check, the worker's runs, whose results are not kept,
- * and the exporters' progress); none of them is a verdict of its own.
+ * (head, scope of the check, the worker's runs and the exporters' progress);
+ * none of them is a verdict of its own. A break a worker check found stands
+ * until a full check settles it, so a verification of this read that passes
+ * from the latest checkpoint never shows the log as intact beside it.
  */
 export function toVerification(chain: AuditChain): ChainVerification {
   const v = chain.verification
+  const [latest] = [...standing(chain)].sort((a, b) => b.confirmedAt.localeCompare(a.confirmedAt))
+  if (v.status !== 'broken' && latest !== undefined) {
+    return { status: 'broken', checkedAt: latest.confirmedAt }
+  }
   switch (v.status) {
     case 'verified':
       return { status: 'verified', throughSequence: v.throughSeq, verifiedAt: v.verifiedAt }
@@ -84,6 +95,22 @@ export function verificationDetail(chain: AuditChain): string {
       if (v.reason === 'empty_chain') return t('audit.chain.notVerified.empty')
       return t('audit.chain.notVerified.other', { code: v.reason })
   }
+}
+
+function standingReason(found: Break): string {
+  const seq = found.seq
+  if (seq !== null) {
+    if (found.scope === 'chain') {
+      return t('audit.chain.broken', { seq, reason: brokenReason(found.reason) })
+    }
+    if (found.reason === 'checkpoint_mismatch') {
+      return t('audit.chain.copies.checkpoint_mismatch', { seq })
+    }
+    if (found.reason === 'checkpoint_copy_missing') {
+      return t('audit.chain.copies.checkpoint_copy_missing', { seq })
+    }
+  }
+  return brokenReason(found.reason)
 }
 
 type Run = AuditChain['workerVerification']['full']
@@ -200,10 +227,30 @@ export function ChainPanel({
       </div>
       {chain === undefined ? null : (
         <>
+          {standing(chain).map((found) => (
+            <p
+              key={`${found.foundBy}-${found.scope}-${found.reason}-${found.seq}`}
+              className="text-sm text-foreground"
+              data-standing-break={found.scope}
+            >
+              {t(
+                found.foundBy === 'full'
+                  ? 'audit.chain.standing.full'
+                  : 'audit.chain.standing.incremental',
+                { reason: standingReason(found) },
+              )}{' '}
+              <TimestampInfo timestamp={found.foundAt} />
+            </p>
+          ))}
+          {standing(chain).length === 0 ? null : (
+            <p className="text-sm text-foreground-light">{t('audit.chain.standing.until')}</p>
+          )}
           <p className="chain-detail text-sm text-foreground-light">
             {chain.verification.status === 'not_verified'
               ? t('audit.chain.notVerified', { detail: verificationDetail(chain) })
-              : verificationDetail(chain)}
+              : chain.verification.status === 'verified' && standing(chain).length > 0
+                ? t('audit.chain.standing.thisRead', { detail: verificationDetail(chain) })
+                : verificationDetail(chain)}
           </p>
           <KeyValueList items={facts} />
           <p className="text-xs text-foreground-lighter">{t('audit.chain.notPersisted')}</p>

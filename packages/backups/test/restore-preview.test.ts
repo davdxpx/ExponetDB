@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest'
+import type { BackupFact } from '../src/protection.ts'
 import type { CoverageRecord } from '../src/records.ts'
-import { continuityOf, reachOf, windowOf } from '../src/restore-preview.ts'
-import type { SelectableBackup } from '../src/selection.ts'
+import {
+  continuityOf,
+  reachOf,
+  recoverableWindows,
+  refusedSelection,
+  windowOf,
+} from '../src/restore-preview.ts'
+import { type SelectableBackup, selectSource } from '../src/selection.ts'
 
 /** The point a recovery reaches is said only as surely as it was measured (C-30). */
 const REPO = 'bkr_01M60000000000000000000001'
@@ -105,5 +112,78 @@ describe('the times a repository can restore to', () => {
   it('is empty without a measured end', () => {
     expect(windowOf([SECOND], [archive({ maxArchivedAt: null })])).toBeNull()
     expect(windowOf([SECOND], [])).toBeNull()
+  })
+})
+
+describe('what a recovery can reach, from the facts of the protection', () => {
+  const fact = (b: SelectableBackup, over: Partial<BackupFact> = {}): BackupFact => ({
+    repositoryId: b.view.repositoryId,
+    kind: b.view.kind,
+    state: b.view.state,
+    startedAtMs: Date.parse(b.view.startedAt),
+    finishedAtMs: b.view.finishedAt === null ? null : Date.parse(b.view.finishedAt),
+    verification: b.view.verification.state,
+    divergence: b.view.divergence,
+    walStart: b.walStart,
+    postgresMajor: b.view.postgresMajor,
+    beforeTimelineChange: false,
+    ...over,
+  })
+
+  it('is the window of the preview', () => {
+    const windows = recoverableWindows([fact(SECOND), fact(FIRST)], [archive()])
+    expect(windows.get(FIRST.view.repositoryId)).toEqual(windowOf([SECOND, FIRST], [archive()]))
+    expect(windows.size).toBe(1)
+  })
+
+  it('holds only times the plan accepts', () => {
+    // The newest backup before the time has no known WAL start; an older one reaches it.
+    const blind = backup('2026-10-26T02:00:00.000Z', null)
+    const all = [blind, SECOND, FIRST]
+    const window = recoverableWindows(
+      all.map((b) => fact(b)),
+      [archive()],
+    ).get(REPO)
+    expect(window).toBeDefined()
+    for (const at of [window?.from, '2026-10-26T09:00:00.000Z', window?.to]) {
+      const chosen = selectSource(all, [archive()], { kind: 'pitr', atMs: Date.parse(at ?? '') })
+      expect(chosen, at).toMatchObject({ ok: true })
+    }
+  })
+
+  it('never falls back to a backup of another cluster', () => {
+    const blind = { ...backup('2026-10-26T02:00:00.000Z', null), systemIdentifier: '2' }
+    const old = { ...SECOND, systemIdentifier: '1' }
+    const at = Date.parse('2026-10-26T09:00:00.000Z')
+    expect(selectSource([blind, old], [archive()], { kind: 'pitr', atMs: at })).toMatchObject({
+      ok: false,
+    })
+    // A drawn time falls back to the oldest backup its window begins with, never to the blind one.
+    const drawn = selectSource([blind, old], [archive()], { kind: 'pitr_random' }, () => 0.99)
+    expect(drawn).toMatchObject({ ok: true, source: { walContinuous: true } })
+  })
+
+  it('has none without a checked backup of the present history', () => {
+    for (const over of [
+      { verification: 'pending' as const },
+      { beforeTimelineChange: true },
+      { walStart: null },
+    ]) {
+      expect(recoverableWindows([fact(SECOND, over)], [archive()]).size).toBe(0)
+    }
+  })
+
+  it('stands in the refusal of a time outside it, and only there', () => {
+    const refusal = refusedSelection('point_in_time_outside_window', [SECOND, FIRST], [archive()])
+    expect(refusal.details).toEqual({
+      reason: 'point_in_time_outside_window',
+      window: windowOf([SECOND, FIRST], [archive()]),
+    })
+    expect(refusedSelection('point_in_time_outside_window', [], []).details).toMatchObject({
+      window: null,
+    })
+    expect(refusedSelection('backup_not_found', [SECOND], [archive()]).details).toEqual({
+      reason: 'backup_not_found',
+    })
   })
 })

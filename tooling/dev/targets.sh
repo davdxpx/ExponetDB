@@ -17,7 +17,8 @@
 set -euo pipefail
 out="${1:-.exdb-dev-targets}"
 prefix="${EXDB_DEV_TARGET_PREFIX:-exdb-target}"
-base_port="${EXDB_DEV_TARGET_BASE_PORT:-555}"
+# Below 32768: Linux lends the ports above it to outgoing connections, which can hold one of ours.
+base_port="${EXDB_DEV_TARGET_BASE_PORT:-255}"
 declare -A images=(
   [16]="pgvector/pgvector:pg16@sha256:7b822b0aac60967beb1ea5e576b8602c94c300a157d187f385ae3e0da199b90a"
   [17]="pgvector/pgvector:pg17@sha256:ac08538c6f8b9904c33c8224c5e5706dbe760aca29db1d096972b4052c22a75d"

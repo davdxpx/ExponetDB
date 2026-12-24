@@ -160,7 +160,29 @@ segment for all of them, and the node lists every gap inside a timeline, so:
 - Not noticed: somebody deletes the beginning of a timeline from the archive together with
   the first WAL of its oldest checked backup. pgBackRest's check calls such a backup valid
   (seen with 2.50), and there is no segment before the hole to compare with. A drill or a
-  restore from it fails with an error. `wal_continuity_unproven` stays for that reason.
+  restore from it fails with an error.
+
+**[DECIDED]** (2026-12-23) The state separates what is wrong from what nobody has proven yet:
+
+- A proof that is missing makes the cluster `unproven`, never `at_risk`, and never hides:
+  `lock_not_proven`, `subkey_check_missing`, `wal_continuity_unproven`, and a drill that is
+  missing or overdue. The Web App and the CLI list the first three apart, as "not proven yet".
+- Something known to be wrong makes it `at_risk`: `lock_ineffective` (the repository was
+  declared without a lock and no check made since the adoption passed, or a recorded check could delete or overwrite an object), `subkeys_weak` (a recorded
+  check found a weak sub-key or could not be made), an engine below the floor, a gap in the WAL and the others.
+  An unconfirmed offline key stays `at_risk`: without the key no backup can be read.
+- `wal_gap` counts a gap only when it ends after the first WAL segment of a backup in the
+  list, that is when it cuts off something that can be restored. WAL missing from before every
+  backup is needed by none. When the engine did not say where a backup starts, every gap
+  counts.
+- `wal_continuity_unproven` stays while the recovery point rests on the archive. The
+  archive is listed by name, and the check of one backup reads that backup's own WAL only: a
+  damaged segment between two backups passes it (seen with pgBackRest 2.60). **[PLANNED]** A
+  regular check of the whole repository ends this reason.
+- The lock and the sub-keys are checked by a person and recorded
+  ([`adoption.md` §3.2](./adoption.md#32-recording-a-check-made-by-hand)). The proof of a lock
+  ends after 365 days, because its rules can be changed at the provider; a sub-key does not
+  change.
 
 Objectives are per **environment** (production may promise RPO 15 min / RTO
 4 h; staging may promise nothing). V1 recommendation for REOSA production:
@@ -216,6 +238,20 @@ A run is `succeeded` only if **all** hold:
 Verification (`backup.verify@1`, for logical backups `@2`) is separate and scheduled: engine `verify`,
 `pg_verifybackup` where applicable, and the restore drills in
 [`restore.md`](./restore.md). "Backed up" and "verified" are separate fields.
+
+**[DECIDED]** (2026-12-23) A check is told where it was asked for. Beside what the
+last finished check found (`verification`), the backup list carries the newest
+check asked for in the last 30 days, or still open (`latestCheck`): it waits, runs since a time, needs a
+person, passed, found a problem, or ended without an answer (`not_finished`,
+which says nothing about the backup). A run that ended by itself without
+reading the backup is such a check, and still sets `verification` to `failed`
+until a later one passes: what cannot be read does not count as checked. A check
+that never started, or whose run was canceled or lost, leaves `verification` as
+it was. It comes from the operation, so it is there
+after a reload and for a check somebody else started. While a check of a backup
+is open, another request for the same backup starts nothing: the open operation
+is the answer, decided in the server under a lock per backup. MCP leaves
+`latestCheck` out, because its tool list is close to the size limit.
 
 **[DECIDED]** (2026-12-22) A logical backup is verified by reading its whole
 snapshot (`backup.verify@2`): every file the engine lists arrives, every stored

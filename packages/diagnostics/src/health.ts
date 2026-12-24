@@ -498,12 +498,15 @@ async function keepExceptionFindings(
   }
 }
 
-/** Targets the sampler covers: active, suspended and observed ones (ADR-0039) with a placement. */
+/** What the sampler covers of `registry.targets t`: active, suspended and observed ones (ADR-0039). */
+export const SAMPLED_TARGET = `(t.state IN ('active', 'suspended') OR (t.state = 'registered' AND t.mode = 'observed'))`
+
+/** Targets the sampler covers, with a placement. */
 export async function targetsToSample(q: Queryable): Promise<string[]> {
   const { rows } = await q.query(
     'observation.health.targets',
     `SELECT t.target_id FROM registry.targets t
-      WHERE (t.state IN ('active', 'suspended') OR (t.state = 'registered' AND t.mode = 'observed'))
+      WHERE ${SAMPLED_TARGET}
         AND EXISTS (SELECT FROM registry.placements p WHERE p.target_id = t.target_id AND p.valid_to IS NULL)
       ORDER BY t.target_id`,
   )
@@ -569,6 +572,12 @@ function publicProbe(probe: JsonObject): ProbeResult {
   return rest as unknown as ProbeResult
 }
 
+export function healthState(state: string): TargetHealth['state'] {
+  return (HEALTH_STATES as readonly string[]).includes(state)
+    ? (state as TargetHealth['state'])
+    : 'unknown'
+}
+
 function statusFrom(row: Row): StatusRecord {
   const state = row.text('state')
   const conditions = row.json('conditions')
@@ -578,9 +587,7 @@ function statusFrom(row: Row): StatusRecord {
   const usableSlots = storedNumber(probes, 'settings', 'usableSlots')
   return {
     targetId: row.text('target_id'),
-    state: (HEALTH_STATES as readonly string[]).includes(state)
-      ? (state as TargetHealth['state'])
-      : 'unknown',
+    state: healthState(state),
     conditions: Array.isArray(conditions)
       ? (conditions.filter(isJsonObject) as unknown as HealthCondition[])
       : [],
@@ -614,7 +621,9 @@ export const STALE_AFTER_MS = 2 * SAMPLE_INTERVAL_MS
 /** Older than eight intervals: the sampler is lagging and the state is `unknown`. */
 export const LAGGING_AFTER_MS = 8 * SAMPLE_INTERVAL_MS
 
-export function healthSummary(status: StatusRecord | undefined): HealthSummary | null {
+export function healthSummary(
+  status: Pick<StatusRecord, 'state' | 'observedAt' | 'ageMs'> | undefined,
+): HealthSummary | null {
   if (status === undefined) return null
   if (status.ageMs > LAGGING_AFTER_MS) {
     return { state: 'unknown', source: 'cached', observedAt: status.observedAt }

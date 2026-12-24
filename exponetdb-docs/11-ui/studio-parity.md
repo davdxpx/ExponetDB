@@ -73,7 +73,7 @@ State values: **built** (merged in the Wave 8 completion with its tests),
 | Capability | Class | State |
 |---|---|---|
 | List every object of a kind without typing a filter | API gap | built (`GET /targets/{id}/schema/objects`); the diagram still waits for a schema or a filter |
-| Browse a table's rows, read-only (sort, filter, page) | UI gap | built on the query endpoint ([OD-42](../00-product/open-decisions.md#od-42-how-the-read-only-table-browser-reads-rows)); no cancel of a running read yet (the statement timeout ends it) |
+| Browse a table's rows, read-only (sort, filter, page) | UI gap | built on the query endpoint ([OD-42](../00-product/open-decisions.md#od-42-how-the-read-only-table-browser-reads-rows)); a page of its own (`/data`) since 2026-12-23, with cancel of a running read and a filter from a cell |
 | Deep links to an object, copy name and link | UI gap | built |
 | Key tokens on columns, foreign-key jump | UI gap | built ("referenced by" needs a read: open) |
 | Open a definition in the SQL editor, "Query this table" (never run) | UI gap | built |

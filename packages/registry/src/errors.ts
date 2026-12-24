@@ -67,6 +67,7 @@ export type RegistrationRefusal =
   | 'credential_missing'
   | 'lock_unavailable'
   | 'ledger_owner_cannot_create'
+  | 'event_trigger_function_owner'
   | 'stamp_failed'
 
 export function registrationRefused(reason: RegistrationRefusal): RegistryError {
