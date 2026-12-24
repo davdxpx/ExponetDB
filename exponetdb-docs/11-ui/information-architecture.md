@@ -456,7 +456,8 @@ else on this page still holds.
   is a table or a materialized view, so their link narrows the list to the name
   instead of choosing an object. Statistics and proposals can name a table the
   schema snapshot leaves out (one of an extension, or in a schema the project does
-  not manage); the data page then says why a table can be missing. Where the
+  not manage); where the list then finds nothing, or a named object is gone, the
+  data page says why a table can be missing. Where the
   rows may not be read, the page still leads to the structure of the table a
   link named. The links follow the permission only: the data-read setting of a
   database is not readable for everyone, so where it switches reads off, a link

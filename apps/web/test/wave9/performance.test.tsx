@@ -242,6 +242,8 @@ describe('performance: tables and indexes', () => {
     // The answer does not say table or materialized view: the list is narrowed, no object is claimed.
     for (const link of links) {
       expect(link).toHaveAttribute('href', '/t/shop/platform/staging/data?q=orders&schema=public')
+      // The name itself is underlined: a line on the link around it would not show.
+      expect(link.querySelector('[data-untrusted="name"]')).toHaveClass('underline')
     }
   })
 

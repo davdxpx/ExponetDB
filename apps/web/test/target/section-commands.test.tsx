@@ -90,8 +90,13 @@ describe('the commands for the sections of a database', () => {
     const user = userEvent.setup()
     const refused = mountApp('/t/shop/platform/staging', worldWithProject())
     await screen.findByRole('heading', { level: 1 })
+    // The keys work once another section answers to them; only then does "nothing happened" count.
+    await waitFor(async () => {
+      await user.keyboard('ds')
+      expect(refused.router.state.location.pathname).toBe('/t/shop/platform/staging/schema')
+    })
     await user.keyboard('dt')
-    expect(refused.router.state.location.pathname).toBe('/t/shop/platform/staging')
+    expect(refused.router.state.location.pathname).toBe('/t/shop/platform/staging/schema')
     cleanup()
 
     const world = worldWithProject()

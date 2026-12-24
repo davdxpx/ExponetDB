@@ -28,8 +28,15 @@ export function TableLink(props: {
     return <UntrustedName name={props.name} mono maxCodePoints={FULL_NAME_MAX} />
   }
   return (
-    <Link href={props.href} className="underline focus-ring">
-      <UntrustedName name={props.name} mono expandable={false} maxCodePoints={FULL_NAME_MAX} />
+    <Link href={props.href} className="text-primary focus-ring">
+      {/* The name is a box of its own, which takes no underline from the link around it. */}
+      <UntrustedName
+        name={props.name}
+        mono
+        expandable={false}
+        maxCodePoints={FULL_NAME_MAX}
+        className="underline"
+      />
     </Link>
   )
 }
