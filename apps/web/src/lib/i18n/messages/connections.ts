@@ -14,7 +14,7 @@ export const connectionsMessages = {
   'connections.sessions.idle': '{count} idle sessions',
   'connections.row.state': '{state} for {duration}',
   'connections.row.details': 'Details of process {pid}',
-  'connections.row.own': 'Started by ExponetDB',
+  'connections.row.own': 'ExponetDB itself',
   'connections.sessions.truncated': 'Sessions beyond the first {cap}; the counts are lower bounds',
   'connections.sessions.empty': 'The target reported no sessions other than the observer.',
   'connections.sessions.summary': 'Sessions by state',
@@ -46,6 +46,9 @@ export const connectionsMessages = {
   'connections.statement.none': 'No statement reported',
   'connections.statement.label': 'Statement text',
   'connections.statement.truncated': 'The server cut this statement.',
+  'connections.operation.own': 'None named: a session of ExponetDB itself',
+  'connections.operation.claimed':
+    'Not confirmed: the session is named like one of ExponetDB, but its role is none of its login roles',
   'connections.operation.none': 'Not started by ExponetDB',
   // Live reads that cannot be answered.
   'connections.cannotTell.title': 'Cannot tell what the target is doing',

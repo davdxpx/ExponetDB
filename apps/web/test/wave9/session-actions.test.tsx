@@ -19,7 +19,12 @@ function world(): Wave9World {
   w.sessions = [
     session(),
     session({ pid: 202, state: 'idle in transaction', queryStart: null }),
-    session({ pid: 303, exponetdbOperationId: 'op_01M4S9000000000000000000P2' }),
+    session({
+      pid: 303,
+      role: 'exponetdb_migrator',
+      applicationName: 'exponetdb/op_01M4S9000000000000000000P2',
+      exponetdbOperationId: 'op_01M4S9000000000000000000P2',
+    }),
   ]
   return w
 }
@@ -84,8 +89,10 @@ describe('cancel and terminate on Connections', () => {
     mountWave9(PATH, w)
     const root = await panel(303)
     expect(action(root, 'terminate-session')).toHaveTextContent(
-      'This session belongs to an ExponetDB operation.',
+      'This is a session of ExponetDB itself, which it never ends from here.',
     )
+    expect(within(action(root, 'terminate-session')).getByRole('button')).toBeDisabled()
+    expect(within(action(root, 'cancel-query')).getByRole('button')).toBeDisabled()
     cleanup()
     const none = world()
     none.permissions = []
@@ -138,6 +145,18 @@ describe('cancel and terminate on Connections', () => {
     })
   })
 
+  it('takes the notice of a cancel away on request and keeps the focus with the session', async () => {
+    const user = userEvent.setup()
+    mountWave9(PATH, world())
+    const root = await panel()
+    await user.click(within(action(root, 'cancel-query')).getByRole('button'))
+    const dialog = await screen.findByRole('alertdialog')
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel query' }))
+    await user.click(await within(root).findByRole('button', { name: 'Dismiss' }))
+    expect(document.querySelector('[data-started]')).toBeNull()
+    expect(root).toHaveFocus()
+  })
+
   it('gives the focus back to the button that opened the cancel dialog', async () => {
     const user = userEvent.setup()
     mountWave9(PATH, world())
@@ -162,6 +181,10 @@ describe('cancel and terminate on Connections', () => {
     expect(document.querySelector(`[data-started="${OPERATION}"]`)).toHaveTextContent(
       'Cancel requested for PID 101.',
     )
+    const dismiss = screen.getByRole('button', { name: 'Dismiss' })
+    await user.click(dismiss)
+    expect(document.querySelector('[data-started]')).toBeNull()
+    expect(document.body).not.toHaveFocus()
   })
 
   it('has no axe violations', async () => {

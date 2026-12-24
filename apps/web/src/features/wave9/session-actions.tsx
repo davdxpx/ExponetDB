@@ -1,5 +1,5 @@
 import type { Operation } from '@exponetdb/sdk/operations'
-import { Label, Textarea } from '@exponetdb/ui'
+import { Button, Label, Textarea } from '@exponetdb/ui'
 import { ConfirmDialog } from '@exponetdb/ui-patterns'
 import { useQueryClient } from '@tanstack/react-query'
 import {
@@ -15,6 +15,7 @@ import {
 import type { ResponseOf } from '../../lib/api/client.ts'
 import { useApi } from '../../lib/api/context.tsx'
 import { t } from '../../lib/i18n/i18n.ts'
+import { ownership } from '../connections/model.ts'
 import { useGuardedPlan } from '../targets/plan-request.ts'
 import { FormDialog } from './form-dialog.tsx'
 import { ActionButton, SelectField, StartedNotice, useHolds, useInlineOperation } from './parts.tsx'
@@ -42,6 +43,8 @@ interface Actions {
   /** Opens the dialog for the session exactly as the person sees it now. */
   readonly ask: (kind: 'cancel' | 'terminate', session: Session) => void
   readonly started: { readonly session: Session; readonly operation: Operation } | undefined
+  /** Takes the notice away, asked for by its button. */
+  readonly dismiss: (button: HTMLElement) => void
   /** The session whose details are on the page: they carry its notice. */
   readonly setVisible: (key: string | undefined) => void
 }
@@ -95,6 +98,12 @@ export function SessionActionsHost(props: {
         setDialog(kind)
       },
       started,
+      dismiss: (notice) => {
+        // The button goes with its notice: the focus stays with the session, or with the list.
+        const near = notice.closest<HTMLElement>('[data-slot="session-actions"]') ?? list.current
+        near?.focus({ preventScroll: true })
+        setStarted(undefined)
+      },
       setVisible,
     }),
     [started],
@@ -102,7 +111,7 @@ export function SessionActionsHost(props: {
   return (
     <ActionsContext.Provider value={actions}>
       {started === undefined || keyOf(started.session) === visible ? null : (
-        <CancelNotice started={started} />
+        <CancelNotice started={started} onDismiss={actions.dismiss} />
       )}
       <div ref={list} tabIndex={-1} className="flex flex-col gap-3 outline-hidden">
         {props.children}
@@ -182,41 +191,51 @@ export function SessionActionsHost(props: {
   )
 }
 
-function CancelNotice({
-  started,
-}: {
+function CancelNotice(props: {
   readonly started: NonNullable<Actions['started']>
+  readonly onDismiss: Actions['dismiss']
 }): ReactNode {
+  const { session, operation } = props.started
   return (
-    <StartedNotice
-      key={started.operation.id}
-      operation={started.operation}
-      message={t('wave9.session.cancelStarted', { pid: started.session.pid })}
-    />
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+      <StartedNotice
+        key={operation.id}
+        operation={operation}
+        message={t('wave9.session.cancelStarted', { pid: session.pid })}
+      />
+      <Button
+        type="button"
+        variant="text"
+        size="tiny"
+        onClick={(event) => props.onDismiss(event.currentTarget)}
+      >
+        {t('wave9.session.dismiss')}
+      </Button>
+    </div>
   )
 }
 
 /**
  * Cancel and terminate for one session, in the details of its row, inside a
- * `SessionActionsHost`. ExponetDB's own sessions, replication and backup
- * sessions are refused by the server; the page offers neither action for a
- * session ExponetDB marks as its own. Both need `connections.operate`.
+ * `SessionActionsHost`. ExponetDB's own sessions, those named like them,
+ * replication, backup and superuser sessions are refused by the server; the
+ * page offers neither action where the role or the name tells. Both need `connections.operate`.
  */
 export function SessionActions({ session }: { readonly session: Session }): ReactNode {
   const holds = useHolds()
   const actions = useContext(ActionsContext)
   if (actions === undefined) throw new Error('SessionActions needs a SessionActionsHost')
-  const { ask, started, setVisible } = actions
+  const { ask, started, dismiss, setVisible } = actions
   const key = keyOf(session)
   useEffect(() => {
     setVisible(key)
     return () => setVisible(undefined)
   }, [key, setVisible])
-  const own = session.exponetdbOperationId !== null
+  const owner = ownership(session)
   const refused = holds('connections.operate')
-    ? own
-      ? t('wave9.session.own')
-      : undefined
+    ? owner === 'other'
+      ? undefined
+      : t(owner === 'own' ? 'wave9.session.own' : 'wave9.session.claimed')
     : t('wave9.action.notPermitted', { permission: 'connections.operate' })
   const noQuery =
     session.state !== 'active' || session.queryStart === null
@@ -225,7 +244,8 @@ export function SessionActions({ session }: { readonly session: Session }): Reac
   return (
     <section
       aria-label={t('wave9.session.title')}
-      className="flex flex-col gap-2"
+      tabIndex={-1}
+      className="flex flex-col gap-2 outline-hidden"
       data-slot="session-actions"
     >
       <div className="flex flex-wrap items-start gap-4">
@@ -244,7 +264,7 @@ export function SessionActions({ session }: { readonly session: Session }): Reac
         />
       </div>
       {started === undefined || keyOf(started.session) !== key ? null : (
-        <CancelNotice started={started} />
+        <CancelNotice started={started} onDismiss={dismiss} />
       )}
     </section>
   )
