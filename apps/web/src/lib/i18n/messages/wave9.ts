@@ -271,14 +271,7 @@ export const wave9Messages = {
   'wave9.fact.stale': '(out of date)',
 
   // ----- session actions (Connections) -----
-  'wave9.session.title': 'Cancel or terminate a session',
-  'wave9.session.description':
-    "Pick a session of the list above by its process ID. ExponetDB's own, replication and backup sessions are refused.",
-  'wave9.session.none': 'No session is listed, so there is nothing to cancel or terminate.',
-  'wave9.session.pick': 'Session',
-  'wave9.session.option': 'PID {pid} ({state})',
-  'wave9.session.otherState': 'Other state',
-  'wave9.session.picked': 'PID {pid}, {state}, role and application:',
+  'wave9.session.title': 'Cancel or terminate this session',
   'wave9.session.cancel': 'Cancel query',
   'wave9.session.terminate': 'Terminate session',
   'wave9.session.noQuery': 'This session runs no query right now.',
@@ -287,7 +280,7 @@ export const wave9Messages = {
   'wave9.session.cancel.body':
     'Cancels the running query only while it is the same query you saw. The session stays open.',
   'wave9.session.cancel.action': 'Cancel query',
-  'wave9.session.cancelStarted': 'Cancel requested.',
+  'wave9.session.cancelStarted': 'Cancel requested for PID {pid}.',
   'wave9.session.terminate.title': 'Terminate PID {pid}',
   'wave9.session.terminate.body':
     'Creates a plan that ends the session when it is applied, if the condition still holds then. Its open transaction is rolled back.',

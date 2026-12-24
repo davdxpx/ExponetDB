@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom/vitest'
-import { cleanup, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { axeViolations } from '../../../../packages/ui/test/support/axe.ts'
@@ -24,12 +24,15 @@ function world(): Wave9World {
   return w
 }
 
-const panel = () =>
-  waitFor(() => {
-    const found = document.querySelector('section[data-slot="session-actions"]')
-    if (found === null) throw new Error('none')
-    return found as HTMLElement
-  })
+/** Opens the row of a process: the actions on it are in its details. */
+async function panel(pid = 101): Promise<HTMLElement> {
+  await userEvent.click(
+    await screen.findByRole('button', { name: new RegExp(`, Details of process ${pid}$`) }),
+  )
+  return document.querySelector(
+    `li[data-pid="${pid}"] section[data-slot="session-actions"]`,
+  ) as HTMLElement
+}
 
 function action(root: HTMLElement, name: string): HTMLElement {
   return root.querySelector(`[data-action="${name}"]`) as HTMLElement
@@ -59,8 +62,7 @@ describe('cancel and terminate on Connections', () => {
     const user = userEvent.setup()
     const w = world()
     const { router } = mountWave9(PATH, w)
-    const root = await panel()
-    await user.selectOptions(within(root).getByLabelText('Session'), '202')
+    const root = await panel(202)
     // An idle session runs no query, so there is nothing to cancel.
     expect(within(action(root, 'cancel-query')).getByRole('button')).toBeDisabled()
     expect(action(root, 'cancel-query')).toHaveTextContent('This session runs no query right now.')
@@ -78,11 +80,9 @@ describe('cancel and terminate on Connections', () => {
   })
 
   it("offers neither action for ExponetDB's own session, nor without the permission", async () => {
-    const user = userEvent.setup()
     const w = world()
     mountWave9(PATH, w)
-    const root = await panel()
-    await user.selectOptions(within(root).getByLabelText('Session'), '303')
+    const root = await panel(303)
     expect(action(root, 'terminate-session')).toHaveTextContent(
       'This session belongs to an ExponetDB operation.',
     )
@@ -93,6 +93,75 @@ describe('cancel and terminate on Connections', () => {
     const other = await panel()
     expect(within(action(other, 'terminate-session')).getByRole('button')).toBeDisabled()
     expect(action(other, 'terminate-session')).toHaveTextContent('(connections.operate)')
+  })
+
+  it('keeps an open dialog, what was typed and its session while the list reads on', async () => {
+    const user = userEvent.setup()
+    const w = world()
+    mountWave9(PATH, w)
+    const root = await panel(202)
+    await user.click(within(action(root, 'terminate-session')).getByRole('button'))
+    const dialog = await screen.findByRole('dialog', { name: 'Terminate PID 202' })
+    await user.type(within(dialog).getByRole('textbox'), 'holds the orders table')
+    // The process number is used again by another session before the plan is asked for.
+    w.sessions = [session({ pid: 202, backendStart: '2026-10-13T09:00:00.000Z' })]
+    // The page behind the dialog reads again, as it does every 15 s.
+    fireEvent.click(screen.getByText('Refresh'))
+    await waitFor(() => expect(root).not.toBeInTheDocument())
+    await user.click(within(dialog).getByRole('button', { name: 'Create plan' }))
+    await waitFor(() => expect(w.sent).toHaveLength(1))
+    expect(w.sent[0]?.body).toEqual({
+      backendStart: '2026-10-13T08:00:00.000Z',
+      condition: 'idle_in_transaction',
+      reason: 'holds the orders table',
+    })
+  })
+
+  it('cancels the query the person saw, not the one that runs by then', async () => {
+    const user = userEvent.setup()
+    const w = world()
+    mountWave9(PATH, w)
+    const root = await panel()
+    await user.click(within(action(root, 'cancel-query')).getByRole('button'))
+    const dialog = await screen.findByRole('alertdialog')
+    // The first query ends and the session goes idle: it leaves the row's action behind.
+    w.sessions = [session({ state: 'idle', queryStart: null })]
+    fireEvent.click(screen.getByText('Refresh'))
+    await waitFor(() =>
+      expect(action(root, 'cancel-query')).toHaveTextContent('This session runs no query'),
+    )
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel query' }))
+    await waitFor(() => expect(w.sent).toHaveLength(1))
+    expect(w.sent[0]?.body).toEqual({
+      backendStart: '2026-10-13T08:00:00.000Z',
+      queryStart: '2026-10-13T08:10:00.000Z',
+    })
+  })
+
+  it('gives the focus back to the button that opened the cancel dialog', async () => {
+    const user = userEvent.setup()
+    mountWave9(PATH, world())
+    const root = await panel()
+    const button = within(action(root, 'cancel-query')).getByRole('button')
+    await user.click(button)
+    await screen.findByRole('alertdialog')
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(button).toHaveFocus())
+  })
+
+  it('still says that a cancel started when the session has left the filter', async () => {
+    const user = userEvent.setup()
+    const w = world()
+    mountWave9(`${PATH}?state=active`, w)
+    const root = await panel()
+    await user.click(within(action(root, 'cancel-query')).getByRole('button'))
+    const dialog = await screen.findByRole('alertdialog')
+    w.sessions = [session({ state: 'idle', queryStart: null })]
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel query' }))
+    await waitFor(() => expect(root).not.toBeInTheDocument())
+    expect(document.querySelector(`[data-started="${OPERATION}"]`)).toHaveTextContent(
+      'Cancel requested for PID 101.',
+    )
   })
 
   it('has no axe violations', async () => {
