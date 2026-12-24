@@ -664,7 +664,10 @@ changes anything on a host.
   identifier is checked by the node agent with each question.
   One false `no` is left: a slot dropped and made again under the same name between two answers; ask
   the primary and then the standby again.
-  Not proven by it: a copied server that writes on and has a slot of the same name looks the same
+  Not proven by it: that both have the same data. A standby can read on from a primary that was put back to an
+  earlier state, without a lag, and keep rows the primary never had
+  ([ADR-0043 §7](../01-architecture/adr/0043-second-server-and-switchover.md#7-creating-checking-and-rebuilding-a-standby)).
+  Nor that it is this server: a copied server that writes on and has a slot of the same name looks the same
   until a standby's position is beyond the primary's. Slots that ExponetDB creates never share a name.
   `lowerSettings` names the settings of ADR-0043 §7 that are lower than on the primary. "Check now"
   asks the primary first. The comparison is shown to a caller who may read both servers.

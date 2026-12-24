@@ -403,12 +403,10 @@ heard of the takeover, is [OD-103](../../00-product/open-decisions.md#od-103-an-
   primary was put back to an earlier state, for example from a snapshot of its machine.
 - **[OPEN]** A primary that was put back on the same timeline and has written past the standby's position
   since is not recognized: positions say how much was written, not what. The plan says that it is not checked.
-  Comparing the WAL itself would tell: a checksum over the bytes from the standby's last checkpoint
-  record to its end, on both servers. A history that parted before that record has another one, because it
-  carries its own time and transaction counters; one that parted later differs in the bytes after it.
-  The primary does not surely keep these bytes: the slot holds WAL only from what the standby confirmed,
-  which is close to its end. The stop would have to compare them after the server is down and before the
-  slot is dropped, and bytes that are gone would mean "not known". No capability does that yet.
+  Comparing the WAL does not tell either: a standby that connects again fetches its current segment from
+  the start and overwrites its own bytes, so both servers can hold the same WAL while the standby still
+  has rows the primary never had. It takes evidence that is put back together with the data directory.
+  No capability does that yet.
 - A stop whose slot could not be dropped, or an erasure that left a directory, changes no record: the
   server stays a member, and a second plan finishes it. When the node of the standby's server was
   revoked or decommissioned, a stop drops the slot and locks the role alone. Its plan says that nobody
@@ -452,6 +450,9 @@ heard of the takeover, is [OD-103](../../00-product/open-decisions.md#od-103-an-
   the primary). **[DECIDED]** (2026-12-24) The comparison uses the last answers of both
   servers and nothing else ([`registry.md` §4.6](../../02-control-plane/registry.md#46-the-members-of-a-cluster),
   "Side by side"). It is a statement about the time of those answers.
+  It says from which server the standby reads, not that both have the same data: following without a
+  lag does not prove that when the primary was put back to an earlier state. The standby can read on
+  there unnoticed and keep rows the primary never had.
 
 "Follows" is reported only when the server streams from the new primary, on
 its timeline and through its slot, over a connection made by this very step that
