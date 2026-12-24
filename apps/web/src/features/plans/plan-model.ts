@@ -22,6 +22,7 @@ import type {
 } from '@exponetdb/ui-data'
 import type { PlanClass, PlanConfirmFacts } from '@exponetdb/ui-patterns'
 import { type MessageKey, t } from '../../lib/i18n/i18n.ts'
+import { nounPhrase } from '../target/phrases.ts'
 import { reviewModel } from './review-model.ts'
 
 /**
@@ -369,8 +370,16 @@ export function requirementsOf(plan: PlanView): readonly PolicyRequirementView[]
   })
 }
 
-export function rulesOf(plan: PlanView): readonly PolicyRuleView[] | null {
-  if (plan.policyRules === undefined) return null
+/**
+ * The rules that apply to the plan. A plan read carries them whole for some kinds only; for the
+ * others the server names their ids with what applying will require, and nothing else is known.
+ */
+export function rulesOf(plan: PlanSource): readonly PolicyRuleView[] | null {
+  if (plan.policyRules === undefined) {
+    const ids = plan.confirmation?.ruleIds
+    if (ids === undefined || ids.length === 0) return null
+    return ids.map((id) => ({ id, severity: null, result: null, message: null }))
+  }
   return plan.policyRules.map((rule) => ({
     id: rule.id,
     severity: rule.severity,
@@ -435,9 +444,36 @@ function confirmClassOf(value: string): PlanClass {
   return value === 'low' || value === 'standard' || value === 'critical' ? value : 'high'
 }
 
-/** What a person types to confirm a plan of class `high` or `critical`: the target path, else the subject id. */
-export function subjectTextOf(plan: PlanView): string {
-  return plan.subject.targetPath ?? plan.subject.clusterId ?? plan.subject.nodeId ?? plan.id
+/** What a plan is about, for a person: the subject as the server names it, else its path or id. */
+export function subjectTextOf(plan: PlanSource): string {
+  return plan.confirmation?.subject.label ?? fallbackSubjectOf(plan).text
+}
+
+/** The subject of a plan whose server names none: an id, called what it is, never a target path. */
+function fallbackSubjectOf(
+  plan: PlanView,
+): { readonly text: string } & Pick<PlanConfirmFacts, 'subjectLabel' | 'typedName'> {
+  const { targetPath, clusterId, nodeId } = plan.subject
+  if (targetPath !== null) return { text: targetPath }
+  if (clusterId !== null) {
+    return {
+      text: clusterId,
+      subjectLabel: t('plans.subject.cluster'),
+      typedName: nounPhrase('plans.typed.clusterId'),
+    }
+  }
+  if (nodeId !== null) {
+    return {
+      text: nodeId,
+      subjectLabel: t('plans.subject.node'),
+      typedName: nounPhrase('plans.typed.nodeId'),
+    }
+  }
+  return {
+    text: plan.id,
+    subjectLabel: t('plans.subject.plan'),
+    typedName: nounPhrase('plans.typed.planId'),
+  }
 }
 
 /**
@@ -451,7 +487,8 @@ export function confirmFactsOf(plan: PlanView | PlanRead): PlanConfirmFacts {
   // The server names the real subject (maturation UXT findings): a person, a server or the
   // installation is never called a target, and a plan id is never what a person types.
   const named = 'confirmation' in plan ? plan.confirmation?.subject : undefined
-  const subject = named?.label ?? subjectTextOf(plan)
+  const { text, ...fallback } = fallbackSubjectOf(plan)
+  const subject = named?.label ?? text
   return {
     planHash: plan.planHash,
     tier:
@@ -466,7 +503,7 @@ export function confirmFactsOf(plan: PlanView | PlanRead): PlanConfirmFacts {
     targetPath: subject,
     ...(planClass === 'critical' ? { effect: `${plan.kind} ${subject}` } : {}),
     ...(named === undefined
-      ? {}
+      ? fallback
       : {
           subjectLabel: t(SUBJECT_LABEL_KEYS[named.kind]),
           typedName: named.typedName,

@@ -13,7 +13,7 @@ export const planDecisionMessages = {
     'Its operation was canceled before it ran; nothing waits for these requirements any more.',
   'plans.check.policy.deny': 'Denied by the policy. This plan cannot be applied.',
   'plans.check.policy.unknown': 'The policy decision is not known.',
-  'plans.check.policy.rules': 'Rules that did not pass',
+  'plans.check.policy.rules': 'Rules that apply here',
   'plans.check.policy.requirements': 'Requirements',
   'plans.check.approvals': 'Approvals',
   'plans.check.approvals.none': 'No approval needed.',

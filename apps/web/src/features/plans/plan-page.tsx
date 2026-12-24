@@ -97,7 +97,7 @@ import { canOfferWithdraw, WithdrawAction } from './withdraw-action.tsx'
  * 2. The production frame with one sentence (a plan whose tier is not exactly
  *    `nonprod` is production, failing closed; a plan without a tier says so).
  * 3. "Before it can run" (`.review .computed`): the policy decision with the
- *    rules that did not pass, the approvals with the agent note, the
+ *    rules that apply, the approvals with the agent note, the
  *    decisions and the self-approval acknowledgement, the staging evidence of
  *    a production migration, the expiry, and the operation's apply and
  *    verification outcomes as separate rows.
@@ -178,8 +178,19 @@ function ValidPlanPage({ planId }: { readonly planId: string }): ReactNode {
     queueReadable.state !== 'loading' &&
     queueReadable.state !== 'failed'
   ) {
-    // The queue's review carries the full plan view, the client's name and the stored files.
-    readable = { ...queueReadable, value: { plan: item.review.plan, item, queueFailed: false } }
+    // The queue's review carries the full plan view, the client's name and the stored files. What
+    // applying requires, and the subject by its name, is only in the read of the same plan.
+    const reviewed = item.review.plan
+    const read = readableValue(planReadable)
+    const confirmation = read?.planHash === reviewed.planHash ? read.confirmation : undefined
+    readable = {
+      ...queueReadable,
+      value: {
+        plan: confirmation === undefined ? reviewed : { ...reviewed, confirmation },
+        item,
+        queueFailed: false,
+      },
+    }
   } else if (queueReadable.state === 'loading' || planReadable.state === 'loading') {
     readable = { state: 'loading' }
   } else if (planReadable.state === 'failed') {

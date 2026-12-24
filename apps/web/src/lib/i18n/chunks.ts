@@ -22,6 +22,7 @@ export const CHUNK_NAMES = [
   'performance',
   'backups',
   'approvals',
+  'policy-rules',
 ] as const
 export type ChunkName = (typeof CHUNK_NAMES)[number]
 
@@ -92,6 +93,8 @@ export const CHUNK_PARTS: Readonly<Record<ChunkName, readonly string[]>> = {
   backups: ['targetBackups', 'repositoryLifecycle'],
   // What a person reads and does to decide about a plan.
   approvals: ['planDecision'],
+  // The policy rules in plain words, on the page of a plan.
+  'policy-rules': ['policyRules'],
 }
 
 type ChunkModule = { readonly messages: Readonly<Record<string, string>> }
@@ -109,6 +112,7 @@ export const CHUNK_LOADERS: Readonly<Record<ChunkName, () => Promise<ChunkModule
   performance: () => import('./chunks/catalog-performance.ts'),
   backups: () => import('./chunks/catalog-backups.ts'),
   approvals: () => import('./chunks/catalog-approvals.ts'),
+  'policy-rules': () => import('./chunks/catalog-policy-rules.ts'),
 }
 
 /** The pages that work without a session: no shell, only the sign-in and enrollment words. */
@@ -170,6 +174,7 @@ export function chunksForPath(pathname: string): readonly ChunkName[] {
     chunks.add('break-glass')
   }
   if (anyUnder(path, ['/approvals', '/changes'])) chunks.add('approvals')
+  if (under(path, '/changes/plans')) chunks.add('policy-rules')
   if (PERFORMANCE.test(path)) chunks.add('performance')
   if (BACKUPS.test(path)) chunks.add('backups')
   return [...chunks]

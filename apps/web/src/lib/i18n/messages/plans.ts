@@ -131,6 +131,7 @@ export const plansMessages = {
   'plans.subject.target': 'Target',
   'plans.subject.cluster': 'Cluster',
   'plans.subject.node': 'Node',
+  'plans.subject.plan': 'Plan',
   'plans.subject.server': 'Server',
   'plans.subject.person': 'Person',
   'plans.subject.policyRule': 'Policy rule',
@@ -141,6 +142,9 @@ export const plansMessages = {
   'plans.summary.title': 'What happens',
   'plans.needs.title': 'Before you start',
   // "What changes" and the details.
+  'plans.typed.clusterId': 'The cluster id',
+  'plans.typed.nodeId': 'The node id',
+  'plans.typed.planId': 'The plan id',
   'plans.changes.title': 'What changes',
   'plans.details.title': 'Technical details',
   'plans.release.hint': 'You approved this plan; it can be applied from {time}.',

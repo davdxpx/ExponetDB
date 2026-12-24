@@ -321,7 +321,7 @@ function ReadinessChecklist(): ReactNode {
           line: 'Allowed once approved.',
           children: (
             <PolicyRuleList
-              aria-label="Rules that did not pass"
+              aria-label="Rules that apply here"
               rules={[
                 {
                   id: 'prod.destructive.requires-approval',
@@ -536,7 +536,7 @@ export const demos: readonly DemoDefinition[] = [
   },
   {
     id: 'ui-data/policy-decision/require',
-    title: 'Policy decision with requirements, and the rule that did not pass with what to do',
+    title: 'Policy decision with requirements, and the rule behind them with what to do',
     render: () => (
       <PolicyDecisionBlock
         decision="require"

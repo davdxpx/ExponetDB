@@ -39,6 +39,7 @@ import { planDecisionMessages } from './messages/plan-decision.ts'
 import { planLineageMessages } from './messages/plan-lineage.ts'
 import { planLintMessages } from './messages/plan-lint.ts'
 import { plansMessages } from './messages/plans.ts'
+import { policyRuleMessages } from './messages/policy-rules.ts'
 import { projectRolesMessages } from './messages/project-roles.ts'
 import { projectsMessages } from './messages/projects.ts'
 import { refusalMessages } from './messages/refusals.ts'
@@ -114,6 +115,7 @@ export const CATALOG_PARTS = {
   planDecision: planDecisionMessages,
   planLineage: planLineageMessages,
   planLint: planLintMessages,
+  policyRules: policyRuleMessages,
   refusals: refusalMessages,
   repositoryLifecycle: repositoryLifecycleMessages,
   sessionEnded: sessionEndedMessages,
@@ -169,6 +171,7 @@ export const en = {
   ...planDecisionMessages,
   ...planLineageMessages,
   ...planLintMessages,
+  ...policyRuleMessages,
   ...refusalMessages,
   ...repositoryLifecycleMessages,
   ...sessionEndedMessages,

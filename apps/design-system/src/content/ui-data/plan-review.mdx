@@ -78,7 +78,7 @@ decides nothing.
 | `failed` | warning | The read behind the row failed. A failed read is never shown as passed or as empty. |
 | `neutral` | dot | It happened without a verdict: applied, before its verification. Applied is never a passed row. |
 
-The plan page's rows are the policy decision (with the rules that did not pass, only when there are any), the approvals
+The plan page's rows are the policy decision (with the rules that apply in plain words, only when there are any), the approvals
 (with the agent note, the decisions so far, whether the person may decide and the self-approval acknowledgement), the
 staging evidence of a production migration, the expiry, and once an operation applies the plan its apply and verification
 outcomes as two rows (`applyVerifyChecks`) with a link to the operation.
@@ -92,7 +92,7 @@ outcomes as two rows (`applyVerifyChecks`) with a link to the operation.
 `PlanDetailsList` lists the record of the plan in a closed disclosure at the bottom of the page: the plan id and the full
 plan hash, each with a copy button, the kind, the class with its meaning, the ids of the subject, the tier in words, the
 statement classes, who created it and through which interface, the client with its own name marked "name not verified",
-the exact times, the operation, the requirements, the rules that did not pass, the bound schema fingerprint and the newest
+the exact times, the operation, the requirements, the ids of the rules that apply, the bound schema fingerprint and the newest
 backup. A fact that does not apply to the plan's kind is **left out** (leave its prop out): statement classes, the schema
 state and the backup belong to migrations, the client to a plan made through one. "Not known" stays only where a fact
 applies and could not be established (`null`).

@@ -71,7 +71,7 @@ export interface PlanDetailsListProps {
   readonly operationId?: string | null
   /** `PlanView.requirements`; shown only when there are any. */
   readonly requirements?: readonly PolicyRequirementView[]
-  /** `PlanView.policyRules`: the rules that did not pass; leave it out when the read had none. */
+  /** `PlanView.policyRules`: the rules that apply; leave it out when the read had none. */
   readonly rules?: readonly PolicyRuleView[] | null
   /** The schema fingerprint a migration plan binds; leave it out for other plans. */
   readonly schemaFingerprint?: string | null
@@ -97,7 +97,7 @@ function present(value: string | null | undefined): value is string {
  * The technical details of a plan as one list: ids and the plan hash (each
  * with a copy button), kind, class with its meaning, the subject's ids and
  * tier, statement classes, creator and client, exact times, the operation,
- * the requirements and the rules that did not pass, the bound schema
+ * the requirements and the rules that apply, the bound schema
  * fingerprint. A fact that does not apply to the plan is left out; "not
  * known" is shown only where a fact applies and the page could not establish
  * it. Every foreign string is rendered as marked text.
@@ -226,7 +226,7 @@ export function PlanDetailsList({
   if (rules !== undefined) {
     items.push({
       id: 'rules',
-      label: 'Rules that did not pass',
+      label: 'Rules that apply',
       value:
         rules === null ? (
           <NotKnown />

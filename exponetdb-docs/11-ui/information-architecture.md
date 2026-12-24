@@ -1024,7 +1024,7 @@ in `apps/web/src/features/plans/` (`plan-page.tsx`, `plan-heading.tsx`,
    ([`design-system.md` §4](./design-system.md#4-rules)).
 3. **Before it can run** (one checklist card): the policy decision (allowed,
    allowed once approved or once its listed requirements are met, denied; the
-   rules that did not pass only when there are any), the approvals ("1 of 2
+   rules that apply, in plain words, only when there are any), the approvals ("1 of 2
    approvals given" or "No approval needed", the agent note, the decisions so
    far, whether the person may decide, the self-approval acknowledgement), the
    staging evidence of a production migration, the expiry, and once an
@@ -1044,7 +1044,7 @@ in `apps/web/src/features/plans/` (`plan-page.tsx`, `plan-heading.tsx`,
    buttons, kind, class with its meaning, the subject's IDs, the tier in words,
    statement classes, creator ID and interface, the client with its own name
    marked *name not verified*, exact times, the operation ID, requirements,
-   rules that did not pass, the bound schema fingerprint and the newest backup.
+   ids of the rules that apply, the bound schema fingerprint and the newest backup.
    A fact that does not apply to the plan's kind is left out (statement classes,
    schema state and backup belong to migrations, the client to a plan made
    through one); "not known" stays only where a fact applies and could not be
