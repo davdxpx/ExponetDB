@@ -75,7 +75,13 @@ agent is compromised" from meaning "root":
    socket activation the helper creates the socket only in a directory of
    root's that no one else can write (Phase 4 review). Requests are served
    one at a time; one waits at most 30 s for the one before it, so an effect
-   never happens long after its caller gave up.
+   never happens long after its caller gave up. For the same reason the helper
+   looks whether the agent still holds its end of the connection before it
+   checks a request, and again right before an effect is recorded: a request can
+   lie on the socket until systemd starts the helper. An effect that began is
+   carried to its end, whether the agent is still there or not; so is the restore
+   of `pg_hba.conf` after a write whose rules the agent rejected. A connection
+   closed without a request is how the agent learns that the helper runs.
 2. **Caller**: `SO_PEERCRED` must name the agent user's uid (`agentUser` in
    the root-owned operator configuration); any other uid, root included, is
    refused before the request is read.
@@ -313,6 +319,24 @@ directory belong to root and no one else can write them.
 3. On disconnect: exponential backoff with jitter (1 s → 60 s), buffering of
    heartbeat summaries (last 24 h, downsampled) and of job results until
    delivered.
+4. On a stop (SIGTERM: an operator, an update, a restart of the host) the agent
+   claims nothing more. A running job that has not reached its effect step ends
+   at once and can no longer reach it. One that has gets up to 20 s to end,
+   because a change cut off halfway leaves, for example, a setting in the file
+   that PostgreSQL never loaded. If a change of `pg_hba.conf` is cut off after 20 s,
+   it gets 3 s more to put the previous file back and have PostgreSQL load it, so
+   that the file and the rules in effect stay alike; if that fails too, the error
+   says so.
+   Whether the root helper has done its part does not matter, a begun effect step
+   counts as begun. Then the agent tries once,
+   for at most 5 s, to deliver the statement; if that fails, the next start
+   sends the stored one. All limits together stay below the unit's
+   `TimeoutStopSec` of 30 s. The unit is ordered after the service of its helper,
+   so when both are stopped the helper goes last. For the same reason systemd
+   does not start a helper while the agent is being stopped: the agent makes sure
+   that the helper runs before it begins a change that needs it. If the helper
+   dies after that, during a stop, the change does not happen (§2, item 1). A longer
+   job (a restart of PostgreSQL) is stated as not finished, and the Control Plane finds out what the host shows.
 
 Why pull instead of the control plane connecting to the agent: no listening port
 on database hosts, NAT and firewall friendliness, and the agent controls when it

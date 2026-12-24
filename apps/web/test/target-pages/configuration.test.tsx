@@ -189,13 +189,13 @@ describe('the configuration page', () => {
       '/settings/policies',
     )
     const roles = await section("ExponetDB's credentials on this cluster")
-    const table = await within(roles).findByRole('table', {
+    const table = await within(roles).findByRole('list', {
       name: 'Roles of the cluster of this target',
     })
     expect(within(table).getByText('exdb_reader')).toBeInTheDocument()
     const postgres = await section('PostgreSQL settings')
     expect(
-      await within(postgres).findByRole('table', { name: 'PostgreSQL settings of this database' }),
+      await within(postgres).findByRole('list', { name: 'PostgreSQL settings of this database' }),
     ).toBeInTheDocument()
   })
 
@@ -203,18 +203,17 @@ describe('the configuration page', () => {
     const user = userEvent.setup()
     mountOps(PAGE, world())
     const postgres = await section('PostgreSQL settings')
-    await within(postgres).findByRole('table', { name: 'PostgreSQL settings of this database' })
+    await within(postgres).findByRole('list', { name: 'PostgreSQL settings of this database' })
     // Changed from the default only, by default: work_mem, shared_buffers, primary_conninfo.
     expect(postgres.querySelector('[data-setting="work_mem"]')).toHaveTextContent('8 MB (8192 kB)')
     // Units are readable, with the raw value beside them (UXT-2 round 2 F-N9).
     expect(postgres.querySelector('[data-setting="shared_buffers"]')).toHaveTextContent(
       '128 MB (16384 × 8kB)',
     )
-    // The read session's own settings come after the real changes.
-    const rows = [...postgres.querySelectorAll('[data-setting]')].map((r) =>
-      r.getAttribute('data-setting'),
-    )
-    expect(rows.indexOf('lock_timeout')).toBe(rows.length - 1)
+    expect(postgres.querySelector('[data-setting="unix_socket_group"]')).toHaveTextContent('Empty')
+    // The read session's own settings are no rows: they are named together, once.
+    expect(postgres.querySelector('[data-setting="lock_timeout"]')).toBeNull()
+    expect(within(postgres).getAllByText(/^Not visible/)).toHaveLength(1)
     expect(postgres.querySelector('[data-setting="max_connections"]')).toBeNull()
     expect(
       postgres.querySelector('[data-setting="shared_buffers"] [data-pending-restart]'),
@@ -226,26 +225,34 @@ describe('the configuration page', () => {
       postgres.querySelector('[data-setting="primary_conninfo"] [data-withheld]'),
     ).not.toBeNull()
     expect(within(postgres).getByText(/Live/)).toBeInTheDocument()
+    // A change that waits is in the changed view, though its source is still the default.
+    expect(postgres.querySelector('[data-setting="wal_level"]')).not.toBeNull()
     // Kept in the changed view, with its note (REV-DBX P3-3).
-    expect(
-      postgres.querySelector('[data-setting="lock_timeout"] [data-read-session]'),
-    ).not.toBeNull()
+    const hidden = () => postgres.querySelector('[data-read-session]')
+    expect(hidden()).toHaveTextContent('lock_timeout')
+    expect(hidden()).toHaveTextContent('search_path')
+    expect(postgres.querySelector('[data-waiting-restart]')).toHaveTextContent(
+      'Changed, waiting for a restart:shared_buffers',
+    )
     await user.click(within(postgres).getByLabelText('Only settings that differ from the default'))
     expect(postgres.querySelector('[data-setting="max_connections"]')).not.toBeNull()
     // A setting the read's own session set is never shown with a value as the cluster's.
-    expect(
-      postgres.querySelector('[data-setting="lock_timeout"] [data-read-session]'),
-    ).toHaveTextContent(/Not visible/)
-    await user.type(within(postgres).getByLabelText('Filter by name or category'), 'work')
+    expect(hidden()).toHaveTextContent("ExponetDB's read session sets its own value")
+    const filter = within(postgres).getByLabelText('Filter by name or category')
+    await user.type(filter, 'work')
     expect(postgres.querySelector('[data-setting="max_connections"]')).toBeNull()
     expect(postgres.querySelector('[data-setting="work_mem"]')).not.toBeNull()
+    // A setting that waits for a restart is said whatever the filter shows.
+    await user.type(filter, 'x')
+    expect(within(postgres).getByText('No match in this read.')).toBeInTheDocument()
+    expect(postgres.querySelector('[data-waiting-restart]')).not.toBeNull()
   })
 
   it('shows the roles of the cluster with attributes and memberships, pg_ roles on request', async () => {
     const user = userEvent.setup()
     mountOps(PAGE, world())
     const roles = await section('Roles of the cluster')
-    await within(roles).findByRole('table', { name: 'Roles of the cluster of this database' })
+    await within(roles).findByRole('list', { name: 'Roles of the cluster of this database' })
     expect(roles.querySelector('[data-pg-role="postgres"]')).toHaveTextContent(
       'SUPERUSER LOGIN CREATEROLE REPLICATION',
     )
@@ -266,7 +273,7 @@ describe('the configuration page', () => {
     mountOps(PAGE, w)
     const postgres = await section('PostgreSQL settings')
     expect(await within(postgres).findByText(/Could not read/)).toBeInTheDocument()
-    expect(within(postgres).queryByRole('table')).toBeNull()
+    expect(within(postgres).queryByRole('list')).toBeNull()
   })
 
   it('shows the setting configured for the target', async () => {
@@ -354,7 +361,7 @@ describe('the configuration page', () => {
     })
     mountOps(PAGE, w)
     const roles = await section("ExponetDB's credentials on this cluster")
-    await within(roles).findByRole('table', { name: 'Roles of the cluster of this target' })
+    await within(roles).findByRole('list', { name: 'Roles of the cluster of this target' })
     const page = document.body
     expect(page.querySelector('script')).toBeNull()
     expect(page.textContent).toContain('⟨U+202E⟩')
@@ -366,7 +373,7 @@ describe('the configuration page', () => {
     const w = world()
     const { queryClient } = mountOps(PAGE, w)
     const roles = await section("ExponetDB's credentials on this cluster")
-    await within(roles).findByRole('table', { name: 'Roles of the cluster of this target' })
+    await within(roles).findByRole('list', { name: 'Roles of the cluster of this target' })
     w.fail('GET', POLICY, 400, 'VALIDATION_FAILED')
     w.fail('GET', CREDENTIALS, 400, 'VALIDATION_FAILED')
     await act(async () => {
@@ -378,7 +385,7 @@ describe('the configuration page', () => {
     expect(document.querySelector('[data-state="stale"]')?.textContent).toMatch(/Observed/)
     expect(screen.getAllByRole('button', { name: 'Refresh' }).length).toBeGreaterThanOrEqual(2)
     expect(
-      within(await section("ExponetDB's credentials on this cluster")).getByRole('table', {
+      within(await section("ExponetDB's credentials on this cluster")).getByRole('list', {
         name: 'Roles of the cluster of this target',
       }),
     ).toBeVisible()
@@ -416,7 +423,7 @@ describe('the configuration page', () => {
 
   it('has no accessibility violations', async () => {
     mountOps(PAGE, world())
-    await screen.findByRole('table', { name: 'Roles of the cluster of this target' })
+    await screen.findByRole('list', { name: 'Roles of the cluster of this target' })
     await screen.findByText(/By tier: people read every tier/)
     expect(await axeViolations(document.body)).toEqual([])
   })

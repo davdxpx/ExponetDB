@@ -56,8 +56,8 @@ for nth in $releases; do
   fi
   for file in "$mixed"/apps/server/test/host/*.host.test.ts; do
     scenario="$(basename "$file" .host.test.ts)"
-    # The agents up to 0.9 cannot update themselves (ADR-0042).
-    if [ "$scenario" = update ] && [[ "\${EXDB_NODE_AGENT_RELEASE:-}" =~ ^0\\.[0-9]\\. ]]; then continue; fi
+    # The agents up to 0.9 cannot update themselves (ADR-0042) and cut a running change off when stopped.
+    if [[ "$scenario" =~ ^(update|agent-stop)$ ]] && [[ "\${EXDB_NODE_AGENT_RELEASE:-}" =~ ^0\\.[0-9]\\. ]]; then continue; fi
     # It makes its own pair of agents, and here the one of this commit is missing.
     if [ "$scenario" = agent-in-place ] && [ "$side" = old-agent ]; then continue; fi
     echo "::group::$side $nth: $scenario"

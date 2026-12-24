@@ -75,10 +75,11 @@ export const projectsMessages = {
   'project.environment.noFindings': 'No open findings',
   'project.stream.title': 'Migrations',
   'project.stream.description':
-    'The project’s migration stream against its environments, from the Control Store mirrors. A missing mirror is unknown, never not applied.',
+    'The project’s migrations per environment, from the Control Store mirrors. No mirror means unknown, never not applied.',
   'project.stream.what': 'Migration stream',
   'project.stream.bundlesLabel': 'Bundles in the stream',
   'project.stream.heads': '{count} heads',
+  'project.stream.discarded': '{count} discarded',
   'project.stream.invalid': 'The dependency graph is not valid.',
   'project.stream.truncated': 'More than 1,000 bundles: the mirror lists the last 1,000.',
   'project.stream.column.verified': 'Verified',

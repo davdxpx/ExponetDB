@@ -1,20 +1,4 @@
-import {
-  Badge,
-  Button,
-  Input,
-  Label,
-  Table,
-  TableBody,
-  TableCaption,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-  Tabs,
-  TabsContent,
-  TabsList,
-  TabsTrigger,
-} from '@exponetdb/ui'
+import { Badge, Button, Input, Label } from '@exponetdb/ui'
 import {
   Admonition,
   formatCount,
@@ -41,6 +25,7 @@ import {
   formatBytes,
   formatFactor,
   formatMs,
+  formatPercent,
   type IndexStat,
   isUnusedIndex,
   ORDERS,
@@ -57,6 +42,7 @@ import {
 } from './model.ts'
 import { Missing, SelectField } from './parts.tsx'
 import { RESET_KEYS, SAMPLING_KEYS } from './performance-model.ts'
+import { StatList, StatRow } from './stat-list.tsx'
 import { statementHref } from './statement-model.ts'
 
 const WINDOW_LABELS = {
@@ -79,37 +65,17 @@ const ORDER_LABELS = {
  * indexes" is a live read of the target (unused since the statistics count,
  * duplicate and invalid indexes, bloat as an estimate). The statement text is
  * normalized and untrusted; text that could carry a secret comes redacted.
- * The page needs no reachable target for the history; the live tab says when
+ * The page needs no reachable target for the history; the live view says when
  * the target cannot be read.
  */
-export function PerformancePage(): ReactNode {
+export function PerformancePage({ view }: { readonly view?: 'tables' | undefined }): ReactNode {
   return (
     <DiagnosticsFrame section="performance" description={t('wave9.performance.description')}>
-      <div className="flex flex-col gap-4">
-        <PerformanceLinks current="statements" />
-        <PerformanceBody />
+      <div className="flex flex-col gap-6">
+        <PerformanceLinks current={view ?? 'statements'} />
+        {view === 'tables' ? <TablesSection /> : <StatementsSection />}
       </div>
     </DiagnosticsFrame>
-  )
-}
-
-type PerformanceTab = 'statements' | 'tables'
-
-function PerformanceBody(): ReactNode {
-  const [tab, setTab] = useState<PerformanceTab>('statements')
-  return (
-    <Tabs value={tab} onValueChange={(next) => setTab(next === 'tables' ? 'tables' : 'statements')}>
-      <TabsList className="flex-wrap gap-x-5">
-        <TabsTrigger value="statements">{t('wave9.performance.tab.statements')}</TabsTrigger>
-        <TabsTrigger value="tables">{t('wave9.performance.tab.tables')}</TabsTrigger>
-      </TabsList>
-      <TabsContent value="statements" className="flex flex-col gap-4 pt-4">
-        <StatementsSection />
-      </TabsContent>
-      <TabsContent value="tables" className="flex flex-col gap-4 pt-4">
-        <TablesSection />
-      </TabsContent>
-    </Tabs>
   )
 }
 
@@ -129,43 +95,20 @@ function StatementsSection(): ReactNode {
     missing: (value) =>
       value.truncated ? [t('wave9.statements.truncated', { limit })] : undefined,
   })
-  const failure = query.data === undefined && query.isError ? readable : undefined
-  const capability = failure?.state === 'failed' && failure.error.code === 'CAPABILITY_UNAVAILABLE'
+  // A poll without data is pending again; until it has an answer the last one
+  // stands, so the page does not swap its message for the form every minute.
+  const [missing, setMissing] = useState(false)
+  const capability =
+    query.data === undefined && query.isPending
+      ? missing
+      : readable.state === 'failed' && readable.error.code === 'CAPABILITY_UNAVAILABLE'
+  if (capability !== missing) setMissing(capability)
   return (
     <section aria-labelledby="statements-title" className="flex flex-col gap-4">
       <h2 id="statements-title" className="m-0 text-base font-medium">
         {t('wave9.statements.title')}
       </h2>
       <p className="m-0 text-sm text-foreground-light">{t('wave9.statements.description')}</p>
-      <form
-        className="flex flex-wrap items-end gap-4"
-        aria-label={t('wave9.statements.controls')}
-        onSubmit={(event) => event.preventDefault()}
-      >
-        <SelectField
-          label={t('wave9.statements.window')}
-          value={window}
-          options={WINDOWS.map((value) => ({ value, label: t(WINDOW_LABELS[value]) }))}
-          onChange={setWindow}
-        />
-        <SelectField
-          label={t('wave9.statements.order')}
-          value={order}
-          options={ORDERS.map((value) => ({ value, label: t(ORDER_LABELS[value]) }))}
-          onChange={setOrder}
-        />
-        <SelectField
-          label={t('wave9.statements.limit')}
-          value={String(limit) as `${StatementLimit}`}
-          options={STATEMENT_LIMITS.map((value) => ({
-            value: String(value) as `${StatementLimit}`,
-            label: t('wave9.statements.limitValue', { count: value }),
-          }))}
-          onChange={(value) =>
-            setLimit(STATEMENT_LIMITS.find((candidate) => String(candidate) === value) ?? 50)
-          }
-        />
-      </form>
       {capability ? (
         <StateMessage
           data-state="extension-missing"
@@ -173,29 +116,55 @@ function StatementsSection(): ReactNode {
           headingLevel={3}
         >
           <p>{t('wave9.statements.sampling.missing.body')}</p>
-          <p className="text-xs">
-            {t('error.withCode', {
-              message: failure.state === 'failed' ? failure.error.message : '',
-              code: 'CAPABILITY_UNAVAILABLE',
-            })}
-          </p>
+          <p className="font-mono text-xs">CAPABILITY_UNAVAILABLE</p>
         </StateMessage>
       ) : (
-        <LiveReadView
-          readable={readable}
-          what={nounPhrase('wave9.statements.what')}
-          onRetry={() => void query.refetch()}
-          busy={query.isFetching}
-          isEmpty={(value: QueryStats) =>
-            value.statements.length === 0 && samplingProblem(value.sampling) === undefined
-          }
-          empty={
-            <p className="m-0 text-sm text-foreground-light" data-empty="statements">
-              {t('wave9.statements.empty')}
-            </p>
-          }
-          ready={(value) => <StatementsView stats={value} />}
-        />
+        <>
+          <form
+            className="flex flex-wrap items-end gap-4"
+            aria-label={t('wave9.statements.controls')}
+            onSubmit={(event) => event.preventDefault()}
+          >
+            <SelectField
+              label={t('wave9.statements.window')}
+              value={window}
+              options={WINDOWS.map((value) => ({ value, label: t(WINDOW_LABELS[value]) }))}
+              onChange={setWindow}
+            />
+            <SelectField
+              label={t('wave9.statements.order')}
+              value={order}
+              options={ORDERS.map((value) => ({ value, label: t(ORDER_LABELS[value]) }))}
+              onChange={setOrder}
+            />
+            <SelectField
+              label={t('wave9.statements.limit')}
+              value={String(limit) as `${StatementLimit}`}
+              options={STATEMENT_LIMITS.map((value) => ({
+                value: String(value) as `${StatementLimit}`,
+                label: t('wave9.statements.limitValue', { count: value }),
+              }))}
+              onChange={(value) =>
+                setLimit(STATEMENT_LIMITS.find((candidate) => String(candidate) === value) ?? 50)
+              }
+            />
+          </form>
+          <LiveReadView
+            readable={readable}
+            what={nounPhrase('wave9.statements.what')}
+            onRetry={() => void query.refetch()}
+            busy={query.isFetching}
+            isEmpty={(value: QueryStats) =>
+              value.statements.length === 0 && samplingProblem(value.sampling) === undefined
+            }
+            empty={
+              <p className="m-0 text-sm text-foreground-light" data-empty="statements">
+                {t('wave9.statements.empty')}
+              </p>
+            }
+            ready={(value) => <StatementsView stats={value} />}
+          />
+        </>
       )}
     </section>
   )
@@ -204,11 +173,25 @@ function StatementsSection(): ReactNode {
 function StatementsView({ stats }: { readonly stats: QueryStats }): ReactNode {
   return (
     <div className="flex flex-col gap-4">
-      <Observation source={stats.source} observedAt={stats.observedAt} />
-      <p className="m-0 text-xs text-foreground-light" data-slot="window">
-        {t('wave9.statements.windowRange')} <ObservedTime observedAt={stats.window.from} withDate />{' '}
-        – <ObservedTime observedAt={stats.window.to} withDate />
-      </p>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+        <Observation source={stats.source} observedAt={stats.observedAt} />
+        <p className="m-0 text-xs text-foreground-light" data-slot="window">
+          {t('wave9.statements.windowRange')}{' '}
+          <ObservedTime observedAt={stats.window.from} withDate /> –{' '}
+          <ObservedTime observedAt={stats.window.to} withDate />
+        </p>
+        {stats.sampling === undefined || samplingProblem(stats.sampling) !== undefined ? null : (
+          <p className="m-0 text-xs text-foreground-light">
+            {t('wave9.statements.sampling.active', { seconds: stats.sampling.intervalSeconds })}{' '}
+            {stats.sampling.lastSampleAt === null ? null : (
+              <>
+                {t('wave9.statements.sampling.last')}{' '}
+                <ObservedTime observedAt={stats.sampling.lastSampleAt} />
+              </>
+            )}
+          </p>
+        )}
+      </div>
       {stats.sampling === undefined ? (
         <p className="m-0 text-xs text-foreground-light" data-sampling="unreported">
           {t('wave9.statements.sampling.unreported')}
@@ -216,26 +199,18 @@ function StatementsView({ stats }: { readonly stats: QueryStats }): ReactNode {
       ) : (
         <SamplingView sampling={stats.sampling} />
       )}
-      {stats.statements.length === 0 ? null : <StatementsTable stats={stats} />}
+      {stats.statements.length === 0 ? null : <StatementList stats={stats} />}
     </div>
   )
 }
 
 function SamplingView({ sampling }: { readonly sampling: Sampling }): ReactNode {
   const problem = samplingProblem(sampling)
+  const interrupted = sampling.resets.length > 0 || sampling.gaps.length > 0
+  if (problem === undefined && !interrupted) return null
   return (
     <div className="flex flex-col gap-2" data-sampling={sampling.state}>
-      {problem === undefined ? (
-        <p className="m-0 text-xs text-foreground-light">
-          {t('wave9.statements.sampling.active', { seconds: sampling.intervalSeconds })}{' '}
-          {sampling.lastSampleAt === null ? null : (
-            <>
-              {t('wave9.statements.sampling.last')}{' '}
-              <ObservedTime observedAt={sampling.lastSampleAt} />
-            </>
-          )}
-        </p>
-      ) : (
+      {problem === undefined ? null : (
         <Admonition
           type="warning"
           title={t(SAMPLING_KEYS[problem].title)}
@@ -249,7 +224,7 @@ function SamplingView({ sampling }: { readonly sampling: Sampling }): ReactNode 
           }
         />
       )}
-      {sampling.resets.length === 0 && sampling.gaps.length === 0 ? null : (
+      {!interrupted ? null : (
         <ul className="m-0 flex list-disc flex-col gap-1 pl-5 text-xs text-foreground-light">
           {sampling.resets.map((reset) => (
             <li key={`reset-${reset.at}-${reset.kind}`} data-reset={reset.kind}>
@@ -269,105 +244,84 @@ function SamplingView({ sampling }: { readonly sampling: Sampling }): ReactNode 
   )
 }
 
-function StatementsTable({ stats }: { readonly stats: QueryStats }): ReactNode {
+function StatementList({ stats }: { readonly stats: QueryStats }): ReactNode {
   const href = useTargetHref()
   const Link = useLinkComponent()
+  const total = stats.statements.reduce((sum, statement) => sum + statement.totalTimeMs, 0)
   return (
-    <div className="min-w-0 overflow-x-auto">
-      <Table>
-        <TableCaption className="sr-only">{t('wave9.statements.caption')}</TableCaption>
-        <TableHeader>
-          <TableRow>
-            <TableHead scope="col">{t('wave9.statements.column.statement')}</TableHead>
-            <TableHead scope="col" className="text-right">
-              {t('wave9.statements.column.calls')}
-            </TableHead>
-            <TableHead scope="col" className="text-right">
-              {t('wave9.statements.column.total')}
-            </TableHead>
-            <TableHead scope="col" className="text-right">
-              {t('wave9.statements.column.mean')}
-            </TableHead>
-            <TableHead scope="col" className="text-right">
-              {t('wave9.statements.column.rows')}
-            </TableHead>
-            <TableHead scope="col" className="text-right">
-              {t('wave9.statements.column.blocks')}
-            </TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {stats.statements.map((statement) => (
-            <TableRow key={statement.digest} data-statement={statement.digest}>
-              <TableCell className="max-w-xl align-top">
-                <div className="flex flex-col gap-1">
-                  {statement.textRedacted === true ? (
-                    <p className="m-0 text-xs text-foreground-light" data-redacted="">
-                      <Badge>{t('wave9.statements.redacted')}</Badge>{' '}
-                      {t('wave9.statements.redacted.note')}
-                    </p>
-                  ) : null}
-                  <UntrustedText
-                    text={statement.normalizedText}
-                    mono
-                    maxLines={3}
-                    maxCodePoints={400}
-                    label={t('wave9.statements.column.statement')}
-                  />
-                  {statement.database === undefined && statement.role === undefined ? null : (
-                    <p className="m-0 text-xs text-foreground-light">
-                      {statement.database === undefined ? null : (
-                        <>
-                          {t('wave9.statements.database')}{' '}
-                          <UntrustedName name={statement.database} mono />{' '}
-                        </>
-                      )}
-                      {statement.role === undefined ? null : (
-                        <>
-                          {t('wave9.statements.role')} <UntrustedName name={statement.role} mono />
-                        </>
-                      )}
-                    </p>
-                  )}
-                  {statement.regression === undefined ? null : (
-                    <RegressionNote regression={statement.regression} />
-                  )}
-                  {statement.queryId === undefined ? null : (
-                    <Link
-                      href={statementHref(href('/performance'), statement.queryId, statement.role)}
-                      className="self-start text-xs text-primary underline focus-ring"
-                      data-history-link=""
-                    >
-                      {t('wave9.statements.history')}
-                    </Link>
-                  )}
-                </div>
-              </TableCell>
-              <TableCell className="text-right align-top tabular-nums">
-                {formatCount(statement.calls)}
-              </TableCell>
-              <TableCell className="text-right align-top tabular-nums">
-                {formatMs(statement.totalTimeMs)}
-              </TableCell>
-              <TableCell className="text-right align-top tabular-nums">
-                {formatMs(statement.meanTimeMs)}
-              </TableCell>
-              <TableCell className="text-right align-top tabular-nums">
-                {formatCount(statement.rows)}
-              </TableCell>
-              <TableCell className="text-right align-top text-xs tabular-nums">
-                <div>
-                  {t('wave9.statements.hit', { count: formatCount(statement.sharedBlocksHit) })}
-                </div>
-                <div>
-                  {t('wave9.statements.read', { count: formatCount(statement.sharedBlocksRead) })}
-                </div>
-              </TableCell>
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
-    </div>
+    <StatList label={t('wave9.statements.caption')}>
+      {stats.statements.map((statement) => (
+        <StatRow
+          key={statement.digest}
+          data-row="statement"
+          share={
+            // The part of one statement among one says nothing.
+            stats.statements.length < 2 || total <= 0
+              ? undefined
+              : {
+                  part: statement.totalTimeMs / total,
+                  text: t('wave9.statements.share', {
+                    percent: formatPercent(statement.totalTimeMs / total),
+                  }),
+                }
+          }
+          figures={[
+            {
+              name: t('wave9.statements.column.total'),
+              value: formatMs(statement.totalTimeMs),
+            },
+            { name: t('wave9.statements.column.calls'), value: formatCount(statement.calls) },
+            {
+              name: t('wave9.statements.column.mean'),
+              value: formatMs(statement.meanTimeMs),
+            },
+            { name: t('wave9.statements.column.rows'), value: formatCount(statement.rows) },
+            {
+              name: t('wave9.statements.column.blocks'),
+              value: t('wave9.statements.read', { count: formatCount(statement.sharedBlocksRead) }),
+              note: t('wave9.statements.hit', { count: formatCount(statement.sharedBlocksHit) }),
+            },
+          ]}
+        >
+          {statement.textRedacted === true ? (
+            <p className="m-0 text-xs text-foreground-light" data-redacted="">
+              <Badge>{t('wave9.statements.redacted')}</Badge> {t('wave9.statements.redacted.note')}
+            </p>
+          ) : null}
+          <UntrustedText
+            text={statement.normalizedText}
+            mono
+            maxLines={3}
+            maxCodePoints={400}
+            label={t('wave9.statements.column.statement')}
+          />
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-foreground-light">
+            {statement.role === undefined ? null : (
+              <span>
+                {t('wave9.statements.role')} <UntrustedName name={statement.role} mono />
+              </span>
+            )}
+            {statement.database === undefined ? null : (
+              <span>
+                {t('wave9.statements.database')} <UntrustedName name={statement.database} mono />
+              </span>
+            )}
+            {statement.queryId === undefined ? null : (
+              <Link
+                href={statementHref(href('/performance'), statement.queryId, statement.role)}
+                className="text-primary underline focus-ring"
+                data-history-link=""
+              >
+                {t('wave9.statements.history')}
+              </Link>
+            )}
+          </div>
+          {statement.regression === undefined ? null : (
+            <RegressionNote regression={statement.regression} />
+          )}
+        </StatRow>
+      ))}
+    </StatList>
   )
 }
 
@@ -530,90 +484,70 @@ function TableList({ stats }: { readonly stats: TableStats }): ReactNode {
   return (
     <div className="flex min-w-0 flex-col gap-2">
       <h3 className="m-0 text-sm font-medium">{t('wave9.tables.tables')}</h3>
-      <div className="min-w-0 overflow-x-auto">
-        <Table>
-          <TableCaption className="sr-only">{t('wave9.tables.tables')}</TableCaption>
-          <TableHeader>
-            <TableRow>
-              <TableHead scope="col">{t('wave9.tables.column.table')}</TableHead>
-              <TableHead scope="col" className="text-right">
-                {t('wave9.tables.column.size')}
-              </TableHead>
-              <TableHead scope="col" className="text-right">
-                {t('wave9.tables.column.scans')}
-              </TableHead>
-              <TableHead scope="col" className="text-right">
-                {t('wave9.tables.column.tuples')}
-              </TableHead>
-              <TableHead scope="col">{t('wave9.tables.column.maintenance')}</TableHead>
-              <TableHead scope="col" className="text-right">
-                {t('wave9.tables.column.bloat')}
-              </TableHead>
-              <TableHead scope="col" className="text-right">
-                {t('wave9.tables.column.xid')}
-              </TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {stats.tables.map((table) => (
-              <TableRow key={`${table.schema}.${table.name}`} data-table="">
-                <TableCell className="align-top">
-                  <UntrustedName name={table.schema} mono />
-                  <span className="text-foreground-lighter">.</span>
-                  <UntrustedName name={table.name} mono />
-                </TableCell>
-                <TableCell className="text-right align-top text-xs tabular-nums">
-                  <div>{formatBytes(table.sizeBytes)}</div>
-                  <div className="text-foreground-light">
-                    {t('wave9.tables.indexSize', { size: formatBytes(table.indexSizeBytes) })}
-                  </div>
-                </TableCell>
-                <TableCell className="text-right align-top text-xs tabular-nums">
-                  <div>{t('wave9.tables.seq', { count: formatCount(table.sequentialScans) })}</div>
-                  <div>{t('wave9.tables.idx', { count: formatCount(table.indexScans) })}</div>
-                </TableCell>
-                <TableCell className="text-right align-top text-xs tabular-nums">
-                  <div>{t('wave9.tables.live', { count: formatCount(table.liveTuples) })}</div>
-                  <div>{t('wave9.tables.dead', { count: formatCount(table.deadTuples) })}</div>
-                </TableCell>
-                <TableCell className="align-top text-xs">
-                  <Maintained
-                    label={t('wave9.tables.vacuum')}
-                    at={latest(table.lastVacuumAt, table.lastAutovacuumAt)}
-                  />
-                  <Maintained
-                    label={t('wave9.tables.analyze')}
-                    at={latest(table.lastAnalyzeAt, table.lastAutoanalyzeAt)}
-                  />
-                </TableCell>
-                <TableCell className="text-right align-top text-xs tabular-nums" data-bloat="">
-                  {table.bloatEstimateBytes === null ? (
+      <StatList label={t('wave9.tables.tables')}>
+        {stats.tables.map((table) => (
+          <StatRow
+            key={`${table.schema}.${table.name}`}
+            data-row="table"
+            figures={[
+              {
+                name: t('wave9.tables.column.size'),
+                value: formatBytes(table.sizeBytes),
+                note: t('wave9.tables.indexSize', { size: formatBytes(table.indexSizeBytes) }),
+              },
+              {
+                name: t('wave9.tables.column.tuples'),
+                value: t('wave9.tables.live', { count: formatCount(table.liveTuples) }),
+                note: t('wave9.tables.dead', { count: formatCount(table.deadTuples) }),
+              },
+              {
+                name: t('wave9.tables.column.scans'),
+                value: t('wave9.tables.idx', { count: formatCount(table.indexScans) }),
+                note: t('wave9.tables.seq', { count: formatCount(table.sequentialScans) }),
+              },
+              {
+                name: t('wave9.tables.column.bloat'),
+                value:
+                  table.bloatEstimateBytes === null ? (
                     <Missing>{t('wave9.tables.bloat.none')}</Missing>
                   ) : (
-                    <>
-                      <div>
-                        {t('wave9.tables.bloat.value', {
-                          size: formatBytes(table.bloatEstimateBytes),
-                        })}
-                      </div>
-                      <div className="text-foreground-light">
-                        {t('wave9.tables.bloat.estimate')}
-                      </div>
-                    </>
-                  )}
-                </TableCell>
-                <TableCell className="text-right align-top tabular-nums">
-                  {formatCount(table.xidAge)}
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </div>
+                    t('wave9.tables.bloat.value', { size: formatBytes(table.bloatEstimateBytes) })
+                  ),
+                ...(table.bloatEstimateBytes === null
+                  ? {}
+                  : { note: t('wave9.tables.bloat.estimate') }),
+              },
+              { name: t('wave9.tables.column.xid'), value: formatCount(table.xidAge) },
+            ]}
+          >
+            <TableName schema={table.schema} name={table.name} />
+            <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-foreground-light">
+              <Maintained
+                label={t('wave9.tables.vacuum')}
+                at={latest(table.lastVacuumAt, table.lastAutovacuumAt)}
+              />
+              <Maintained
+                label={t('wave9.tables.analyze')}
+                at={latest(table.lastAnalyzeAt, table.lastAutoanalyzeAt)}
+              />
+            </div>
+          </StatRow>
+        ))}
+      </StatList>
       {stats.estimateMethod === undefined ? null : (
         <p className="m-0 text-xs text-foreground-light">{t('wave9.tables.bloat.method')}</p>
       )}
     </div>
+  )
+}
+
+function TableName(props: { readonly schema: string; readonly name: string }): ReactNode {
+  return (
+    <span>
+      <UntrustedName name={props.schema} mono />
+      <span className="text-foreground-lighter">.</span>
+      <UntrustedName name={props.name} mono />
+    </span>
   )
 }
 
@@ -652,47 +586,24 @@ function IndexList({
   return (
     <div className="flex min-w-0 flex-col gap-2">
       <h3 className="m-0 text-sm font-medium">{t('wave9.tables.indexes')}</h3>
-      <div className="min-w-0 overflow-x-auto">
-        <Table>
-          <TableCaption className="sr-only">{t('wave9.tables.indexes')}</TableCaption>
-          <TableHeader>
-            <TableRow>
-              <TableHead scope="col">{t('wave9.tables.column.index')}</TableHead>
-              <TableHead scope="col">{t('wave9.tables.column.table')}</TableHead>
-              <TableHead scope="col" className="text-right">
-                {t('wave9.tables.column.size')}
-              </TableHead>
-              <TableHead scope="col" className="text-right">
-                {t('wave9.tables.column.indexScans')}
-              </TableHead>
-              <TableHead scope="col">{t('wave9.tables.column.markers')}</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {indexes.map((index) => (
-              <TableRow key={`${index.schema}.${index.name}`} data-index="">
-                <TableCell className="align-top">
-                  <UntrustedName name={index.name} mono />
-                </TableCell>
-                <TableCell className="align-top">
-                  <UntrustedName name={index.schema} mono />
-                  <span className="text-foreground-lighter">.</span>
-                  <UntrustedName name={index.table} mono />
-                </TableCell>
-                <TableCell className="text-right align-top tabular-nums">
-                  {formatBytes(index.sizeBytes)}
-                </TableCell>
-                <TableCell className="text-right align-top tabular-nums">
-                  {formatCount(index.scans)}
-                </TableCell>
-                <TableCell className="align-top">
-                  <IndexMarkers index={index} statsSince={statsSince} />
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </div>
+      <StatList label={t('wave9.tables.indexes')}>
+        {indexes.map((index) => (
+          <StatRow
+            key={`${index.schema}.${index.name}`}
+            data-row="index"
+            figures={[
+              { name: t('wave9.tables.column.size'), value: formatBytes(index.sizeBytes) },
+              { name: t('wave9.tables.column.indexScans'), value: formatCount(index.scans) },
+            ]}
+          >
+            <UntrustedName name={index.name} mono />
+            <span className="text-xs text-foreground-light">
+              {t('wave9.tables.on')} <TableName schema={index.schema} name={index.table} />
+            </span>
+            <IndexMarkers index={index} statsSince={statsSince} />
+          </StatRow>
+        ))}
+      </StatList>
     </div>
   )
 }
@@ -747,6 +658,8 @@ function IndexMarkers({
       </div>,
     )
   }
-  if (markers.length === 0) return <Missing>{t('wave9.tables.marker.none')}</Missing>
-  return <div className="flex flex-col gap-1">{markers}</div>
+  if (markers.length === 0) {
+    return <span className="text-xs text-foreground-light">{t('wave9.tables.marker.none')}</span>
+  }
+  return <div className="flex flex-wrap items-center gap-x-4 gap-y-1">{markers}</div>
 }

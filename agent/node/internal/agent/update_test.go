@@ -26,6 +26,14 @@ type updateHelper struct {
 	ops       []string
 	delivered map[string]string
 	err       error
+	away      bool
+}
+
+func (h *updateHelper) Ready(context.Context) error {
+	if h.away {
+		return errors.New("helper unavailable")
+	}
+	return nil
 }
 
 func (h *updateHelper) Call(_ context.Context, op string, _ canon.Object) (canon.Object, error) {
@@ -253,6 +261,36 @@ func TestUpdateRefusedByTheHelperFails(t *testing.T) {
 		t.Fatalf("%+v", c.Request)
 	}
 	e.mustBeGone(h)
+}
+
+// Without a running helper no change begins that needs it.
+func TestNoUpdateBeginsWithoutTheHelper(t *testing.T) {
+	e, h, r := updatable(t)
+	h.away = true
+	e.gw.ServePackage(serve(r))
+	e.start()
+	for i, c := range []struct {
+		id, name string
+		args     canon.Object
+	}{
+		{job1, "agent.update.start", orderOf(r)},
+		{job3, "agent.update.confirm", canon.Object{
+			{Name: "updateId", Value: canon.String(job1)}, {Name: "manifestDigest", Value: canon.String(r.Digest())}}},
+		{job5, "config.update", canon.Object{{Name: "gateway", Value: canon.Null{}}, {Name: "addJobKeys", Value: canon.Array{}},
+			{Name: "retireJobKeys", Value: canon.Array{}}}},
+	} {
+		e.gw.Enqueue(e.job(c.id, nonce(byte(i+1)), c.name, c.args))
+		got := e.gw.WaitCompletion(t, c.id, 10*time.Second)
+		if steps := stepsOf(got); got.Request.Outcome != "failed" || strings.Contains(steps, "running") {
+			t.Fatalf("%s: %q %+v", c.name, steps, got.Request)
+		}
+		if x := got.Request.OutputExcerpt; x == nil || *x != "helper unavailable" {
+			t.Fatalf("%s: %+v", c.name, got.Request)
+		}
+	}
+	if ops := h.called(); len(ops) != 0 {
+		t.Fatalf("the helper was called: %v", ops)
+	}
 }
 
 func TestUpdateIsOfferedOnlyWithReleaseKeys(t *testing.T) {
