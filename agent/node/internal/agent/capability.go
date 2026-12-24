@@ -209,7 +209,11 @@ func (r *Run) Steps() []protocol.JobStep {
 }
 
 // NewRun is a run outside the agent's job loop (capability tests): steps are
-// recorded but not journaled.
-func NewRun(effect string, now func() time.Time, open func(field string, value canon.Value) ([]byte, bool)) *Run {
-	return &Run{effect: effect, now: now, Open: open}
+// recorded but not journaled; onStep, if given, stands in for the journal.
+func NewRun(effect string, now func() time.Time, open func(field string, value canon.Value) ([]byte, bool), onStep ...func(index int, name, state string) error) *Run {
+	r := &Run{effect: effect, now: now, Open: open}
+	if len(onStep) > 0 {
+		r.onStep = onStep[0]
+	}
+	return r
 }

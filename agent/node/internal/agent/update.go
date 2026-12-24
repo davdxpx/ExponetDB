@@ -74,6 +74,9 @@ func (a *Agent) helperEffect(ctx context.Context, op, effect string, job *verify
 	if a.o.Helper == nil {
 		return nil, errors.New("no helper")
 	}
+	if err := a.o.Helper.Ready(ctx); err != nil {
+		return nil, err
+	}
 	if err := run.BeginEffect(); err != nil {
 		return nil, err
 	}

@@ -40,6 +40,9 @@ import (
 
 // HelperCaller calls the root helper with a signed job envelope.
 type HelperCaller interface {
+	// Ready returns once the helper runs; it is asked before a change begins
+	// that needs the helper.
+	Ready(ctx context.Context) error
 	Call(ctx context.Context, op string, envelope canon.Object) (canon.Object, error)
 }
 
@@ -999,9 +1002,7 @@ func (a *Agent) execute(ctx context.Context, job *verify.Job) {
 		return
 	}
 	c, _ := a.registry.Get(job.Capability)
-	run := &Run{effect: c.EffectStep(), now: a.now, onStep: func(index int, name, state string) error {
-		return a.journal.Step(job.JobID, index, name, state)
-	}, onEffect: func() { a.boundary(job.Capability, "effect") }, stopping: func() bool { return ctx.Err() != nil }}
+	run := a.newRun(ctx, job, c)
 	a.mu.Lock()
 	installationID, secret := a.st.InstallationID, state.Seed(a.id.NodeEncryptionSecret)
 	a.mu.Unlock()
@@ -1048,7 +1049,7 @@ func (a *Agent) execute(ctx context.Context, job *verify.Job) {
 		if overran {
 			// excerptCause (packages/nodes) recognizes this beginning; so with the schema text below.
 			msg = "stopped at the job's run limit: " + msg
-		} else if cutOff || errors.Is(err, errStopped) {
+		} else if errors.Is(err, errStopped) || cutOff && !refused(err) {
 			msg = "interrupted: the agent stopped: " + msg
 		}
 		msg = clean(msg, 32*1024)
@@ -1080,23 +1081,44 @@ func (a *Agent) execute(ctx context.Context, job *verify.Job) {
 	}
 }
 
+// newRun is the execution context of a job that the agent runs until ctx ends.
+func (a *Agent) newRun(ctx context.Context, job *verify.Job, c Capability) *Run {
+	return &Run{effect: c.EffectStep(), now: a.now, onStep: func(index int, name, state string) error {
+		return a.journal.Step(job.JobID, index, name, state)
+	}, onEffect: func() { a.boundary(job.Capability, "effect") }, stopping: func() bool { return ctx.Err() != nil }}
+}
+
+// refused reports a failure with a reason of its own, which a stop of the
+// agent at the same time did not cause. The Control Plane reads these reasons
+// at the beginning of an excerpt (packages/nodes).
+func refused(err error) bool {
+	var refusal *helperproto.ErrorBody
+	return errors.As(err, &refusal) || strings.HasPrefix(err.Error(), "precondition_failed") ||
+		strings.HasPrefix(err.Error(), "start_refused (")
+}
+
 // report delivers the stored statement of the job that just ended. When the
-// agent stops meanwhile it gets one short try, so that nobody waits for the
-// next start, which sends the statement otherwise.
+// agent stops, before that or during it, the statement gets one short try of
+// its own, so that nobody waits for the next start, which sends it otherwise.
 func (a *Agent) report(ctx context.Context, jobID string) {
-	if ctx.Err() != nil {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), stopDeliveryLimit)
-		defer cancel()
+	if ctx.Err() == nil {
+		a.deliver(ctx, jobID)
+		if ctx.Err() == nil || !a.buffer.Has(jobID) {
+			return
+		}
 	}
-	a.deliver(ctx, jobID)
+	last, cancel := context.WithTimeout(context.WithoutCancel(ctx), stopDeliveryLimit)
+	defer cancel()
+	a.deliver(last, jobID)
 }
 
 // How long a stop of the agent waits for a job that began to change the host,
-// and then for its report. Together they stay below TimeoutStopSec of the
-// agent's unit (30 s), after which systemd kills the agent.
+// for one that is cut off then and has to take its change back (UndoLimit),
+// and for its report. Together they stay below TimeoutStopSec of the agent's
+// unit (30 s), after which systemd kills the agent.
 const (
 	stopRunLimit      = 20 * time.Second
+	UndoLimit         = 3 * time.Second
 	stopDeliveryLimit = 5 * time.Second
 )
 

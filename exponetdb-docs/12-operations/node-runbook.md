@@ -171,7 +171,7 @@ As root on the host:
    systemctl start exponetdb-node-helper.socket exponetdb-node.service
    ```
 
-   Stopping waits up to 25 s for a change that has begun, and carries most to
+   Stopping waits up to 28 s for a change that has begun, and carries most to
    their end. A longer one (a restart of PostgreSQL, for example) ends as not
    finished, and agents up to 0.9 cut every change off. So look for a running
    operation of the node before you stop the agent.
