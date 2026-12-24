@@ -42,7 +42,7 @@ func (h helperEffect) EffectStep() string                   { return h.f.effect 
 func (h helperEffect) Precondition(args canon.Object) error { return h.precondition(args) }
 
 func (h helperEffect) Run(ctx context.Context, job *verify.Job, run *agent.Run) (canon.Object, error) {
-	if err := run.BeginEffect(); err != nil {
+	if err := h.f.env.beginWithHelper(ctx, run); err != nil {
 		return nil, err
 	}
 	out, err := h.f.env.Helper.Call(ctx, h.op, job.Envelope)

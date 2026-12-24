@@ -178,7 +178,7 @@ func (p tlsRotate) Run(ctx context.Context, job *verify.Job, run *agent.Run) (ca
 	if err := step(run, "check"); err != nil {
 		return nil, err
 	}
-	if err := run.BeginEffect(); err != nil {
+	if err := p.env.beginWithHelper(ctx, run); err != nil {
 		return nil, err
 	}
 	installed, err := p.env.Helper.Call(ctx, helperproto.OpTLSInstall, job.Envelope)
