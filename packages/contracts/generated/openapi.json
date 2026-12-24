@@ -16001,6 +16001,12 @@
                   "maxItems": 1000,
                   "type": "array"
                 },
+                "discardedAt": {
+                  "description": "Additive: when the newest revision was discarded as never to be applied; absent when it was not (a newer revision is pending again). `states` keeps what each environment holds.",
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                  "type": "string"
+                },
                 "migrationId": {
                   "description": "Migration ULID.",
                   "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
@@ -16367,7 +16373,7 @@
             "description": "When the mirror of this target was last written; null when it never was."
           },
           "state": {
-            "description": "The mirror state of one migration on one target: not_applied (the mirror holds no row), applied (a ledger row, no passed verification), verified (the latest mirrored verification passed), failed (the latest mirrored verification failed, was partial or errored), reverted (the ledger row was reverted), divergent (the target's ledger differs from the mirror in a way no ExponetDB operation explains), unknown (the mirror holds no record of this target at its current generation).",
+            "description": "The mirror state of one migration on one target: not_applied (the mirror holds no row), applied (a ledger row, no passed verification of its own), verified (the latest mirrored verification passed), failed (the latest mirrored verification failed, was partial or errored), reverted (the ledger row was reverted), divergent (the target's ledger differs from the mirror in a way no ExponetDB operation explains), unknown (the mirror holds no record of this target at its current generation).",
             "maxLength": 64,
             "minLength": 1,
             "pattern": "^[a-z][a-z0-9_.:-]*$",
@@ -16401,6 +16407,12 @@
                         "type": "null"
                       }
                     ]
+                  },
+                  "via": {
+                    "description": "Additive: this migration has no run of its own; the run of the baseline that covers it checked it. Passed only when the baseline's latest run passed, the bundle has a verify.sql and the recorded checksum is the bundle's; the state then stays `applied`, as it is no evidence for production. Failed or error when that run names the migration; the state is then `failed`.",
+                    "maxLength": 73,
+                    "pattern": "^baseline:[a-z0-9]+(-[a-z0-9]+)*$",
+                    "type": "string"
                   }
                 },
                 "required": [

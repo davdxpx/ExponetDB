@@ -1,6 +1,6 @@
 import { gzipSync } from 'node:zlib'
 import { WORKER_ACTOR } from '@exponetdb/operations'
-import { TargetError } from '@exponetdb/postgres'
+import { ConnectionBudget, TargetError } from '@exponetdb/postgres'
 import {
   Connector,
   findTarget,
@@ -20,6 +20,7 @@ import {
   FaultProxy,
   runAsSuperuser,
   serverFor,
+  superuserClient,
   type TestServer,
   testTargets,
   withQuietServer,
@@ -812,6 +813,82 @@ describe('health sampler', () => {
     )
     expect(rows[0]?.int('n')).toBeGreaterThan(0)
   }, 240_000)
+
+  describe('a database with a connection limit of its own', () => {
+    const sampleWith = async (
+      limit: number,
+      held: number,
+      samples: number,
+      prepare: (connector: Connector) => void = () => {},
+    ) => {
+      const t = await fresh(target)
+      const name = t.placement?.databaseName ?? ''
+      const connector = new Connector(h.worker, {
+        keyring: h.keyring,
+        process: 'worker',
+        installationId: h.db.installationId,
+        // What the worker has for one cluster.
+        budget: new ConnectionBudget(5),
+      })
+      prepare(connector)
+      const others = await Promise.all(
+        Array.from({ length: held }, () => superuserClient(pg17, name)),
+      )
+      await runAsSuperuser(pg17, 'postgres', [`ALTER DATABASE ${name} CONNECTION LIMIT ${limit}`])
+      try {
+        return await withQuietServer(pg17, () =>
+          Promise.all(
+            Array.from({ length: samples }, () => sampleTarget(healthDeps({ connector }), t)),
+          ),
+        )
+      } finally {
+        await runAsSuperuser(pg17, 'postgres', [`ALTER DATABASE ${name} CONNECTION LIMIT -1`])
+        await Promise.all(others.map((c) => c.end()))
+      }
+    }
+    const names = (o: Awaited<ReturnType<typeof sampleTarget>>) =>
+      o?.result.conditions.map((c) => c.condition)
+
+    it('names the limit when others leave one connection', async () => {
+      const [o] = await sampleWith(4, 3, 1)
+      expect(['degraded', 'unreachable']).toContain(o?.result.state)
+      expect(o?.result.conditions).toContainEqual(
+        expect.objectContaining({
+          condition: 'connections_high',
+          values: { clientBackends: 3, usableSlots: 4, databaseLimit: true },
+        }),
+      )
+    }, 60_000)
+
+    it('names it also when both sessions took the last place from each other', async () => {
+      const refusal = () =>
+        Promise.reject(new TargetError('TARGET_UNAVAILABLE', 'too_many_connections'))
+      const [o] = await sampleWith(4, 3, 1, (connector) => {
+        vi.spyOn(connector, 'forTarget').mockImplementationOnce(refusal)
+        vi.spyOn(connector, 'open').mockImplementationOnce(refusal)
+      })
+      expect(o?.result.state).toBe('unreachable')
+      expect(names(o)).toContain('connections_high')
+    }, 60_000)
+
+    it('reads as unreachable when others hold every connection', async () => {
+      const [o] = await sampleWith(4, 4, 1)
+      expect(o?.result.state).toBe('unreachable')
+      expect(names(o)).not.toContain('connections_high')
+    }, 60_000)
+
+    it('stays healthy when others leave two', async () => {
+      const [o] = await sampleWith(4, 2, 1)
+      expect([o?.result.state, names(o)]).toEqual(['healthy', []])
+    }, 60_000)
+
+    it("never takes ExponetDB's own sessions for a full database, six samples at once", async () => {
+      const all = await sampleWith(6, 0, 6)
+      expect(all.map((o) => [o?.result.state, names(o)])).toEqual(
+        Array.from({ length: 6 }, () => ['healthy', []]),
+      )
+    }, 60_000)
+  })
 
   it('never shows a target as healthy when a pooler path passes SELECT 1 but hangs parameterized queries', async () => {
     proxy.setMode({ kind: 'pass' })

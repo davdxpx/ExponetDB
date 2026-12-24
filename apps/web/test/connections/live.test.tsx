@@ -9,6 +9,7 @@ import {
   DiagnosticsWorld,
   lockGraph,
   mountDiagnostics,
+  openRow,
   project,
   session,
   sessionList,
@@ -206,8 +207,12 @@ describe('live, pause and refresh', () => {
   it('offers cancel and terminate only as the session actions, disabled without the permission', async () => {
     mountDiagnostics(CONNECTIONS, world())
     await screen.findAllByText('shop-api')
-    // Wave 9: the actions live in their own panel (test/wave9/session-actions.test.tsx).
-    for (const button of screen.queryAllByRole('button', { name: /terminate|cancel|kill/i })) {
+    const actions = () => screen.queryAllByRole('button', { name: /terminate|cancel|kill/i })
+    expect(actions()).toEqual([])
+    // They act on one session, so they stand in its row (test/wave9/session-actions.test.tsx).
+    await openRow(user())
+    expect(actions()).toHaveLength(2)
+    for (const button of actions()) {
       expect(button.closest('[data-slot="session-actions"]')).not.toBeNull()
       expect(button).toBeDisabled()
     }
