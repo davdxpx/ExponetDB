@@ -840,7 +840,8 @@ jobs:
     # whole flow in one test (control-plane.md §9: REST plans, the gateway and
     # worker roles, the e2e-built agent and helper, a restart through systemd);
     # it is first in its group, because it uses the cluster of the step below as it is.
-    # `update` installs an agent at the places of a real host and refuses a machine that has one: it is alone.
+    # `update` and `agent-in-place` install an agent at the places of a real host and remove it; both
+    # refuse a machine that has one. `agent-in-place` builds the newest released agent from its tag.
     # The groups take about the same time. A runner per scenario costs more than it
     # saves: preparing one takes longer than most scenarios, and pull requests wait for runners.
     name: Host scenarios ${{ matrix.scenarios }} (systemd)
@@ -855,12 +856,14 @@ jobs:
           - partition journal
           - capabilities enrollment
           - roles-tls-credentials secrets job-keys identity production
-          - update
+          - update agent-in-place
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         timeout-minutes: 5
         with:
           persist-credentials: false
+          # Full history where a release is read from its tag.
+          fetch-depth: ${{ contains(matrix.scenarios, 'agent-in-place') && '0' || '1' }}
 
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         timeout-minutes: 5

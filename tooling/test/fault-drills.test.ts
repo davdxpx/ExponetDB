@@ -35,7 +35,10 @@ function titles(path: string): string[] {
   return [...read(path).matchAll(pattern)].map((m) => m.at(-1) ?? '')
 }
 
-/** Runs every scenario there is with every pair: a new one runs by itself, and only `update` is left out. */
+/**
+ * Runs every scenario there is with every pair: a new one runs by itself. Only the two that install
+ * an agent of their own are left out, where the pair cannot do what they test.
+ */
 const MIXED_LOOP = `failed=""
 for nth in $releases; do
   mixed="$RUNNER_TEMP/mixed-$nth"
@@ -55,6 +58,8 @@ for nth in $releases; do
     scenario="$(basename "$file" .host.test.ts)"
     # The agents up to 0.9 cannot update themselves (ADR-0042).
     if [ "$scenario" = update ] && [[ "\${EXDB_NODE_AGENT_RELEASE:-}" =~ ^0\\.[0-9]\\. ]]; then continue; fi
+    # It makes its own pair of agents, and here the one of this commit is missing.
+    if [ "$scenario" = agent-in-place ] && [ "$side" = old-agent ]; then continue; fi
     echo "::group::$side $nth: $scenario"
     sudo -E env "PATH=$PATH" "EXDB_TEST_PG_URL=$EXDB_TEST_PG_URL" "EXDB_NODE_CLUSTERS=$EXDB_NODE_CLUSTERS" \\
       EXDB_NODE_E2E_AGENT_USER=exdbagent "EXDB_LAB_RUN_DIR=$RUNNER_TEMP/lab-runs/$side-$nth" \\
