@@ -173,6 +173,7 @@ describe('exclusivity domains', () => {
       `target:${t}:schema`,
       `cluster:${c}:backup`,
       `cluster:${c}:config`,
+      `cluster:${c}:replication`,
       `target:${t}:maintenance`,
     ]
     fc.assert(

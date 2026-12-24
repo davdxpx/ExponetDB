@@ -1,0 +1,25 @@
+schema: exponetdb.migration/v1
+id: 01MAKJ8G47YT76M7KXRH0HS92T
+name: standby-records
+description: |
+  What the Control Store has to know before it can build a standby (ADR-0043 §7).
+  registry.cluster_epochs hands out the numbers that order the steps of a
+  cluster's servers: they only grow, one per operation. A member of a cluster
+  gets a state (building, active, stopped) with the epoch and the operation
+  that set it, so a server counts as a holder of the cluster's data, and with it
+  as production, before the first byte is copied and until the copy is erased.
+  registry.standby_copies records the supervised base copies, one per epoch and
+  at most one per cluster that is not known to be over; backups.runs stays
+  apart, because a copy of many hours must not hold up the nightly backup. A
+  cluster gets one member for now: a second one is refused.
+  operations.operation_locks takes the domain cluster:<id>:replication.
+  Additive: no frozen bundle changes; an existing member stays valid and active.
+dependsOn:
+  - 01MAK8AR6HTGBAQZ3ERQVPDMQ0
+execution:
+  transactional: true
+compatibility:
+  declared: additive
+verification:
+  expectations: auto
+  runtimeChecks: verify.sql

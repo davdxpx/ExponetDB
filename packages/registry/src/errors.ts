@@ -52,7 +52,9 @@ export type ConflictReason =
   | 'cluster_not_agent_managed'
   | 'member_is_primary'
   | 'member_exists'
+  | 'cluster_has_member'
   | 'member_not_found'
+  | 'member_has_standby'
 
 export function conflict(reason: ConflictReason): RegistryError {
   return new RegistryError('REGISTRY_CONFLICT', { reason })

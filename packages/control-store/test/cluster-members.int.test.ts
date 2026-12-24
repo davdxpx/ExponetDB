@@ -170,10 +170,16 @@ const pidOf = async (c: pg.Client) =>
   (await c.query('SELECT pg_backend_pid() AS pid')).rows[0].pid as number
 
 describe('adding a member', () => {
-  it('takes one live membership per cluster and server, with the time of the database', async () => {
+  it('takes one live member per cluster for now, with the time of the database', async () => {
     const w = await world()
     const first = await member(w)
-    expect(await asWorker(INSERT, [await add(), w.cluster, w.standby])).toMatch(/^23505 /)
+    const other = await server()
+    await node(other, [w.identifier])
+    for (const s of [w.standby, other]) {
+      expect(await asWorker(INSERT, [await add(), w.cluster, s])).toMatch(
+        /^EXG07 .*one member for now/,
+      )
+    }
     const { rows } = await db.asSuperuser((c) =>
       c.query(
         'SELECT added_at > now() - interval $$1 hour$$ AS ok FROM registry.cluster_members WHERE added_by_operation_id = $1',
@@ -359,12 +365,17 @@ describe('the primary is never a member', () => {
     })
   })
 
-  it('lets only one of two members of the same server in', async () => {
+  it('lets only one of two members on two servers in that meet', async () => {
     const w = await world()
+    const other = await server()
+    await node(other, [w.identifier])
     const [a, b] = [await add(), await add()]
-    const both = await Promise.all([a, b].map((id) => asWorker(INSERT, [id, w.cluster, w.standby])))
+    const both = await Promise.all([
+      asWorker(INSERT, [a, w.cluster, w.standby]),
+      asWorker(INSERT, [b, w.cluster, other]),
+    ])
     expect(both.filter((r) => r === null)).toHaveLength(1)
-    expect(both.find((r) => r !== null)).toMatch(/^23505 /)
+    expect(both.find((r) => r !== null)).toMatch(/^EXG07 .*one member for now/)
   })
 })
 

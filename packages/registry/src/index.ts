@@ -303,6 +303,26 @@ export {
   retirementClear,
   serverRetirement,
 } from './retirement.ts'
+export {
+  beginStandby,
+  bindStandbyCopyJob,
+  type MemberState,
+  openStandbyCopy,
+  recordStandbyCopy,
+  replicationDomain,
+  type StandbyCopy,
+  type StandbyCopyState,
+  type StandbyCopyStatus,
+  type StandbyMember,
+  type StandbyStep,
+  standbyBuilt,
+  standbyCopy,
+  standbyGone,
+  standbyKept,
+  standbyMember,
+  standbyStopped,
+  takeEpoch,
+} from './standby.ts'
 export { type RegistryChain, type RegistryChains, registryChains } from './subjects.ts'
 export {
   brand,

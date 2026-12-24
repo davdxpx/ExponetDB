@@ -14,7 +14,7 @@ import { OperationError } from './errors.ts'
  * force-release shortcut.
  */
 const DOMAIN =
-  /^(?:target:tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}:(?:schema|maintenance)|cluster:cls_[0-7][0-9A-HJKMNP-TV-Z]{25}:(?:config|backup)|node:nod_[0-7][0-9A-HJKMNP-TV-Z]{25}:packages)$/
+  /^(?:target:tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}:(?:schema|maintenance)|cluster:cls_[0-7][0-9A-HJKMNP-TV-Z]{25}:(?:config|backup|replication)|node:nod_[0-7][0-9A-HJKMNP-TV-Z]{25}:packages)$/
 
 export function isDomainKey(value: string): boolean {
   return DOMAIN.test(value)

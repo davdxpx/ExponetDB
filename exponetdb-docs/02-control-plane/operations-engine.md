@@ -740,6 +740,7 @@ then, for target domains, as PostgreSQL advisory locks in the target
 | `target:<id>:maintenance` | restore, placement move, decommission | everything on that target |
 | `cluster:<id>:config` | config apply, reload, restart, TLS rotate, roles, extensions, hba | itself, `node:<id>:packages`, cluster restart affects all targets: restart also takes `target:*:schema` of placed targets |
 | `cluster:<id>:backup` | backup run on that cluster | itself |
+| `cluster:<id>:replication` | **[PLANNED]** building, rebuilding, stopping and erasing a standby, later the switchover ([ADR-0043](../01-architecture/adr/0043-second-server-and-switchover.md)); the domain exists | itself |
 | `node:<id>:packages` | package update; an update of the agent (`node.agent.update`, which also takes `config` and `backup` of every cluster whose primary runs on the server); the node's job-key changes (`node.config.update`, [control-plane.md §9.8](../07-node-agent/control-plane.md#98-job-key-rotation-nodeconfigupdate)) | itself, `cluster:*:config` on that node |
 
 Reads never take exclusivity domains.

@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **Accepted for development** (OD-12, 2026-12-22: option (b), decided under the owner's delegation). Built: the host-side steps and their lab, reading the replication state, and the members of a cluster (§8, pieces 1, 2a, 3 and 4a). Not built: everything else in §8 |
+| Status | **Accepted for development** (OD-12, 2026-12-22: option (b), decided under the owner's delegation). Built: the host-side steps and their lab, reading the replication state, and the members of a cluster (§8, pieces 1, 2a, 2b, 3 and 4a), and the records piece 4b writes. Not built: everything else in §8 |
 | Date | 2026-12-22 |
 | Builds on | [ADR-0014](./0014-node-agent-outbound-mtls.md) (outbound agent, no shell), [ADR-0024](./0024-node-trust-model.md) (signed jobs, sealed values), [ADR-0037](./0037-durable-long-running-node-capabilities.md) (supervised engine runs) |
 | Related | OD-12, [OD-103](../../00-product/open-decisions.md#od-103-an-old-primary-that-comes-back-after-a-forced-takeover), [`registry.md` §3](../../02-control-plane/registry.md#3-changing-where-a-target-lives) |
@@ -55,7 +55,7 @@ and the fence empties them on the old primary too. The pre-check names them.
 - **A row** is the cluster, the server, when and by which operation it was added
   and removed, and nothing observed. Role, lag and slot are read, not stored
   here: a stored copy would be believed after it stopped being true. A removed
-  row stays as history. A server is a member of a cluster at most once at a time.
+  row stays as history. A cluster has one member at a time for now (§7).
 - **Added by a plan** (`registry.cluster.member.add`) on an active cluster that the
   node agent manages. The other server is active, has a live node of its own, and
   that node reports the cluster's system identifier exactly once. The database
@@ -197,6 +197,14 @@ file outside the data directory (a copy of the data never carries it along),
 and it refuses a step of a lower epoch. Within one epoch a member has one part:
 the primary is fenced and then follows, the standby is promoted, or it is held
 and then follows, or a server is built from a copy (§7) and then follows.
+
+**[DECIDED]** (2026-12-24) The Control Store hands the numbers out
+(`registry.cluster_epochs`): the next one of the cluster, one per operation, kept for
+ever. After a restore of the Control Store its records can be behind what the hosts wrote
+down, and a host would refuse every step, or take a new one for the repetition of an old one.
+So an operation first asks both hosts for the epoch they recorded and takes one above it.
+A jump of more than a million is refused: a host that names an absurd number must not use
+up the numbers that follow.
 
 So a step may be repeated without harm, and a step that arrives late, after
 the switchover went on or was given up, does nothing. A damaged epoch file
@@ -357,6 +365,27 @@ heard of the takeover, is [OD-103](../../00-product/open-decisions.md#od-103-an-
   generates the password when it dispatches the jobs, seals it for the
   standby's host and the SCRAM verifier for the primary's, and keeps neither.
   The connection verifies the server certificate (`verify-full`).
+- **[DECIDED]** (2026-12-24) A cluster has **one standby for now**; a second member is
+  refused (`cluster_has_member`). All standbys would share the one login role, and building
+  one renews its password: the other would lose its access at its next connection. The way
+  to several is a role of its own for each standby, named in the member's record, created
+  with its slot and dropped with it. Then the refusal goes, in the plan and in the guard.
+- The server becomes a member **before** anything is copied (state `building`), so it
+  counts as production from the first byte. It is `active` after its copy
+  succeeded and the server follows, or when a rebuild failed and the host found the old standby
+  still running. A failed attempt keeps the membership until the
+  host confirms that no copy is left.
+- The first checkpoint of the copy is spread, not immediate: an immediate one is a burst on
+  the primary's disk. The copy starts some minutes later for it.
+- A copy whose slot lost its WAL (`max_slot_wal_keep_size` was reached) is worthless. The
+  worker reads the slot on the primary with every status of the copy and ends the run at once
+  with that reason (`STANDBY_SLOT_LOST`), not when the standby fails to follow.
+- Removing takes two plans. **Stop** stops the server, drops its slot and locks the role; the
+  data stays, and the server stays a member (`stopped`) and production. There is no slot any
+  more after it: who wants the standby back builds it again, and the plan says so before.
+  **Erase** deletes the data later and ends the membership; there is no way back from it.
+- Extensions and collations are compared from the system catalogs only, as the observer. No
+  table and no function of an application is touched.
 - Every standby reads through its own slot. The slot is dropped when its owner
   becomes a standby itself. `max_slot_wal_keep_size` must be set: a dead
   standby must never fill the primary's disk.
@@ -401,7 +430,7 @@ Each can be merged by itself.
 | 2b | The same as a page in the Web App and as text in the CLI, both servers side by side (`GET /clusters/{id}/replication`, `cluster replication`) | built |
 | 3 | Members of a cluster in the Control Store (a new, additive bundle), registration and removal through a plan, `replication.inspect@1` on a member's node, REST and CLI | built |
 | 4a | The host-side steps that make a standby from a copy, rebuild it and drop its slot, and their lab | built |
-| 4b | Create, check, rebuild and remove a standby: capabilities, the supervised copy, operations and plans | planned |
+| 4b | Create, check, rebuild, stop and erase a standby: capabilities, the supervised copy, operations and plans | the Control Store's records are built ([`registry.md` §4.7](../../02-control-plane/registry.md#47-the-records-of-building-a-standby)); the rest planned |
 | 5 | The switchover: capabilities, operation, pre-check, giving up | planned |
 | 6 | Web App and CLI, both under the same names | planned |
 | 7 | The forced takeover (after OD-103) | planned |

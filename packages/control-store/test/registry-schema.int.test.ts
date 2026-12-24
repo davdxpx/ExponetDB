@@ -932,6 +932,8 @@ describe('upgrade from the accepted G3B schema', () => {
         '01MAK0SS95Y751NBV5FR95PZGB',
         // The members of a cluster (ADR-0043 §1).
         '01MAK8AR6HTGBAQZ3ERQVPDMQ0',
+        // What the Control Store knows before it builds a standby (ADR-0043 §7).
+        '01MAKJ8G47YT76M7KXRH0HS92T',
       ])
       expect(after.verifications.every((v) => v.status === 'passed')).toBe(true)
       expect(after.state.status).toBe('current')

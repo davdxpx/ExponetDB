@@ -1546,7 +1546,9 @@ export const ERRORS = {
             // ADR-0043 §1, registry.cluster.member.add and .remove.
             'member_is_primary',
             'member_exists',
+            'cluster_has_member',
             'member_not_found',
+            'member_has_standby',
             // The named node serves another server than the one that answers for the cluster.
             'node_not_of_cluster',
             // ADR-0042 §8, node.agent.update: the release of this Control Plane's image.

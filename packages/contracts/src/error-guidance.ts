@@ -964,6 +964,11 @@ export const ERROR_GUIDANCE = {
         resolution: 'fix_input',
         remediation: 'Nothing to do: this server is already a member of the cluster.',
       },
+      cluster_has_member: {
+        resolution: 'fix_input',
+        remediation:
+          'A cluster has one standby for now, and another server is its member already. Remove that member first (exponetdb cluster member-remove), then plan again.',
+      },
       node_not_of_cluster: {
         resolution: 'fix_input',
         remediation:
@@ -973,6 +978,11 @@ export const ERROR_GUIDANCE = {
         resolution: 'fix_input',
         remediation:
           'This server is not a member of the cluster now. Read the members of the cluster and name one of them.',
+      },
+      member_has_standby: {
+        resolution: 'fix_input',
+        remediation:
+          'Ending the record alone would leave the data of this standby, and perhaps its slot on the primary, behind. Stop the standby unless it is stopped already, then erase it: that ends the membership. When its host is gone for good, decommission its node instead of the erasure, then remove the member.',
       },
       policy_drill_node_omitted: {
         resolution: 'fix_input',

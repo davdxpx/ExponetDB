@@ -20,6 +20,7 @@ import {
 import type { RegistryActor } from './policy.ts'
 import { getCluster, getServer } from './reads.ts'
 import { type ClusterRecord, ts } from './records.ts'
+import { standbyMember } from './standby.ts'
 
 /**
  * The members of a cluster (ADR-0043 §1, registry.md §4.6): the servers that
@@ -209,6 +210,17 @@ async function membership(
   return rows[0]?.text('added_by_operation_id') ?? null
 }
 
+/** The operation that added the member the cluster has now, whichever server it is, or null. */
+async function anyMembership(q: Queryable, clusterId: string): Promise<string | null> {
+  const { rows } = await q.query(
+    'registry.members.any',
+    `SELECT added_by_operation_id FROM registry.cluster_members
+      WHERE cluster_id = $1 AND removed_at IS NULL ORDER BY added_at LIMIT 1`,
+    [clusterId],
+  )
+  return rows[0]?.text('added_by_operation_id') ?? null
+}
+
 /** The cluster whose members change; the tier of its data is what the member's server gets. */
 async function memberCluster(tx: Tx, clusterId: string): Promise<ClusterRecord> {
   const cluster = await getCluster(tx, clusterId)
@@ -236,6 +248,8 @@ export async function planClusterMemberAdd(
   if (server.state === 'retired') throw conflict('server_retired')
   if (cluster.serverId === serverId) throw conflict('member_is_primary')
   if ((await membership(tx, clusterId, serverId)) !== null) throw conflict('member_exists')
+  // One for now (ADR-0043 §7); the guard refuses the second whatever a process sends.
+  if ((await anyMembership(tx, clusterId)) !== null) throw conflict('cluster_has_member')
   const node = await adoptionNode(
     tx,
     { serverId, systemIdentifier: cluster.systemIdentifier },
@@ -335,6 +349,28 @@ async function clusterReport(
   }
 }
 
+/**
+ * Whether a person may end the membership by record, as the guard decides. Yes for a standby
+ * that somebody else made. One that ExponetDB copied has to be stopped, and no live node may be
+ * left that could erase its data.
+ */
+async function endsByRecord(q: Queryable, clusterId: string, serverId: string): Promise<boolean> {
+  const member = await standbyMember(q, clusterId, serverId)
+  if (member === undefined) return true
+  if (member.state === 'building') return false
+  const { rows } = await q.query(
+    'registry.members.ends_by_record',
+    member.state === 'stopped'
+      ? `SELECT 1 FROM nodes.nodes n WHERE n.server_id = $2 AND ${LIVE_NODE} AND $1::text IS NOT NULL`
+      : `SELECT 1 FROM registry.standby_copies r JOIN nodes.nodes n ON n.node_id = r.node_id
+           JOIN registry.cluster_members m ON m.cluster_id = r.cluster_id AND m.server_id = n.server_id
+          WHERE r.cluster_id = $1 AND n.server_id = $2 AND r.state = 'succeeded'
+            AND m.removed_at IS NULL AND r.created_at >= m.added_at`,
+    [clusterId, serverId],
+  )
+  return rows.length === 0
+}
+
 /** `registry.cluster.member.remove`: the server is no longer a member; its data stays where it is. */
 export async function planClusterMemberRemove(
   tx: Tx,
@@ -346,6 +382,7 @@ export async function planClusterMemberRemove(
   const cluster = await memberCluster(tx, clusterId)
   const added = await membership(tx, clusterId, serverId)
   if (added === null) throw conflict('member_not_found')
+  if (!(await endsByRecord(tx, clusterId, serverId))) throw conflict('member_has_standby')
   const tier = clusterRegistryTier(cluster)
   return storeRegistryPlan(tx, context, actor, {
     kind: 'registry.cluster.member.remove',
@@ -392,7 +429,7 @@ export class ClusterMemberAddKind extends RegistryKind {
       ['systemIdentifier', expected.text('systemIdentifier'), cluster?.systemIdentifier ?? null],
       ['clusterTier', expected.textOrNull('clusterTier'), tierNow(cluster)],
       ['serverState', expected.text('serverState'), server?.state ?? null],
-      ['membership', null, await membership(q, c.text('clusterId'), serverId)],
+      ['membership', null, await anyMembership(q, c.text('clusterId'))],
     ])
     if (changed.length > 0) return changed
     const node = await reportingNode(
@@ -474,6 +511,7 @@ export class ClusterMemberRemoveKind extends RegistryKind {
         expected.text('membership'),
         await membership(q, clusterId, c.text('serverId')),
       ],
+      ['standby', null, (await endsByRecord(q, clusterId, c.text('serverId'))) ? null : 'built'],
       ['clusterTier', expected.textOrNull('clusterTier'), tierNow(await getCluster(q, clusterId))],
     ])
   }

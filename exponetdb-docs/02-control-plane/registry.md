@@ -625,7 +625,8 @@ changes anything on a host.
   approval unless the cluster is declared `nonprod` and hosts no production
   target (`registry.cluster-member-approval`).
 - **Adding** needs an active cluster that the node agent manages, an active
-  server that is not the primary and not a member already, and a live node of
+  server that is not the primary and not a member already, no other member of the
+  cluster (one for now, `cluster_has_member`), and a live node of
   that server whose last report names the cluster's `system_identifier` exactly
   once. The plan binds all of it and the cluster's tier; it is checked again at
   acceptance, at the start and under the row locks (`PLAN_STALE`).
@@ -657,7 +658,8 @@ changes anything on a host.
   accept writes hold different data. The server page names the clusters of which it holds a
   standby (`memberOf`).
 - **Removing** ends the record, which stays as history; the server can become a
-  member again. It works when the node is gone. A standby on the server keeps
+  member again. It works when the node is gone; a standby that ExponetDB
+  copied is stopped first (§4.7). A standby on the server keeps
   running and keeps the data, so remove it there first. The plan says whether the
   server's node reported the cluster when it last connected, and when that was
   (`clusterOnServer`: `reported`, `not_reported`, or `unknown` without a live node). It never
@@ -666,14 +668,59 @@ changes anything on a host.
   with a live membership is not retired (blocker `cluster_member`).
 - **The Control Store guard.** Bundle `cluster-members` (additive) refuses
   whatever a process sends, also when two transactions meet: the primary as a
-  member, a member as the cluster's server, a second live row for one server and
-  cluster, a change of a row other than its one removal, and a retirement with a
+  member, a member as the cluster's server, a second live member of a cluster, a change
+  of a row other than its state (§4.7) and its one removal, and a retirement with a
   live membership (`EXG06`, `EXG07`). The rules that read memberships work under
   READ COMMITTED only and refuse another isolation level.
 - Tests: `packages/control-store/test/cluster-members.int.test.ts`,
   `packages/registry/test/cluster-members.int.test.ts`, and through REST and the
   worker `apps/server/test/node-operations.int.test.ts` and
   `apps/server/test/node-agent-update.int.test.ts`.
+
+### 4.7 The records of building a standby
+
+**[DECIDED]** (2026-12-24, [ADR-0043 §7](../01-architecture/adr/0043-second-server-and-switchover.md#7-creating-checking-and-rebuilding-a-standby))
+Bundle `standby-records` (additive) and `packages/registry/src/standby.ts`.
+**[PLANNED]** The operations that write them (`cluster.standby.create`, `.rebuild`, `.stop`,
+`.erase`); no interface offers one yet.
+
+- **Epochs** (`registry.cluster_epochs`): the numbers that order the steps of a cluster's
+  servers. They only grow, one per operation, and are never deleted. An operation may start
+  above what a host recorded, at most a million above the last one.
+- **The state of a member.** A member that a person recorded (§4.6) is `active` and has no
+  epoch. One that ExponetDB builds has the epoch and the operation that set its state:
+
+  | From | To | By | Needs |
+  |---|---|---|---|
+  | no member | `building` | `cluster.standby.create` | a live node on the server, which need not report the cluster yet |
+  | any | `building` | `cluster.standby.rebuild` | a live node on the server and no other member |
+  | `building` | `active` | the operation that builds | a copy of its epoch that succeeded |
+  | `building` | `active`, `stopped` | a rebuild that failed | what the host found in the place; the member was recorded by a person or a copy on this server succeeded once |
+  | `building`, `active` | `stopped` | `cluster.standby.stop` | the member is being built, or a copy on this server succeeded once |
+  | `stopped` | removed | `cluster.standby.erase`, or `registry.cluster.member.remove` | by record only without a live node on the server (`member_has_standby`): that the data went with the host is then the word of the person |
+  | `building` | removed | the creation that began it, after the host confirmed that nothing is left | |
+
+  A change by `cluster.standby.*` needs the newest epoch of the cluster, because a host would
+  refuse an older one, and so does the start of a copy. Only a creation that takes back its own
+  membership does not. An operation takes its epoch as late as it can: one that is taken and not
+  used keeps an earlier operation from finishing, and then the standby is built again or stopped. In every state the server counts as a holder of the cluster's data (§4.6): its tier does
+  not fall while a copy, or half of one, may be there. While a copy is open or its state is
+  unknown, the member does not change. A standby that ExponetDB copied cannot be removed by
+  record before it was stopped, because its slot on the primary would stay; one that a person
+  recorded can while it is `active` and no copy on its server ever succeeded, also after a
+  rebuild of it failed.
+- **Base copies** (`registry.standby_copies`): one per epoch, at most one per cluster that is
+  not known to be over. A copy keeps its identity and the job that started it, a finished one
+  never changes, and one that did not succeed names its reason. When a host is gone for good
+  with a copy open, the operation has to record it as `lost`; until then the member does not change.
+  A copy is recorded as `failed`, `canceled` or `lost` only when its host confirmed that it can
+  no longer take the place, or is gone for good: a finished copy is never corrected, and the
+  rules above read from it whether ExponetDB's data and slot can be there. It is not a row of `backups.runs`: that
+  table admits one open run per cluster, and a copy of many hours would hold up the nightly
+  backup.
+- **One at a time.** The operations hold `cluster:<id>:replication`
+  ([`operations-engine.md` §7](./operations-engine.md#7-exclusivity-domains)).
+- Tests: `packages/registry/test/standby-records.int.test.ts`.
 
 ## 5. Registry and REOSA's infrastructure register
 
