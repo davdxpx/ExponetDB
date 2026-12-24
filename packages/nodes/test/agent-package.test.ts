@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { NODE_PROTOCOL_LIMITS } from '@exponetdb/contracts'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { loadAgentPackage } from '../src/index.ts'
+import { agentSetup, loadAgentPackage, setupCommand } from '../src/index.ts'
 
 /** The release a Control Plane offers, read from its image (ADR-0042 §3). */
 
@@ -25,16 +25,18 @@ const manifest = Buffer.from(
     commit: 'c'.repeat(40),
     protocolMajors: [1],
     architectures: {
+      arm64: { sha256: 'a2'.repeat(32), files: [] },
       amd64: {
+        sha256: 'a1'.repeat(32),
         files: [program, empty].map((f) => ({ path: 'x', sha256: hex(f), size: f.length })),
       },
     },
   }),
 )
 
-async function release(): Promise<void> {
+async function release(content = manifest): Promise<void> {
   await mkdir(join(dir, 'files'))
-  await writeFile(join(dir, 'manifest.json'), manifest)
+  await writeFile(join(dir, 'manifest.json'), content)
   await writeFile(join(dir, 'manifest.json.sig'), 'signature')
   for (const f of [program, empty]) {
     await writeFile(join(dir, 'files', hex(f)), f)
@@ -53,6 +55,12 @@ describe('the agent release of the image', () => {
       '{"version":"1.3.0"}',
       '{"version":1,"commit":"c","protocolMajors":[1],"architectures":{}}',
       '{"version":"1.3.0","commit":"c","architectures":{}}',
+      '{"version":"1.3.0","commit":"c","protocolMajors":[1],"architectures":{}}',
+      '{"version":"1.3.0","commit":"c","protocolMajors":[1],"architectures":{"amd64":{"files":[]}}}',
+      ...['null', '""', '1', `"${'A1'.repeat(32)}"`, `"${'a1'.repeat(32)}\\n"`].map(
+        (digest) =>
+          `{"version":"1.3.0","commit":"c","protocolMajors":[1],"architectures":{"amd64":{"files":[],"sha256":${digest}}}}`,
+      ),
     ]) {
       await writeFile(join(dir, 'manifest.json'), damaged)
       await writeFile(join(dir, 'manifest.json.sig'), 'signature')
@@ -68,6 +76,12 @@ describe('the agent release of the image', () => {
     if (p === undefined) throw new Error('no release')
     expect(p.version).toBe('1.3.0')
     expect(p.manifestDigest).toBe(`sha256:${hex(manifest)}`)
+    expect(p.download).toEqual({
+      amd64: 'a1'.repeat(32),
+      arm64: 'a2'.repeat(32),
+      manifest: hex(manifest),
+      signature: hex(Buffer.from('signature')),
+    })
     const bytes = (r: { data: string } | undefined) => Buffer.from(r?.data ?? '!', 'base64url')
 
     const whole = await p.read({ part: 'manifest', digest: p.manifestDigest, offset: 0 })
@@ -96,6 +110,41 @@ describe('the agent release of the image', () => {
     expect(await p.read({ part: 'signature', digest: other, offset: 0 })).toBeUndefined()
     // The manifest is not a file of the release.
     expect(await p.read({ part: 'file', digest: p.manifestDigest, offset: 0 })).toBeUndefined()
+  })
+
+  it.each([
+    ['amd64', 'arm64'],
+    ['arm64', 'amd64'],
+  ])('serves updates with %s alone, held to the same checks', async (listed, absent) => {
+    const files = [program, empty].map((f) => ({ path: 'x', sha256: hex(f), size: f.length }))
+    const content = Buffer.from(
+      JSON.stringify({
+        version: '1.3.0',
+        commit: 'c'.repeat(40),
+        protocolMajors: [1],
+        architectures: { [listed]: { sha256: 'a1'.repeat(32), files } },
+      }),
+    )
+    await release(content)
+    const p = await loadAgentPackage(dir)
+    if (p === undefined) throw new Error('no release')
+    expect(p.download).toMatchObject({ [listed]: 'a1'.repeat(32), [absent]: null })
+    expect(p.manifestDigest).toBe(`sha256:${hex(content)}`)
+    const part = { part: 'file', digest: `sha256:${hex(program)}`, offset: 0 } as const
+    expect((await p.read(part))?.size).toBe(program.length)
+    // Only the line for a new server needs both.
+    expect(await agentSetup(async () => p)).toEqual({
+      state: 'incomplete',
+      version: '1.3.0',
+      command: null,
+    })
+    expect(() => setupCommand(p)).toThrow('cannot be named')
+
+    await truncate(join(dir, 'files', hex(program)), PIECE + 1)
+    await expect(loadAgentPackage(dir)).rejects.toThrow('missing or has another size')
+    await writeFile(join(dir, 'files', hex(program)), program)
+    await rm(join(dir, 'manifest.json.sig'))
+    await expect(loadAgentPackage(dir)).rejects.toThrow('signature is missing')
   })
 
   it('never serves a part it cannot read whole', async () => {
