@@ -1,5 +1,6 @@
 import { type AdmittedRead, registerAdmittedRead } from './admitted-read.ts'
 import { type Admission, admitRead, checkRelationKinds, checkUserCode } from './parser/admission.ts'
+import { parseWith } from './parser/parse.ts'
 import { resolveRelationKinds, resolveUserCode } from './relations.ts'
 import type { TargetSession } from './session.ts'
 
@@ -21,10 +22,14 @@ export async function admitReadOn(
   if (relationRefusal !== undefined) return relationRefusal
   const codeRefusal = checkUserCode(await resolveUserCode(session))
   if (codeRefusal !== undefined) return codeRefusal
+  const parsed = parseWith(session.facts.major, text)
+  const statement = parsed.ok ? parsed.statements[0] : undefined
+  if (statement === undefined) throw new TypeError('an admitted text holds one statement')
   return {
     ok: true,
     read: registerAdmittedRead({
       text,
+      statement: text.slice(statement.start, statement.end),
       statementClass: admission.statementClass,
       analyze: admission.analyze,
       relations: admission.relations,

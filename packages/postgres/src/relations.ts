@@ -49,15 +49,17 @@ export async function resolveRelationKinds(
  * - an index expression or predicate, a partition key or an extended
  *   statistics expression: the planner folds their constant calls when it
  *   loads them, for any statement that reads the table;
- * - a range type's `subtype_diff`, which the planner calls to estimate `&&`.
+ * - a range type's `subtype_diff`, which the planner calls to estimate `&&`;
+ * - a constraint of a domain: a value becomes one of the domain in a read too, not only in a
+ *   write (an input function, a cast, a record or array function). There a built-in counts as
+ *   user code too when it is volatile or runs SQL text (`query_to_xml` and its kind).
  *
  * Admission cannot see any of this (G4 correction reviews: an implicit cast
  * from a tenant's enum ran from `lower(c)`; an index `WHERE x > f(1)` ran
  * `f` from `SELECT count(*) FROM t WHERE x = 1`). The target-side step of
  * `data.read` admission refuses a database that has one; table `CHECK`
  * constraints run only under constraint exclusion, which read-only sessions
- * pin off. Column defaults, generated columns and domain constraints run on
- * writes, not reads.
+ * pin off. Column defaults and generated columns run on writes, not reads.
  */
 const USER_CODE = sql`WITH code AS (
   SELECT p.oid FROM pg_catalog.pg_proc p
@@ -68,6 +70,12 @@ const USER_CODE = sql`WITH code AS (
   UNION ALL
   SELECT 'pg_catalog.pg_operator'::pg_catalog.regclass::pg_catalog.oid, o.oid
     FROM pg_catalog.pg_operator o JOIN code c ON c.oid = o.oprcode::pg_catalog.oid
+), domain_checks AS (
+  -- The functions a constraint of a domain calls, by name or through an operator; an SQL text one of them runs leaves no dependency.
+  SELECT k.oid, m.f[1]::pg_catalog.oid AS called
+    FROM pg_catalog.pg_constraint k
+         CROSS JOIN LATERAL pg_catalog.regexp_matches(k.conbin::text, ':(?:op)?funcid (\\d+)', 'g') AS m(f)
+   WHERE k.contypid <> 0
 ), reached AS (
   SELECT DISTINCT d.classid, d.objid
     FROM callers r
@@ -77,6 +85,12 @@ const USER_CODE = sql`WITH code AS (
       OR (d.classid = 'pg_catalog.pg_class'::pg_catalog.regclass AND d.objsubid = 0)
       OR (d.classid = 'pg_catalog.pg_type'::pg_catalog.regclass AND EXISTS (
             SELECT 1 FROM pg_catalog.pg_type t WHERE t.oid = d.objid AND t.typtype = 'r'))
+      OR (d.classid = 'pg_catalog.pg_constraint'::pg_catalog.regclass AND EXISTS (
+            SELECT 1 FROM pg_catalog.pg_constraint k WHERE k.oid = d.objid AND k.contypid <> 0))
+  UNION
+  SELECT 'pg_catalog.pg_constraint'::pg_catalog.regclass, x.oid
+    FROM domain_checks x JOIN pg_catalog.pg_proc p ON p.oid = x.called
+   WHERE p.provolatile = 'v' OR p.proname ~ '_to_xml'
 )
 SELECT o.type, o.identity
   FROM reached x CROSS JOIN LATERAL pg_catalog.pg_identify_object(x.classid, x.objid, 0) o
