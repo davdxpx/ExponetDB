@@ -116,7 +116,7 @@ to **[DECIDED]** with a link to the resolved entry.
 | OD-98 | Lock risk of a metadata-only `ADD COLUMN` on production | **decided** 2026-12-07 by the orchestrating session under the owner's delegation ([D-30](../14-roadmap/maturation/decisions.md)): (a), as built (raised 2026-12-06, maturation round 2, UXT-5 N8; D-MIG-7) | (a) keep `high` and the approval (default, built); (b) `medium` when the column is metadata-only and the bundle's `lockTimeout` is short; (c) `medium` for every metadata-only `ADD COLUMN` | nothing | yes |
 | OD-101 | Scope of the session conditions of target health (maturation CI-ROOT) | **decided** 2026-12-07 by the orchestrating session under the owner's delegation ([D-32](../14-roadmap/maturation/decisions.md)): (b); implementation is a follow-up | conditions from the sessions of the whole server, as built; recommendation (b): judge `idle_in_transaction`, `long_running`, `stalled_sessions` and `lock_waits` on the target's own database and keep the server-wide ones (connections, a transaction that holds back the server's horizon) as their own conditions; `xid_age_high` is already per database | nothing | yes |
 | OD-103 | An old primary that comes back after a forced takeover | open | (a) ask the other server first, start anyway after one minute without an answer, and stop as soon as the takeover is known | the forced takeover (ADR-0043 piece 7); not the switchover by hand | yes |
-| OD-104 | Handing a marked database to a new installation | open (2026-12-24); nothing is built | (a) an operation of its own: the old installation is locked out of the cluster first, ExponetDB checks what it can see, a person answers for the rest | taking databases over after a lost keyring or a lost Control Store; registration stays refused until then | yes |
+| OD-104 | Handing a marked database to a new installation | open (2026-12-24); nothing is built | (a) an operation of its own: an administrator of the cluster confirms it, the operation sets new passwords first, ExponetDB checks what it can see, a person answers for the rest | taking databases over after a lost keyring or a lost Control Store; registration stays refused until then | yes |
 
 ---
 
@@ -2954,15 +2954,17 @@ owner's words in the initiative's `status.md`): option (a), as built. Every
   database as soon as it is replaced, but not on the cluster and the host: there
   only its logins and its agent count.
 - **Options.** (a) An operation of its own, for people only, `critical`, with an
-  approval on production. The old installation is locked out first: new passwords
-  for all ExponetDB logins, and an agent enrolled with the new installation. ExponetDB checks the
-  owner and the shape of the marker and the ledger, the id of the old installation
-  that the person names, and that no foreign ExponetDB session is open. The person
-  states that the old installation is off. The ledger is then adopted by a second
-  plan (`ledger.reconcile`). (b) The same, but only with a release signed by the old
-  installation; it cannot give one when it is lost, which is the case at hand.
-  (c) No operation: a superuser removes the marker by hand, unchecked and without
-  an audit event.
+  approval on production. Its plan covers the whole cluster and lists every database
+  that carries the marker of the old installation. An administrator of the cluster
+  confirms it outside ExponetDB with a one-time number that belongs to this plan
+  only. The operation itself sets new passwords for all ExponetDB logins, and every
+  host of the cluster with an agent is enrolled with the new installation. ExponetDB
+  checks the owner and the shape of the marker and the ledger, the id of the old
+  installation that the person names, the event triggers of the database, and that no
+  foreign ExponetDB session is open. The person states that the old installation is
+  off. The ledger is then adopted by a second plan (`ledger.reconcile`). (b) The same,
+  but only with a release signed by the old installation; it cannot give one when it
+  is lost, which is the case at hand. (c) No operation; the refusal stays.
 - **Recommendation.** (a).
 - **Related, not decided here.** A database of this installation that was restored
   from a logical backup into another cluster (`other_target`) stays the same target and moves: the
