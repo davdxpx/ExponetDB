@@ -12,6 +12,8 @@ import {
 import {
   type ControlStore,
   ControlStoreError,
+  EXDB_LOCK_NAMESPACE,
+  lockKey2,
   type Queryable,
   type Tx,
 } from '@exponetdb/control-store'
@@ -237,6 +239,13 @@ function policySettingsContent(plan: PlanRecord): PolicySettingsContent | undefi
     return undefined
   }
   return { ...scope, ruleId, params, revision }
+}
+
+/** The revision of the installation's setting a plan for one target was judged on; null when it names none. */
+function installationRevisionOf(plan: PlanRecord): number | null {
+  const expected = plan.body['expectedState']
+  const revision = isJsonObject(expected) ? expected['installationRevision'] : undefined
+  return typeof revision === 'number' ? revision : null
 }
 
 // ----- planning (serve, in the caller's transaction) -----
@@ -744,7 +753,11 @@ export async function planPolicySettingsUpdate(
       actor: operationActor(actor),
       subject: {},
       content,
-      expectedState: { revision: latest.revision },
+      // A setting of one target is judged against what it inherits: both must still hold.
+      expectedState: {
+        revision: latest.revision,
+        ...(inherited === undefined ? {} : { installationRevision: inherited.revision }),
+      },
       analysis: { before: currentEffective.value, after: nextEffective.value },
       policy,
     },
@@ -938,7 +951,7 @@ abstract class AccessKind implements OperationKind {
   abstract checkBindings(plan: PlanRecord): Promise<readonly ChangedBinding[]>
   abstract execute(
     ctx: ExecutionContext,
-  ): Promise<'applied' | 'not_applied' | 'partially_applied' | 'unknown' | typeof REACH_LOST>
+  ): Promise<'applied' | 'not_applied' | 'partially_applied' | 'unknown' | NotWritten>
   abstract verify(ctx: ExecutionContext): Promise<'passed' | 'failed' | 'partial' | 'error'>
   abstract reconcile(ctx: ExecutionContext): Promise<'applied' | 'not_applied' | 'unknown'>
 
@@ -985,8 +998,8 @@ abstract class AccessKind implements OperationKind {
 
   /** Runs one effect transaction; a refusal of a Control Store guard means nothing was applied. */
   protected async effect(
-    fn: (tx: Tx) => Promise<boolean | typeof REACH_LOST>,
-  ): Promise<'applied' | 'not_applied' | 'unknown' | typeof REACH_LOST> {
+    fn: (tx: Tx) => Promise<boolean | NotWritten>,
+  ): Promise<'applied' | 'not_applied' | 'unknown' | NotWritten> {
     try {
       const applied = await this.store.transaction(`auth.kind.${this.kind}`, fn)
       if (typeof applied === 'object') return applied
@@ -1048,12 +1061,19 @@ async function lockPeopleOfPlan(tx: Tx, ctx: ExecutionContext, identityId: strin
   )
 }
 
+/** A change that was not written, with its reason. */
+interface NotWritten {
+  readonly outcome: 'not_applied'
+  readonly errorCode: 'GRANT_REVOKED' | 'PLAN_STALE'
+  readonly detail: JsonObject
+}
+
 /** Why such a change was not written: the giver, an approver or the person changed since the apply. */
-const REACH_LOST = {
+const REACH_LOST: NotWritten = {
   outcome: 'not_applied',
   errorCode: 'GRANT_REVOKED',
   detail: {},
-} as const
+}
 
 /**
  * Whether the change of a partial administrator is still theirs to make, judged once more in the
@@ -1302,10 +1322,36 @@ export class PolicySettingsUpdateKind extends AccessKind {
     if (content === undefined) {
       return [{ binding: 'content', actual: 'invalid' }]
     }
-    const latest = await latestRevision(this.store, content.ruleId, content)
-    return latest.revision === content.revision - 1
-      ? []
-      : [{ binding: 'settingsRevision', expected: content.revision - 1, actual: latest.revision }]
+    return this.#changed(this.store, plan, content)
+  }
+
+  /** What was changed since the plan: the setting itself, or the one of the installation above it. */
+  async #changed(
+    q: Queryable,
+    plan: PlanRecord,
+    content: NonNullable<ReturnType<typeof policySettingsContent>>,
+  ): Promise<readonly ChangedBinding[]> {
+    const changed: ChangedBinding[] = []
+    const latest = await latestRevision(q, content.ruleId, content)
+    if (latest.revision !== content.revision - 1) {
+      changed.push({
+        binding: 'settingsRevision',
+        expected: content.revision - 1,
+        actual: latest.revision,
+      })
+    }
+    if (content.scopeKind === 'target') {
+      const inherited = await latestRevision(q, content.ruleId)
+      const expected = installationRevisionOf(plan)
+      if (inherited.revision !== expected) {
+        changed.push({
+          binding: 'installationSettingsRevision',
+          expected,
+          actual: inherited.revision,
+        })
+      }
+    }
+    return changed
   }
 
   async execute(ctx: ExecutionContext) {
@@ -1314,6 +1360,17 @@ export class PolicySettingsUpdateKind extends AccessKind {
       return 'not_applied' as const
     }
     return this.effect(async (tx) => {
+      // Two changes of one rule take turns: neither is written on a state the other replaced.
+      await tx.query(
+        'auth.kind.policy_settings.lock',
+        'SELECT pg_advisory_xact_lock($1::int, $2::int)',
+        [EXDB_LOCK_NAMESPACE, lockKey2(`policy/rule-settings/${content.ruleId}`)],
+      )
+      const changed = (await this.#changed(tx, ctx.plan, content)).map((c) => c.binding)
+      if (changed.length > 0) {
+        const detail = { changedBindings: changed }
+        return { outcome: 'not_applied', errorCode: 'PLAN_STALE', detail }
+      }
       await tx.query(
         'auth.kind.policy_settings.insert',
         `INSERT INTO policy.rule_settings (scope_kind, scope_id, rule_id, revision, params, operation_id, created_by)

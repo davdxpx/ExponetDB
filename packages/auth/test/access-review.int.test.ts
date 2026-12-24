@@ -6,6 +6,7 @@ import {
   isAuthError,
   me,
   pageRoleBindings,
+  planPolicySettingsUpdate,
   planRoleBindingCreate,
   policySettingsView,
   type SessionContext,
@@ -228,6 +229,40 @@ describe('the access review', () => {
     expect(rules.approvals?.selfApproval).toMatchObject({ allowed: true, revision: 2 })
     // It stays readable and is marked: this rule is never decided for one target.
     expect(rules.rules[0]?.takesTargetSettings).toBe(false)
+  })
+
+  it('does not write the setting of one target when the installation changed at the last moment', async () => {
+    const planned = await h.deps.store.transaction('test.plan', (tx) =>
+      planPolicySettingsUpdate(tx, a.context, ownerSession, {
+        scopeKind: 'target',
+        scopeId: ids.stageTarget,
+        ruleId: 'data.read',
+        params: { mode: 'by_tier' },
+      }),
+    )
+    const kind = a.kinds.get('access.policy_settings.update')
+    expect(await kind?.checkBindings?.(planned)).toEqual([])
+    // Changed after the worker's own check of the plan.
+    await h.db.asSuperuser((c) =>
+      c.query(
+        `INSERT INTO policy.rule_settings (scope_kind, scope_id, rule_id, revision, params, operation_id, created_by)
+         VALUES ('installation', 'installation', 'data.read', 1, '{"mode": "humans_only"}', $1, 'test')`,
+        [ids.op],
+      ),
+    )
+    const operationId = newId('op', Date.now())
+    expect(await kind?.execute({ plan: planned, operationId } as never)).toEqual({
+      outcome: 'not_applied',
+      errorCode: 'PLAN_STALE',
+      detail: { changedBindings: ['installationSettingsRevision'] },
+    })
+    const written = await h.db.asSuperuser((c) =>
+      c.query('SELECT 1 FROM policy.rule_settings WHERE scope_id = $1 AND rule_id = $2', [
+        ids.stageTarget,
+        'data.read',
+      ]),
+    )
+    expect(written.rowCount).toBe(0)
   })
 
   it('pages truthfully past the largest page: limit + 1 rows, a real cursor, nothing lost (REV-ACC R-2)', async () => {

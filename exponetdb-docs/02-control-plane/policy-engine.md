@@ -457,6 +457,10 @@ registered target's id; product, project and environment settings are not
 planned yet. For a target setting, the effective parameters before and
 after include what the target inherits from the installation, so
 `access.policy-safety` judges the change against what applies there.
+**[DECIDED]** (2026-12-24) Such a plan is therefore bound to both revisions,
+the target's and the installation's: when either was changed since, the
+apply is refused with `PLAN_STALE`. Changes of one rule take turns, and the
+revisions are read once more in the transaction that writes the setting.
 **[OBSERVED]** (`packages/policy/src/target-settings.ts`) A setting of one
 target is planned only for a rule that is decided with a target in its subject
 (reading rows, sessions, migrations, drift, a restore, an interrupted

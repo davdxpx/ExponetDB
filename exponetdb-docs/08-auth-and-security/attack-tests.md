@@ -25,6 +25,7 @@ A token, a session, a key or a second factor in the wrong hands.
 | Somebody asks to confirm an emergency access to learn which databases exist | the same answer for an existing and an unknown one, and nothing shown about it | `apps/server/test/http-breakglass.int.test.ts` "tells nobody by a proof for an activation which targets exist" |
 | The same from the command line, with a consent that does not reach the database | the same answer as for an unknown one | `apps/server/test/http-stepup.int.test.ts` "shows nothing about a target outside the consent: it answers like an unknown one" |
 | A narrow consent asks about a confirmation or a plan of a wider one | not found | `apps/server/test/http-stepup.int.test.ts` "shows a step-up and the plan it is for only to the consent that may read them" |
+| An older plan for one database is applied after a rule was tightened for all | refused as outdated | `apps/server/test/http-approval-ux.int.test.ts` "is not applied after the setting of the installation above it changed" |
 | A code from the authenticator app is used twice | refused | `packages/auth/test/login.int.test.ts` "never accepts the same TOTP code twice" |
 | An API key is found long after it was made | it has an end, at most 365 days away, and can be revoked | `packages/auth/test/oauth-service.int.test.ts` "needs an expiry within 365 days and ends at revocation and at expiry" |
 | A forged statement of a service account | refused | `packages/auth/test/oauth-service.int.test.ts` "refuses forged, foreign, expired and unbounded assertions" |

@@ -8,7 +8,7 @@ import {
   processNextOperation,
   readOperation,
 } from '@exponetdb/operations'
-import { ACCESS_RULES, RuleRegistry } from '@exponetdb/policy'
+import { ACCESS_RULES, DATA_RULES, RuleRegistry } from '@exponetdb/policy'
 import {
   type AccessPolicyContext,
   type ApplyResult,
@@ -47,7 +47,7 @@ export function accessHarness(h: Harness): AccessHarness {
   const worker = h.db.store('exdb_worker')
   return {
     context: {
-      registry: new RuleRegistry(ACCESS_RULES),
+      registry: new RuleRegistry([...ACCESS_RULES, ...DATA_RULES]),
       codeVersion: '0.1.0+test',
       clock: h.clock,
     },
