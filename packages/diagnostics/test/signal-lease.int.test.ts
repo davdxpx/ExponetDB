@@ -7,6 +7,7 @@ import {
   WORKER_ACTOR,
 } from '@exponetdb/operations'
 import { CONNECTION_RULES, REGISTRY_RULES, RuleRegistry } from '@exponetdb/policy'
+import type { TargetSession } from '@exponetdb/postgres'
 import {
   applyRegistryPlan,
   type Connector,
@@ -171,6 +172,26 @@ function storeStoppedAt(name: string, here: () => Promise<void>): ControlStore {
   } as unknown as ControlStore
 }
 
+/** The worker's connector whose operator session does `instead` of sending the signal. */
+function atSignal(instead: () => Promise<never>): Connector {
+  return {
+    forTarget: async (...args: Parameters<Connector['forTarget']>) => {
+      const opened = await h.workerConnector.forTarget(...args)
+      if (args[1] !== 'operator') return opened
+      const session = {
+        facts: opened.session.facts,
+        role: opened.session.role,
+        close: () => opened.session.close(),
+        query: (...query: Parameters<TargetSession['query']>) =>
+          query[0].text.includes('pg_terminate_backend')
+            ? instead()
+            : opened.session.query(...query),
+      } as unknown as TargetSession
+      return { ...opened, session }
+    },
+  } as unknown as Connector
+}
+
 /** A session to end and the accepted operation that ends it. */
 async function planned(name: string) {
   const client = await loginClient(server, role, testRolePassword(role), databaseName())
@@ -268,6 +289,54 @@ describe('a termination and the lease of its worker', () => {
     })
     expect(await operationError(h, s.operationId)).toMatchObject({ code: 'CONTROL_PLANE_DEGRADED' })
     expect(await s.alive()).toBe(true)
+    await s.end()
+  }, 60_000)
+
+  it('that may have been sent is unknown, not refused, while the session still lives', async () => {
+    const s = await planned('answer lost')
+    // The connection breaks at the signal: whether the target got it cannot be known.
+    await work({ connector: atSignal(() => Promise.reject(new Error('connection lost'))) })
+    expect(await s.alive()).toBe(true)
+    expect(await readOperation(h.worker, s.operationId)).toMatchObject({
+      state: 'needs_attention',
+      applyOutcome: 'unknown',
+    })
+    await s.end()
+  }, 60_000)
+
+  it('is unknown for the next worker when the first was lost at the signal', async () => {
+    const s = await planned('worker lost')
+    const at = hold()
+    const late = work({
+      connector: atSignal(async () => {
+        await at.here()
+        throw new Error('connection lost')
+      }),
+    })
+    await Promise.race([at.reached, late])
+    await runOut(s.operationId)
+    await work()
+    const recorded = await readOperation(h.worker, s.operationId)
+    expect(recorded).toMatchObject({ state: 'needs_attention', applyOutcome: 'unknown' })
+    at.go()
+    await late
+    expect(await readOperation(h.worker, s.operationId)).toEqual(recorded)
+    await s.end()
+  }, 60_000)
+
+  it('that the target sent is applied and verified by the next worker', async () => {
+    const s = await planned('answer recorded')
+    const store = storeStoppedAt('operations.driver.executed', () =>
+      Promise.reject(new Error('worker lost')),
+    )
+    await work({ store }).catch(() => undefined)
+    await runOut(s.operationId)
+    await work()
+    expect(await readOperation(h.worker, s.operationId)).toMatchObject({
+      state: 'succeeded',
+      applyOutcome: 'applied',
+      verificationOutcome: 'passed',
+    })
     await s.end()
   }, 60_000)
 

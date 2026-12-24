@@ -459,6 +459,22 @@ export interface ConnectionKindDeps extends SnapshotDeps {
   readonly clock: Clock
 }
 
+/** The step of an operation from the moment on which its signal may be sent. */
+const SIGNAL_STEP = 'signal'
+const SIGNAL_STARTED = `INSERT INTO operations.operation_events (operation_id, kind, detail)
+  VALUES ($1, 'step_started', jsonb_build_object('step', $2::text))`
+const SIGNAL_FINISHED = `INSERT INTO operations.operation_events (operation_id, kind, detail)
+  VALUES ($1, 'step_finished', jsonb_build_object('step', $2::text, 'outcome', $3::text))`
+/** Whether a signal may have been sent, and what the worker recorded about it. */
+const SIGNAL_RECORDED = `SELECT f.outcome
+  FROM operations.operation_events s
+  LEFT JOIN LATERAL (SELECT e.detail->>'outcome' AS outcome FROM operations.operation_events e
+                      WHERE e.operation_id = s.operation_id AND e.kind = 'step_finished'
+                        AND e.detail->>'step' = $2
+                      ORDER BY e.event_id DESC LIMIT 1) f ON true
+ WHERE s.operation_id = $1 AND s.kind = 'step_started' AND s.detail->>'step' = $2
+ LIMIT 1`
+
 const POLL_MS = 500
 const POLLS = 6
 
@@ -543,13 +559,26 @@ abstract class SignalKind implements OperationKind {
     }
     try {
       let until: string
+      let asked = false
       try {
         await requireIdentity(session, target, this.deps.installationId)
         await diagnosticLimits(session)
         until = await signalDeadline(session)
         // Asked last, after the target's clock: nothing is sent once another worker may take over.
-        const held = await this.deps.store.transaction('observation.connections.lease', (tx) =>
-          leaseHeld(tx, ctx.operationId, ctx.leaseOwner, LEASE_REMAINING_MS),
+        asked = true
+        // The same transaction records that a signal may follow, for whoever reconciles.
+        const held = await this.deps.store.transaction(
+          'observation.connections.lease',
+          async (tx) => {
+            if (!(await leaseHeld(tx, ctx.operationId, ctx.leaseOwner, LEASE_REMAINING_MS))) {
+              return false
+            }
+            await tx.query('observation.connections.signal_started', SIGNAL_STARTED, [
+              ctx.operationId,
+              SIGNAL_STEP,
+            ])
+            return true
+          },
         )
         if (!held) {
           return {
@@ -559,6 +588,8 @@ abstract class SignalKind implements OperationKind {
           }
         }
       } catch (error) {
+        // The transaction may have committed without its answer; nothing was sent.
+        if (asked) await this.#finished(ctx, 'not_applied')
         return { outcome: 'not_applied', errorCode: failureCodeOf(error) }
       }
       let sent: SignalResult
@@ -570,11 +601,14 @@ abstract class SignalKind implements OperationKind {
           (error.sqlstate === '42501' || error.code === 'PERMISSION_DENIED')
         ) {
           // The operator lacks pg_signal_backend, or the backend became a superuser's.
+          await this.#finished(ctx, 'not_applied')
           return { outcome: 'not_applied', errorCode: 'PERMISSION_DENIED' }
         }
+        await this.#finished(ctx, 'unknown')
         return 'unknown'
       }
       await this.#audit(ctx, target, c, sent).catch(() => undefined)
+      await this.#finished(ctx, sent === 'signaled' ? 'applied' : 'not_applied')
       if (sent === 'signaled') return 'applied'
       return {
         outcome: 'not_applied',
@@ -585,6 +619,19 @@ abstract class SignalKind implements OperationKind {
     } finally {
       await session.close()
     }
+  }
+
+  async #finished(
+    ctx: ExecutionContext,
+    outcome: 'applied' | 'not_applied' | 'unknown',
+  ): Promise<void> {
+    await this.deps.store
+      .query('observation.connections.signal_finished', SIGNAL_FINISHED, [
+        ctx.operationId,
+        SIGNAL_STEP,
+        outcome,
+      ])
+      .catch(() => undefined)
   }
 
   async #audit(
@@ -647,12 +694,25 @@ abstract class SignalKind implements OperationKind {
     return 'failed'
   }
 
-  /** After a lost worker: still unchanged is `not_applied`; anything else cannot be attributed. */
+  /**
+   * After a lost worker or answer: `applied` when the worker recorded that the target sent the
+   * signal (verification reads the session), `not_applied` only when no signal can have been sent
+   * and the session is unchanged. Everything else is unknown: a session may have the signal and
+   * not have acted on it yet, and a session that changed cannot be attributed.
+   */
   async reconcile(ctx: ExecutionContext): Promise<'applied' | 'not_applied' | 'unknown'> {
     try {
       const c = contentOf(ctx.plan)
       const target = await findTarget(this.deps.store, c.targetId)
       if (target === undefined) return 'unknown'
+      const { rows } = await this.deps.store.query(
+        'observation.connections.signal_step',
+        SIGNAL_RECORDED,
+        [ctx.operationId, SIGNAL_STEP],
+      )
+      const recorded = rows[0] === undefined ? 'not_applied' : rows[0].textOrNull('outcome')
+      if (recorded === 'applied') return 'applied'
+      if (recorded !== 'not_applied') return 'unknown'
       return this.settled(c, await this.#observe(target, c.pid)) ? 'unknown' : 'not_applied'
     } catch {
       return 'unknown'

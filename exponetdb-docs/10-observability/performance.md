@@ -422,8 +422,13 @@ Replication and backup sessions are never terminable (policy
   when the backend no longer runs that query (gone, not active, or another
   `query_start`), a termination when the backend with that pid and start is
   gone; still there is `failed`, unreadable is `error`. After a lost worker,
-  reconciliation says `not_applied` when nothing changed and `unknown`
-  otherwise (the change cannot be attributed).
+  reconciliation goes by the step `signal`, which the transaction of the lease
+  check records as started and the worker as finished with its outcome. Finished
+  as sent is `applied` (verification then reads the session). Started without a
+  known outcome is `unknown`: a session that still lives may have the signal and
+  not have acted on it yet. Not started, or finished as not sent, is
+  `not_applied` when nothing changed and `unknown` otherwise (the change cannot
+  be attributed).
 
 ## 6. Performance of ExponetDB's own diagnostics
 
