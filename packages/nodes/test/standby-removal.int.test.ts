@@ -434,6 +434,26 @@ describe('erasing a standby', () => {
     expect(await refused(make(p, planStandbyErase))).toEqual(['place_open'])
   })
 
+  it('nor when the stop wrote its own epoch over one that was given twice', async () => {
+    const p = await h.pair()
+    // The host took part in a step of epoch 2 that a restored Control Store forgot. Epoch 2 was
+    // given again, to a rebuild that ended before it reached this host.
+    p.hosts.standby = { ...p.hosts.standby, epoch: 2 }
+    await h.takeEpoch(p, 2)
+    // A first stop leaves the slot there, so a second one finds the epoch of the first.
+    p.faults.set('standby.source.close@1', 'failed')
+    expect(await carry(p, planStandbyStop)).toEqual(PARTLY)
+    p.faults.clear()
+    expect(await carry(p, planStandbyStop)).toEqual(DONE)
+    expect(p.hosts.standby.epoch).toBe(4)
+    expect(await refused(make(p, planStandbyErase))).toEqual(['place_open'])
+    expect(jobs(p)).not.toContain('standby.erase@1')
+    // A copy that provably took the place since ends the doubt.
+    await h.place(p, 5, true)
+    p.hosts.standby = { ...p.hosts.standby, epoch: 5 }
+    expect(await carry(p, planStandbyErase)).toEqual(DONE)
+  })
+
   it('needs no more of a host than the steps it took: a stop without it asks nothing of the next one', async () => {
     const p = await h.pair()
     await h.seed(`UPDATE nodes.nodes SET state = 'decommissioned' WHERE node_id = $1`, [p.nodeId])

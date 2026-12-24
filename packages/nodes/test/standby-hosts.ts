@@ -103,6 +103,8 @@ export interface StandbyWorld {
   operation(kind: string): Promise<string>
   /** A `standby.place@1` of a later rebuild on the standby's host, as its record. */
   place(p: Pair, epoch: number, succeeded: boolean): Promise<void>
+  /** An epoch that a rebuild took and that never reached the standby's host. */
+  takeEpoch(p: Pair, epoch: number): Promise<string>
   /** Writes past the guards: how such a row comes to be is proven elsewhere. */
   seed(sql: string, params: readonly unknown[]): Promise<void>
   /** A production cluster with a standby ExponetDB built, or an attempt that ended half-way. */
@@ -160,13 +162,16 @@ export async function standbyWorld(prefix: string): Promise<StandbyWorld> {
     return id
   }
 
-  async function place(p: Pair, epoch: number, succeeded: boolean) {
+  async function takeEpoch(p: Pair, epoch: number) {
     const operationId = await operation('cluster.standby.rebuild')
     await seed(
       `INSERT INTO registry.cluster_epochs (cluster_id, epoch, operation_id, taken_at) VALUES ($1, $2, $3, now())`,
       [p.clusterId, epoch, operationId],
     )
-    await placeJob(p.nodeId, operationId, succeeded)
+    return operationId
+  }
+  async function place(p: Pair, epoch: number, succeeded: boolean) {
+    await placeJob(p.nodeId, await takeEpoch(p, epoch), succeeded)
   }
   async function placeJob(nodeId: string, operationId: string, succeeded: boolean) {
     await seed(
@@ -512,6 +517,7 @@ export async function standbyWorld(prefix: string): Promise<StandbyWorld> {
     keyring,
     operation,
     place,
+    takeEpoch,
     seed,
     pair,
     async close() {

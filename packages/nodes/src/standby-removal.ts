@@ -374,7 +374,8 @@ async function hostSteps(q: Queryable, clusterId: string, serverId: string) {
   const { rows } = await q.query(
     'nodes.standby.host_steps',
     `WITH steps AS (
-       SELECT e.epoch, j.capability = 'standby.place@1' AS place,
+       SELECT e.epoch, j.job_id, j.node_id, j.operation_id, j.created_at,
+              j.capability = 'standby.place@1' AS place, j.capability = 'standby.stop@1' AS stop,
               COALESCE(j.state = 'completed' AND j.outcome = 'succeeded' AND j.node_signature_valid, false) AS done
          FROM registry.cluster_epochs e
          JOIN nodes.jobs j ON j.operation_id = e.operation_id
@@ -392,7 +393,19 @@ async function hostSteps(q: Queryable, clusterId: string, serverId: string) {
               SELECT FROM registry.cluster_epochs e
                WHERE e.cluster_id = $1 AND e.epoch > p.last AND e.epoch > 1
                  AND NOT EXISTS (SELECT FROM registry.cluster_epochs b
-                                  WHERE b.cluster_id = $1 AND b.epoch = e.epoch - 1)) AS place_open
+                                  WHERE b.cluster_id = $1 AND b.epoch = e.epoch - 1)) OR EXISTS (
+              -- A stop writes its own epoch over the one the host had. What it found right before it
+              -- stays in the answer to its question, and counts for as long as that copy lies there.
+              SELECT FROM steps s
+               WHERE s.stop AND s.epoch > p.last AND NOT EXISTS (
+                 SELECT FROM (
+                   SELECT c.completion -> 'result' AS found FROM nodes.jobs c
+                    WHERE c.operation_id = s.operation_id AND c.node_id = s.node_id
+                      AND c.capability = 'standby.check@1' AND c.created_at <= s.created_at AND c.job_id <> s.job_id
+                      AND c.state = 'completed' AND c.outcome = 'succeeded' AND c.node_signature_valid
+                    ORDER BY c.created_at DESC, c.job_id DESC LIMIT 1) l
+                  WHERE l.found ->> 'place' = 'empty'
+                     OR (l.found ->> 'epoch')::bigint IN (SELECT k.epoch FROM steps k WHERE k.epoch < s.epoch))) AS place_open
        FROM placed p`,
     [clusterId, serverId],
   )

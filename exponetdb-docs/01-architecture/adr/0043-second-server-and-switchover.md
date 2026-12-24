@@ -394,7 +394,8 @@ heard of the takeover, is [OD-103](../../00-product/open-decisions.md#od-103-an-
   again by itself. When the primary does not answer, nothing is erased: the standby could be the last copy.
 - A rebuild writes the new epoch and timeline down on the host before it exchanges the directories. While
   its last `standby.place@1` is not proven to have succeeded, or steps ran that a restored Control Store
-  forgot, nobody can tell which data lies in the place, and nothing is erased. Building the standby
+  forgot, nobody can tell which data lies in the place, and nothing is erased. A stop writes its own epoch
+  over the host's, so what the host answered right before each stop is judged too. Building the standby
   again is the way out, because it keeps the old data beside the new one.
 - **[OPEN]** No answer carries the last WAL position and timeline of the data directory itself. A
   primary that was put back on the same timeline, from a snapshot of its machine, is therefore not
