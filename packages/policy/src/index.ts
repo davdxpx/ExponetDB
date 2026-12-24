@@ -68,6 +68,7 @@ export {
 } from './catalog/nodes.ts'
 export {
   clusterAdoptAgentApproval,
+  clusterMemberApproval,
   driftAcceptProd,
   REGISTRY_RULES,
   targetRegisterProdApproval,

@@ -1413,6 +1413,73 @@ export const registryCommands: readonly CommandSpec[] = [
     },
     file: false,
   }),
+  showCommand({
+    path: ['cluster', 'members'],
+    summary: 'List the servers that hold a standby of a cluster.',
+    description:
+      'The primary is the server of the cluster and not listed. REPLICATION is what the node of the member last said of itself (exponetdb node inspect, replication.inspect@1), at the time in CHECKED: not_checked means that nobody asked it yet.',
+    group: 'registry',
+    args: [{ name: 'cluster', description: 'A cluster id.', required: true }],
+    action: 'cluster.member.list',
+    scopes: MANAGE,
+    output: 'ClusterMemberList',
+    title: 'members',
+    operation: 'listClusterMembers',
+    params: (i) => ({ clusterId: arg(i, 'cluster') }),
+    view: (v) => [
+      {
+        kind: 'table',
+        columns: [
+          { title: 'SERVER' },
+          { title: 'NAME', flexible: true },
+          { title: 'NODE' },
+          { title: 'REPLICATION' },
+          { title: 'CHECKED' },
+        ],
+        rows: v.items.map((m) => [
+          m.serverId,
+          m.serverName,
+          m.nodeId ?? '-',
+          m.replication.state,
+          m.replication.checkedAt ?? '-',
+        ]),
+        empty: 'No members: the cluster runs on one server.',
+      },
+    ],
+  }),
+  planCommand({
+    path: ['cluster', 'member-add'],
+    summary: 'Plan making a server that holds a standby a member of a cluster.',
+    description:
+      'The node of the server must be connected and report the system identifier of the cluster exactly once. Nothing changes on the host. The tier of the server is at least that of the cluster from then on. Applying it needs a fresh re-authentication, and a second person’s approval unless the cluster is declared nonprod.',
+    group: 'registry',
+    args: [
+      { name: 'cluster', description: 'A cluster id.', required: true },
+      { name: 'server', description: 'The server that holds the standby.', required: true },
+    ],
+    action: 'registry.cluster.member.add.plan',
+    scopes: MANAGE,
+    operation: 'planClusterMember',
+    params: (i) => ({ clusterId: arg(i, 'cluster') }),
+    body: (i) => ({ serverId: arg(i, 'server') }),
+    file: false,
+  }),
+  planCommand({
+    path: ['cluster', 'member-remove'],
+    summary: 'Plan removing a member of a cluster.',
+    description:
+      'Only the record ends. A standby on the server keeps running and keeps the data: remove it there first, because the server loses the tier of the cluster. The same rules as for adding a member.',
+    group: 'registry',
+    args: [
+      { name: 'cluster', description: 'A cluster id.', required: true },
+      { name: 'server', description: 'The server of the member.', required: true },
+    ],
+    action: 'registry.cluster.member.remove.plan',
+    scopes: MANAGE,
+    operation: 'planClusterMemberRemoval',
+    params: (i) => ({ clusterId: arg(i, 'cluster'), serverId: arg(i, 'server') }),
+    file: false,
+  }),
   planCommand({
     path: ['cluster', 'declare-memory-limit'],
     summary:

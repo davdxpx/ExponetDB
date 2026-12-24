@@ -993,6 +993,109 @@ describe('what a server is in a pair (ADR-0043)', () => {
   })
 })
 
+describe('the second server of a cluster (ADR-0043 §1)', () => {
+  const STREAMING: JsonObject = {
+    ...CUT_OFF_STANDBY,
+    standby: {
+      ...(CUT_OFF_STANDBY['standby'] as JsonObject),
+      receiver: {
+        status: 'streaming',
+        timeline: 1,
+        slot: 'standby_one',
+        lastMessageAt: '2026-12-24T03:00:00.000Z',
+        reportedLsn: '0/5000000',
+      },
+    },
+  }
+
+  it('becomes a member by a plan a person approves, answers for itself, and takes no other job', async () => {
+    const { w, node: primary } = await setup('prod')
+    const other = await registryWorld(db)
+    const answered = new Set<string>()
+    const standby = await simulatedNode(
+      db,
+      keyring,
+      { ...other, systemIdentifier: w.systemIdentifier },
+      (capability) => {
+        answered.add(capability)
+        return STREAMING
+      },
+    )
+    standby.start()
+    const ask = (capability: string) =>
+      owner.browser.call('POST', `/api/v1/nodes/${standby.nodeId}/inspections`, {
+        capability,
+        clusterId: w.clusterId,
+        args: {},
+      })
+    const members = async () =>
+      (await owner.browser.call('GET', `/api/v1/clusters/${w.clusterId}/members`)).body
+    // The same system identifier alone gives a node no say about the cluster.
+    expect((await ask('replication.inspect@1')).body).toMatchObject({
+      code: 'REGISTRY_CONFLICT',
+      details: { reason: 'cluster_unmapped' },
+    })
+
+    const planned = await owner.browser.call('POST', `/api/v1/clusters/${w.clusterId}/members`, {
+      serverId: other.serverId,
+    })
+    expect([planned.status, planned.body?.code]).toEqual([201, undefined])
+    expect(planned.body).toMatchObject({
+      kind: 'registry.cluster.member.add',
+      class: 'high',
+      requirements: expect.arrayContaining([
+        { kind: 'approval', count: 1, permission: 'plans.approve' },
+        { kind: 'reauth', withinSeconds: 300 },
+      ]),
+    })
+    await owner.reauth()
+    const applied = await owner.browser.call('POST', `/api/v1/plans/${planned.body.id}/apply`, {})
+    expect(applied.body).toMatchObject({ state: 'awaiting_approval' })
+    await drive()
+    expect((await members()).items).toEqual([])
+    expect((await approve(applied.body.id, planned.body.planHash)).status).toBe(200)
+    await drive()
+    expect(await view(applied.body.id)).toMatchObject({
+      state: 'succeeded',
+      verificationOutcome: 'passed',
+    })
+    expect((await members()).items).toMatchObject([
+      {
+        serverId: other.serverId,
+        nodeId: standby.nodeId,
+        replication: { state: 'not_checked', checkedAt: null },
+      },
+    ])
+    const server = await owner.browser.call('GET', `/api/v1/servers/${other.serverId}`)
+    expect(server.body).toMatchObject({ derivedTier: 'prod' })
+
+    const asked = await ask('replication.inspect@1')
+    expect([asked.status, asked.body?.code]).toEqual([202, undefined])
+    await drive()
+    expect((await view(asked.body.id)).state).toBe('succeeded')
+    expect((await members()).items[0].replication).toEqual({
+      state: 'streaming',
+      checkedAt: expect.any(String),
+    })
+    // Every other question and every change about the cluster goes to the primary only.
+    for (const capability of ['postgres.status@1', 'postgres.wal.status@1']) {
+      const refused = await ask(capability)
+      expect(refused.status, capability).toBeGreaterThanOrEqual(400)
+    }
+    const change = await owner.browser.call('POST', `/api/v1/nodes/${standby.nodeId}/plans`, {
+      clusterId: w.clusterId,
+      change: { kind: 'postgres.reload' },
+    })
+    expect(change.body).toMatchObject({
+      code: 'REGISTRY_CONFLICT',
+      details: { reason: 'cluster_unmapped' },
+    })
+    expect([...answered]).toEqual(['replication.inspect@1'])
+    await primary.stop()
+    await standby.stop()
+  })
+})
+
 describe('an extension change and the event triggers of the database', () => {
   const inspectExtensions = (w: World, node: SimulatedNode, major = 2) =>
     owner.browser.call('POST', `/api/v1/nodes/${node.nodeId}/inspections`, {

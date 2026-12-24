@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **Accepted for development** (OD-12, 2026-12-22: option (b), decided under the owner's delegation). Built: the host-side steps and their lab (§8, pieces 1 and 4a). Not built: everything else in §8 |
+| Status | **Accepted for development** (OD-12, 2026-12-22: option (b), decided under the owner's delegation). Built: the host-side steps and their lab, reading the replication state, and the members of a cluster (§8, pieces 1, 2a, 3 and 4a). Not built: everything else in §8 |
 | Date | 2026-12-22 |
 | Builds on | [ADR-0014](./0014-node-agent-outbound-mtls.md) (outbound agent, no shell), [ADR-0024](./0024-node-trust-model.md) (signed jobs, sealed values), [ADR-0037](./0037-durable-long-running-node-capabilities.md) (supervised engine runs) |
 | Related | OD-12, [OD-103](../../00-product/open-decisions.md#od-103-an-old-primary-that-comes-back-after-a-forced-takeover), [`registry.md` §3](../../02-control-plane/registry.md#3-changing-where-a-target-lives) |
@@ -44,7 +44,8 @@ which the plan states in bytes and seconds. A switchover by hand loses
 nothing, except the content of **unlogged** tables: a standby has none of it,
 and the fence empties them on the old primary too. The pre-check names them.
 
-**Members in the Control Store** (piece 3, **[PLANNED]**).
+**Members in the Control Store** (piece 3, built;
+[`registry.md` §4.6](../../02-control-plane/registry.md#46-the-members-of-a-cluster)).
 
 - **The primary is the cluster's server.** `registry.clusters.server_id` names it
   as today. The new table `registry.cluster_members` holds the other servers
@@ -89,7 +90,7 @@ A member is not a drill machine by itself, and a drill machine is not a member: 
 holds a copy for the length of a drill only. When one machine is both, the policy
 names its node and the role is read from the membership, not written a second
 time. The tier of a server counts all three reasons to hold a cluster's data (its
-own cluster, a membership, a drill policy) in one place in `packages/registry`.
+own cluster, a membership and, with ADR-0044, a drill policy) in one place, `server-tier.ts` in `packages/registry`.
 
 ### 2. The fence is PostgreSQL's own: `standby.signal`
 
@@ -391,7 +392,7 @@ Each can be merged by itself.
 | 1 | The host-side steps (`agent/node/internal/replica`) and their lab | built |
 | 2a | `replication.inspect@1`: role, timeline and lag of one server, read by its agent, recorded as a node-signed observation; the CLI returns it as JSON | built |
 | 2b | The same as a page in the Web App and as text in the CLI, both servers side by side | planned |
-| 3 | Members of a cluster in the Control Store (a new, additive bundle), registration through a plan | planned |
+| 3 | Members of a cluster in the Control Store (a new, additive bundle), registration and removal through a plan, `replication.inspect@1` on a member's node, REST and CLI | built |
 | 4a | The host-side steps that make a standby from a copy, rebuild it and drop its slot, and their lab | built |
 | 4b | Create, check, rebuild and remove a standby: capabilities, the supervised copy, operations and plans | planned |
 | 5 | The switchover: capabilities, operation, pre-check, giving up | planned |

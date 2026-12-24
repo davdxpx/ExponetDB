@@ -301,6 +301,11 @@ made, when it is accepted and again under the operation's locks:
 - the node accepted every capability the operation needs in its last
   `hello`, otherwise `CAPABILITY_UNAVAILABLE`.
 
+One read is also taken by the node of a member of the cluster, a server with a
+standby ([`registry.md` §4.6](../02-control-plane/registry.md#46-the-members-of-a-cluster)):
+`replication.inspect@1`, asked of that node by name. Everything else about the
+cluster goes to the node of the cluster's server.
+
 The operation's tier is the stricter of the cluster's derived and declared
 tier; a cluster without either counts as production (fail closed). The plan's subject names the cluster,
 its server, the node and the tier.

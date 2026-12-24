@@ -536,6 +536,9 @@ function registryTier(subject: SubjectKind): TierSemantics {
   }
 }
 
+const MEMBERS =
+  'ADR-0043 §1 (registry.md §4.6): the tier of a second server follows the data it holds'
+
 /** A registry read that shows administrative detail (addresses, credential metadata): registry.manage, human only. */
 const registryRead = (title: string, extra: Partial<ActionDefinition> = {}) =>
   read(title, 'cluster', 'registry.manage', {
@@ -1747,6 +1750,21 @@ export const ACTIONS = {
         "OD-54 option (a), the owner's Wave 9 Part B order of 2026-10-26 §1 item 3 (registry.md §4.5)",
     },
   ),
+  // ADR-0043 §1: the data of a production cluster on a second server.
+  'cluster.member.list': registryRead('List the members of a cluster (servers with a standby)', {
+    wave: '9',
+    basis: MEMBERS,
+  }),
+  'registry.cluster.member.add.plan': registryPlan(
+    'Plan making a server a member of a cluster',
+    'cluster',
+    { tierSemantics: 'production', wave: '9', basis: MEMBERS },
+  ),
+  'registry.cluster.member.remove.plan': registryPlan(
+    'Plan removing a member of a cluster',
+    'cluster',
+    { tierSemantics: 'production', wave: '9', basis: MEMBERS },
+  ),
   // A cluster being registered has no declared tier yet: production authority (fail closed).
   'registry.cluster.register.plan': registryPlan(
     'Plan the registration of an external cluster',
@@ -1818,6 +1836,18 @@ export const ACTIONS = {
       basis:
         "OD-54 option (a), the owner's Wave 9 Part B order of 2026-10-26: human only, production authority also while the tier is unknown, fresh re-authentication, audited, idempotent; the enrolled node of the cluster's server reports its pinned system_identifier exactly once (registry.md §4.5)",
     },
+  ),
+  'registry.cluster.member.add': registryKind(
+    'Make a server that holds a standby a member of a cluster: its tier is at least that of the cluster from then on (nothing changes on the host)',
+    fixed('high'),
+    'cluster',
+    { ...REAUTH, tierSemantics: 'production', wave: '9', basis: MEMBERS },
+  ),
+  'registry.cluster.member.remove': registryKind(
+    'Remove a member of a cluster: its tier no longer counts the data of the cluster (nothing changes on the host)',
+    fixed('high'),
+    'cluster',
+    { ...REAUTH, tierSemantics: 'production', wave: '9', basis: MEMBERS },
   ),
   'registry.cluster.register': registryKind(
     'Register an external cluster (pending, CA bundle and endpoints)',

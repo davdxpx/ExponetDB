@@ -344,6 +344,65 @@ async function ageCreation(node: SimulatedNode) {
   })
 }
 
+describe('an update planned before its server got a copy of production data (ADR-0043 §1)', () => {
+  /** Test-only: the server of `w` becomes a member of a production cluster in one statement. */
+  async function joinsProduction(w: World, node: SimulatedNode) {
+    const primary = await registryWorld(db)
+    await placeTarget(db, primary, 'prod')
+    const operationId = newId('op', Date.now())
+    await db.asSuperuser(async (c) => {
+      // Ended already, so that the worker of the test has nothing to do with it.
+      await c.query('SET session_replication_role = replica')
+      await c.query(
+        `INSERT INTO operations.operations (operation_id, kind, kind_version, state, apply_outcome, verification_outcome,
+                                            actor_kind, client_kind)
+         VALUES ($1, 'registry.cluster.member.add', 1, 'succeeded', 'applied', 'passed', 'system', 'system')`,
+        [operationId],
+      )
+      await c.query('SET session_replication_role = origin')
+      await c.query(
+        `UPDATE nodes.nodes SET clusters = clusters || jsonb_build_array(jsonb_build_object('localName', '17/copy',
+                'systemIdentifier', $2::text)) WHERE node_id = $1`,
+        [node.nodeId, primary.systemIdentifier],
+      )
+      await c.query(
+        `INSERT INTO registry.cluster_members (added_by_operation_id, cluster_id, server_id, added_at)
+         VALUES ($1, $2, $3, now())`,
+        [operationId, primary.clusterId, w.serverId],
+      )
+    })
+    return primary
+  }
+
+  it('is refused when it is applied; a new plan waits for a person', async () => {
+    const { w, node } = await setup('nonprod')
+    const planned = await plan(node)
+    expect(planned.body).toMatchObject({ requirements: [], subject: { tier: 'nonprod' } })
+    const primary = await joinsProduction(w, node)
+    await owner.reauth()
+    const applied = await owner.browser.call('POST', `/api/v1/plans/${planned.body.id}/apply`, {})
+    expect([applied.status, applied.body?.code]).toEqual([409, 'PLAN_STALE'])
+    const again = await plan(node)
+    expect(again.body).toMatchObject({
+      subject: { tier: 'prod' },
+      requirements: [{ kind: 'approval', count: 1, permission: 'plans.approve' }],
+    })
+    expect(again.body.change.content.clusterIds).toEqual([w.clusterId, primary.clusterId].sort())
+    await node.stop()
+  })
+
+  it('does not start when it already waits for the worker', async () => {
+    const { w, node } = await setup('nonprod')
+    const operationId = await apply(node)
+    expect((await view(operationId)).state).toBe('queued')
+    await joinsProduction(w, node)
+    await drive()
+    expect(await view(operationId)).toMatchObject({ state: 'failed', applyOutcome: 'not_started' })
+    expect(await jobsOf(operationId)).toEqual([])
+    await node.stop()
+  })
+})
+
 describe('node.agent.update', () => {
   it('starts the update, follows it, confirms the new version and verifies it', async () => {
     const { w, node, host } = await setup('nonprod')

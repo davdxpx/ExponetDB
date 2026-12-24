@@ -47,6 +47,7 @@ const INSTALLATION_ONLY = [
   'node.lifecycle-reauth',
   'node.prod-apply-approval',
   'registry.cluster-adopt-agent-approval',
+  'registry.cluster-member-approval',
   'registry.execution-role-exception-production',
   'restore.recovery-discard-approval',
 ]

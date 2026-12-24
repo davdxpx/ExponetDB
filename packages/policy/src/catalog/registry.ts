@@ -160,9 +160,44 @@ export const clusterAdoptAgentApproval: Rule = {
   },
 }
 
+/**
+ * `registry.cluster-member-approval` (ADR-0043 §1): a member holds the data of
+ * its cluster, and its server gets the cluster's tier for it. Adding one
+ * vouches for that copy; removing one lowers the server's tier again. Both
+ * need a person's approval unless the cluster is declared nonprod and hosts
+ * no production target. The subject tier is the cluster's registry tier.
+ */
+export const clusterMemberApproval: Rule = {
+  id: 'registry.cluster-member-approval',
+  version: 1,
+  description:
+    'Adding or removing a member of a production or undeclared cluster needs a human approval and a fresh re-authentication.',
+  appliesTo: ['registry.cluster.member.add', 'registry.cluster.member.remove'],
+  severity: 'require',
+  overridableByBreakGlass: false,
+  facts: [],
+  defaults: { approvals: 1, reauthWithinSeconds: 300 },
+  requirements: targetRegisterProdApproval.requirements,
+  evaluate({ request }) {
+    const tier = request.subject.tier
+    if (tier === 'nonprod') {
+      return { result: 'not_applicable', message: 'The cluster is not production.' }
+    }
+    if (tier === 'prod') {
+      return {
+        result: 'fail',
+        message: 'The members of a production cluster change only after a human approval.',
+        facts: { tier },
+      }
+    }
+    return { result: 'unknown', message: 'The tier of the cluster is not known.' }
+  },
+}
+
 export const REGISTRY_RULES: readonly Rule[] = [
   targetRegisterProdApproval,
   driftAcceptProd,
   executionRoleExceptionProduction,
   clusterAdoptAgentApproval,
+  clusterMemberApproval,
 ]

@@ -27,6 +27,8 @@ export const infrastructureMessages = {
     'Nothing blocks the removal now. The plan and its apply check again before anything changes.',
   'infra.retire.group.cluster':
     '{count, plural, one {# cluster on this server is not retired} other {# clusters on this server are not retired}}',
+  'infra.retire.group.cluster_member':
+    '{count, plural, one {# membership in a cluster has not ended} other {# memberships in a cluster have not ended}}',
   'infra.retire.group.node':
     '{count, plural, one {# node of this server is not decommissioned} other {# nodes of this server are not decommissioned}}',
   'infra.retire.group.enrollment_token':
@@ -43,6 +45,8 @@ export const infrastructureMessages = {
     '{count, plural, one {# operation on it is not finished} other {# operations on it are not finished}}',
   'infra.retire.hint.cluster':
     'Open each cluster and remove it first: decommission its targets, retire its databases, then retire the cluster.',
+  'infra.retire.hint.cluster_member':
+    'The server holds a standby of the cluster. Remove the member first: exponetdb cluster member-remove.',
   'infra.retire.hint.node':
     'Open the node, revoke it and then decommission it. A revoked node still blocks.',
   'infra.retire.hint.enrollment_token':

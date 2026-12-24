@@ -16,6 +16,8 @@ import type {
   ClusterBootstrapSql,
   ClusterConfirmRequest,
   ClusterDeclaredTierRequest,
+  ClusterMemberRequest,
+  ClusterMemberView,
   ClusterMemoryLimitRequest,
   ClusterRegisterRequest,
   ClusterRetireRequest,
@@ -137,6 +139,7 @@ import {
   getServer,
   handOverMode,
   isObserved,
+  listClusterMembers,
   listClusters,
   listCredentials,
   listDatabases,
@@ -146,6 +149,7 @@ import {
   listProjects,
   listServers,
   listTargets,
+  MEMBER_LIST_LIMIT,
   type OrganizationVisibility,
   type Page,
   type PageRequest,
@@ -153,6 +157,8 @@ import {
   planClusterConfirm,
   planClusterDeclareMemoryLimit,
   planClusterDeclareTier,
+  planClusterMemberAdd,
+  planClusterMemberRemove,
   planClusterRegister,
   planClusterRetire,
   planDatabaseRegister,
@@ -734,6 +740,23 @@ export class RegistryUseCases {
     )
   }
 
+  /** ADR-0043 §1: a node's answer is shown with its time, never as what is true now. */
+  async members(
+    caller: CallerLike,
+    clusterId: string,
+  ): Promise<{ items: ClusterMemberView[]; truncated: boolean }> {
+    await this.#cluster('cluster.member.list', caller, clusterId)
+    return bounded(await listClusterMembers(this.#h.store, clusterId), MEMBER_LIST_LIMIT, (m) => ({
+      clusterId: brand('cls', m.clusterId),
+      serverId: brand('srv', m.serverId),
+      serverName: m.serverName,
+      addedAt: m.addedAt,
+      addedByOperationId: brand('op', m.addedByOperationId),
+      nodeId: m.nodeId === null ? null : brand('nod', m.nodeId),
+      replication: { state: m.replication, checkedAt: m.checkedAt },
+    }))
+  }
+
   async databases(
     caller: CallerLike,
     clusterId: string,
@@ -1163,6 +1186,36 @@ export class RegistryUseCases {
       idem,
       { kind: 'cluster', clusterId },
       (tx, c, a) => planClusterAdoptAgent(tx, c, a, clusterId, body),
+    )
+  }
+
+  planClusterMember(
+    caller: CallerLike,
+    clusterId: string,
+    body: ClusterMemberRequest,
+    idem?: Idempotency,
+  ) {
+    return this.#plan(
+      caller,
+      'registry.cluster.member.add.plan',
+      idem,
+      { kind: 'cluster', clusterId },
+      (tx, c, a) => planClusterMemberAdd(tx, c, a, clusterId, body),
+    )
+  }
+
+  planClusterMemberRemoval(
+    caller: CallerLike,
+    clusterId: string,
+    serverId: string,
+    idem?: Idempotency,
+  ) {
+    return this.#plan(
+      caller,
+      'registry.cluster.member.remove.plan',
+      idem,
+      { kind: 'cluster', clusterId },
+      (tx, c, a) => planClusterMemberRemove(tx, c, a, clusterId, serverId),
     )
   }
 

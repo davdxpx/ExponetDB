@@ -338,7 +338,8 @@ objects ([C-24](../00-product/constitution.md#c-24-production-is-its-own-authori
 
 - target tier = its environment's tier;
 - cluster tier = max tier of targets placed on it;
-- server and node tier = max tier of clusters on it; for authorization a
+- server and node tier = max tier of clusters on it and of clusters it is a
+  member of (§4.6); for authorization a
   cluster with neither a live target nor a declaration makes it `prod`.
 
 The derived tier is recomputed on every placement change and is part of the
@@ -472,9 +473,9 @@ would be its own hosting operation and is not part of ExponetDB.
 |---|---|---|
 | 1 | `target.decommission` for each target placed on the cluster's databases (or a reviewed move, when one exists) | the target is not active, suspended or registered |
 | 2 | `registry.database.retire` for each registered database | it is a current placement (`database_in_use`) |
-| 3 | `registry.cluster.retire` (`POST /clusters/{id}/retire`, CLI `cluster retire`) | a database is registered on it, a credential submission is being verified, a node job on its host (agent-managed) or an operation naming it is open (`cluster_in_use`) |
+| 3 | `registry.cluster.retire` (`POST /clusters/{id}/retire`, CLI `cluster retire`) | a database is registered on it, a credential submission is being verified, a node job on its host (agent-managed) or an operation naming it is open, it has a member (§4.6) (`cluster_in_use`) |
 | 4 | `node.revoke`, then `node.decommission`, for the server's node | the node's own transitions (revoked is not decommissioned) |
-| 5 | `registry.server.retire` (`POST /servers/{id}/retire`, CLI `server retire`) | a cluster on it is not retired, a node on it is live or revoked, an enrollment token for it can still be redeemed, a node job or an operation naming it is open (`server_in_use`) |
+| 5 | `registry.server.retire` (`POST /servers/{id}/retire`, CLI `server retire`) | a cluster on it is not retired, it is a member of a cluster (§4.6), a node on it is live or revoked, an enrollment token for it can still be redeemed, a node job or an operation naming it is open (`server_in_use`) |
 
 - **What goes with a cluster.** Its active endpoint and credential records
   only say how to reach it: the cluster's retirement retires them in the
@@ -606,6 +607,54 @@ once, never back. The walkthrough is
   only `exdb_worker` may write the columns.
 - Tests: `packages/registry/test/cluster-adopt-agent.int.test.ts` (real
   PostgreSQL), `packages/policy/test/registry-rules.test.ts`.
+
+### 4.6 The members of a cluster
+
+**[DECIDED]** ([ADR-0043 §1](../01-architecture/adr/0043-second-server-and-switchover.md))
+A member is a server that holds a standby of the cluster. The primary is the
+cluster's `server_id` and never a member. A membership is a record of what a
+person approved; nothing observed is stored in it, and neither operation
+changes anything on a host.
+
+- **The operations.** `registry.cluster.member.add` (`POST /clusters/{id}/members`,
+  CLI `cluster member-add`) and `registry.cluster.member.remove`
+  (`POST /clusters/{id}/members/{serverId}/remove`, CLI `cluster member-remove`),
+  no MCP tool. Both are class `high`, human only, `registry.manage` at the
+  **production** registry tier, a fresh re-authentication, audited, and need an
+  approval unless the cluster is declared `nonprod` and hosts no production
+  target (`registry.cluster-member-approval`).
+- **Adding** needs an active cluster that the node agent manages, an active
+  server that is not the primary and not a member already, and a live node of
+  that server whose last report names the cluster's `system_identifier` exactly
+  once. The plan binds all of it and the cluster's tier; it is checked again at
+  acceptance, at the start and under the row locks (`PLAN_STALE`).
+- **The tier of the server is at least that of the cluster** from the same
+  transaction on, in what is shown, in authorization and in every policy
+  decision about a node-wide change (`packages/registry/src/server-tier.ts`,
+  view `registry.server_clusters`). A node-wide operation planned before is
+  checked again when it is applied and when it starts: with stricter
+  requirements it is refused and planned anew. An operation that already runs
+  goes on. A change of one named cluster keeps the tier of that cluster.
+- **Reads.** The node of a member answers `replication.inspect@1` for the
+  cluster; every other capability goes to the primary's node only. The list
+  shows `not_checked` until that node was asked after the server became a
+  member, then `streaming` or `not_streaming` with the time of the answer. The
+  same system identifier does not prove that a server follows: a copied data
+  directory has it too.
+- **Removing** ends the record, which stays as history; the server can become a
+  member again. It works when the node is gone. A standby on the server keeps
+  running and keeps the data, so remove it there first. A server or a cluster
+  with a live membership is not retired (blocker `cluster_member`).
+- **The Control Store guard.** Bundle `cluster-members` (additive) refuses
+  whatever a process sends, also when two transactions meet: the primary as a
+  member, a member as the cluster's server, a second live row for one server and
+  cluster, a change of a row other than its one removal, and a retirement with a
+  live membership (`EXG06`, `EXG07`). The rules that read memberships work under
+  READ COMMITTED only and refuse another isolation level.
+- Tests: `packages/control-store/test/cluster-members.int.test.ts`,
+  `packages/registry/test/cluster-members.int.test.ts`, and through REST and the
+  worker `apps/server/test/node-operations.int.test.ts` and
+  `apps/server/test/node-agent-update.int.test.ts`.
 
 ## 5. Registry and REOSA's infrastructure register
 

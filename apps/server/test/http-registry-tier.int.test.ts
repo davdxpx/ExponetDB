@@ -461,6 +461,24 @@ describe('declared cluster tier and tier-aware registry.manage over REST', () =>
     expect(cluster.body.declaredTier).toBeNull()
   })
 
+  it('refuses to change the members of a cluster with nonprod authority, whatever its tier', async () => {
+    // ADR-0043 §1: a member holds the data of the cluster, and its server gets the tier for it.
+    const server = newId('srv', Date.now())
+    const members = `/api/v1/clusters/${ids.cluster}/members`
+    for (const [method, path, body] of [
+      ['POST', members, { serverId: server }],
+      ['POST', `${members}/${server}/remove`, {}],
+    ] as const) {
+      const byColleague = await colleague.browser.call(method, path, body)
+      expect([byColleague.status, byColleague.body.code], path).toEqual([403, 'PERMISSION_DENIED'])
+      const byCli = await cli(tokens.nonprod, method, path, body)
+      expect([byCli.status, byCli.body.code], path).toEqual([403, 'TIER_NOT_PERMITTED'])
+    }
+    const read = await colleague.browser.call('GET', members)
+    expect([read.status, read.body.code]).toEqual([403, 'PERMISSION_DENIED'])
+    expect((await owner.browser.call('GET', members)).body).toEqual({ items: [], truncated: false })
+  })
+
   it('treats an undeclared cluster as production: no placement with nonprod authority', async () => {
     const name = await newDatabase('tier_undeclared')
     await planAndApply(owner, `/api/v1/clusters/${ids.cluster}/databases`, { name })

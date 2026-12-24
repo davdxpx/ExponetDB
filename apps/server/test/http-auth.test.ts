@@ -178,6 +178,8 @@ describe('served routes (Wave 2 and 4 to 9)', () => {
       'listBackupRuns',
       'listClusterBackups',
       'listClusterFindings',
+      // ADR-0043 §1: the members of a cluster.
+      'listClusterMembers',
       'listDrills',
       'listRestores',
       'planBackupPolicy',
@@ -189,6 +191,8 @@ describe('served routes (Wave 2 and 4 to 9)', () => {
       'planBackupRun',
       // OD-54 (a): adopting an external cluster by the node agent.
       'planClusterAgentAdoption',
+      'planClusterMember',
+      'planClusterMemberRemoval',
       // OD-68 (b): the declared memory limit of a cluster.
       'planClusterMemoryLimit',
       'planClusterRetirement',

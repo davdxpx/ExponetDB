@@ -147,6 +147,15 @@ export {
   TargetStateKind,
 } from './kinds.ts'
 export {
+  ClusterMemberAddKind,
+  type ClusterMemberRecord,
+  ClusterMemberRemoveKind,
+  listClusterMembers,
+  MEMBER_LIST_LIMIT,
+  planClusterMemberAdd,
+  planClusterMemberRemove,
+} from './members.ts'
+export {
   acknowledgeNotification,
   attemptDueDeliveries,
   type ChannelView,

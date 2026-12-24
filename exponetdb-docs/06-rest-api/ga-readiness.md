@@ -133,3 +133,15 @@ would need `/api/v2` unless `ServerProvider` is marked open
 (`x-extensible-enum`, [`../01-architecture/versioning.md` §2](../01-architecture/versioning.md#2-rules-for-additive-changes))
 before GA. Marking it open makes its SDK type `string`
 ([OD-49](../00-product/open-decisions.md#od-49-the-server-provider-enum-and-apiv1-ga)).
+
+## 8. Update 2026-12-24: the members of a cluster
+
+**[OBSERVED]** Three routes are new (`GET` and `POST /clusters/{id}/members`,
+`POST /clusters/{id}/members/{serverId}/remove`,
+[`registry.md` §4.6](../02-control-plane/registry.md#46-the-members-of-a-cluster)).
+The closed enum `RetirementDependencyKind` gets the value `cluster_member`, and
+the `id` of such a dependency of a cluster is a server id: under the pre-GA rule
+a change with notice, and this section is the notice. A client meets the value
+only for a server or a cluster with a member, which none has before a person
+adds one. `derivedTier` of a server now says `prod` also when a cluster on it was
+declared production or has no tier at all, as authorization judged it before.

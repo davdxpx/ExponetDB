@@ -1522,6 +1522,10 @@ export const ERRORS = {
             // an enrolled node that is live (active or degraded, with a recent heartbeat).
             'cluster_not_external',
             'node_not_served',
+            // ADR-0043 §1, registry.cluster.member.add and .remove.
+            'member_is_primary',
+            'member_exists',
+            'member_not_found',
             // ADR-0042 §8, node.agent.update: the release of this Control Plane's image.
             'agent_release_missing',
             'agent_release_not_newer',

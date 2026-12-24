@@ -152,15 +152,34 @@ export function requireCapabilities(node: ServedNode, keys: readonly NodeCapabil
   }
 }
 
+/** Reads that the node of a member may answer too (ADR-0043 §1). Everything else goes to the primary's node. */
+const MEMBER_READS: ReadonlySet<string> = new Set<NodeCapabilityKey>(['replication.inspect@1'])
+
+/** The server of a live member of the cluster that this node serves, if it is one. */
+async function memberServer(
+  q: Queryable,
+  clusterId: string,
+  nodeId: string,
+): Promise<string | undefined> {
+  const { rows } = await q.query(
+    'nodes.mapping.member',
+    `SELECT m.server_id FROM registry.cluster_members m JOIN nodes.nodes n ON n.server_id = m.server_id
+      WHERE m.cluster_id = $1 AND n.node_id = $2 AND m.removed_at IS NULL`,
+    [clusterId, nodeId],
+  )
+  return rows[0]?.text('server_id')
+}
+
 /**
  * Resolves a registry cluster to its node instance (§9.1). `nodeId`, when
- * given, must be the node that serves the cluster's server.
+ * given, must be the node that serves the cluster's server, or, when the
+ * `capabilities` are all ones a member may answer, the node of a member.
  */
 export async function mapCluster(
   q: Queryable,
   clusterId: string,
   nowMs: number,
-  options: { readonly nodeId?: string } = {},
+  options: { readonly nodeId?: string; readonly capabilities?: readonly NodeCapabilityKey[] } = {},
 ): Promise<{ readonly mapping: ClusterMapping; readonly node: ServedNode }> {
   const cluster = await getCluster(q, clusterId)
   if (cluster === undefined) {
@@ -178,8 +197,14 @@ export async function mapCluster(
   if (cluster.serverId === null) {
     throw unmapped()
   }
-  const node = await servedNode(q, { serverId: cluster.serverId }, nowMs)
-  if (options.nodeId !== undefined && node.nodeId !== options.nodeId) {
+  const { nodeId, capabilities = [] } = options
+  const memberMayAnswer = capabilities.length > 0 && capabilities.every((c) => MEMBER_READS.has(c))
+  const serverId =
+    (nodeId !== undefined && memberMayAnswer
+      ? await memberServer(q, clusterId, nodeId)
+      : undefined) ?? cluster.serverId
+  const node = await servedNode(q, { serverId }, nowMs)
+  if (nodeId !== undefined && node.nodeId !== nodeId) {
     throw unmapped()
   }
   const matches = node.clusters.filter((c) => c.systemIdentifier === cluster.systemIdentifier)
@@ -196,7 +221,7 @@ export async function mapCluster(
     node,
     mapping: {
       clusterId,
-      serverId: cluster.serverId,
+      serverId,
       nodeId: node.nodeId,
       tier: effectiveClusterTier(cluster.derivedTier, cluster.declaredTier) ?? 'prod',
       localName: local.localName,

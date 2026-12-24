@@ -67,6 +67,7 @@ import {
   ClusterConfirmRequestSchema,
   ClusterDeclaredTierRequestSchema,
   ClusterIdSchema,
+  ClusterMemberRequestSchema,
   ClusterMemoryLimitRequestSchema,
   ClusterRegisterRequestSchema,
   ClusterRetireRequestSchema,
@@ -1451,6 +1452,26 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
         caller(call),
         clusterId(call),
         ClusterAgentAdoptionRequestSchema.parse(call.body),
+        idempotency(call),
+      ),
+    ),
+  listClusterMembers: async (app, call) =>
+    value(await app.registry.members(caller(call), clusterId(call))),
+  planClusterMember: async (app, call) =>
+    value(
+      await app.registry.planClusterMember(
+        caller(call),
+        clusterId(call),
+        ClusterMemberRequestSchema.parse(call.body),
+        idempotency(call),
+      ),
+    ),
+  planClusterMemberRemoval: async (app, call) =>
+    value(
+      await app.registry.planClusterMemberRemoval(
+        caller(call),
+        clusterId(call),
+        ServerIdSchema.parse(field(call.params, 'serverId')),
         idempotency(call),
       ),
     ),

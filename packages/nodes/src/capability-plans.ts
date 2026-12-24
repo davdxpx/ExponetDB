@@ -275,7 +275,8 @@ export async function nodePolicySubject(
   if (subject.serverId === undefined) {
     return {}
   }
-  // A node-wide change affects every cluster of the server: one whose tier
+  // A node-wide change affects every cluster whose data the server holds, also
+  // as a member (ADR-0043 §1): one whose tier
   // is unknown (no live target and no declaration) makes the server's
   // unknown too, never nonprod (correction review; the frozen view skips
   // such clusters).
@@ -283,8 +284,9 @@ export async function nodePolicySubject(
     'nodes.policy.server_tier',
     `SELECT st.derived_tier,
             (SELECT coalesce(json_agg(json_build_array(ct.derived_tier, c.declared_tier)), '[]'::json)::text
-               FROM registry.clusters c JOIN registry.cluster_tiers ct ON ct.cluster_id = c.cluster_id
-              WHERE c.server_id = st.server_id AND c.state <> 'retired') AS clusters
+               FROM registry.server_clusters sc JOIN registry.clusters c ON c.cluster_id = sc.cluster_id
+               JOIN registry.cluster_tiers ct ON ct.cluster_id = c.cluster_id
+              WHERE sc.server_id = st.server_id AND c.state <> 'retired') AS clusters
        FROM registry.server_tiers st WHERE st.server_id = $1`,
     [subject.serverId],
   )
@@ -367,7 +369,9 @@ export async function planNodeInspection(
   let args: JsonObject = { ...(request.args as JsonObject) }
   if (takesCluster(capability)) {
     if (request.clusterId !== null) {
-      mapping = (await mapCluster(tx, request.clusterId, now, { nodeId })).mapping
+      mapping = (
+        await mapCluster(tx, request.clusterId, now, { nodeId, capabilities: [capability] })
+      ).mapping
     }
     args = { ...args, cluster: mapping === undefined ? null : clusterArg(mapping) }
   } else if (request.clusterId !== null) {
@@ -1189,8 +1193,9 @@ export async function agentUpdateBasis(
   const { rows } = await q.query(
     'nodes.plan.agent_update_basis',
     `SELECT n.agent_version,
-            ARRAY(SELECT c.cluster_id FROM registry.clusters c
-                   WHERE c.server_id = n.server_id AND c.state <> 'retired'
+            ARRAY(SELECT c.cluster_id FROM registry.server_clusters sc
+                    JOIN registry.clusters c ON c.cluster_id = sc.cluster_id
+                   WHERE sc.server_id = n.server_id AND c.state <> 'retired'
                    ORDER BY c.cluster_id) AS clusters
        FROM nodes.nodes n WHERE n.node_id = $1`,
     [nodeId],

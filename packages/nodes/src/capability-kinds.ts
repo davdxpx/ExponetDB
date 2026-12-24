@@ -154,14 +154,18 @@ abstract class CapabilityKind implements OperationKind {
         requireCapabilities(await servedNode(this.d.store, { nodeId }, now), this.needed(content))
         return []
       }
-      const { mapping, node } = await mapCluster(this.d.store, clusterId, now, { nodeId })
+      const capabilities = this.needed(content)
+      const { mapping, node } = await mapCluster(this.d.store, clusterId, now, {
+        nodeId,
+        capabilities,
+      })
       const changed: ChangedBinding[] = []
       for (const key of ['localName', 'systemIdentifier'] as const) {
         if (mapping[key] !== expected.textOrNull(key)) {
           changed.push({ binding: key, expected: expected.textOrNull(key), actual: mapping[key] })
         }
       }
-      requireCapabilities(node, this.needed(content))
+      requireCapabilities(node, capabilities)
       return changed
     } catch (error) {
       if (error instanceof NodeError) {

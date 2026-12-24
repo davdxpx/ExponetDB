@@ -11,6 +11,7 @@ import type { Queryable } from '@exponetdb/control-store'
 
 export type DependencyKind =
   | 'cluster'
+  | 'cluster_member'
   | 'node'
   | 'enrollment_token'
   | 'node_job'
@@ -172,6 +173,14 @@ export async function serverRetirement(
       params: [serverId],
     }),
     group(q, {
+      kind: 'cluster_member',
+      name: 'registry.retirement.server.memberships',
+      sql: `SELECT m.cluster_id AS id, 'member' AS state, c.display_name AS label, NULL::text AS target_id
+              FROM registry.cluster_members m JOIN registry.clusters c ON c.cluster_id = m.cluster_id
+             WHERE m.server_id = $1 AND m.removed_at IS NULL`,
+      params: [serverId],
+    }),
+    group(q, {
       kind: 'node',
       name: 'registry.retirement.server.nodes',
       // binding_failed is terminal and never changes again: it does not block.
@@ -247,6 +256,14 @@ export async function clusterRetirement(
       // A submission being verified: it becomes active or failed, never retired, so it waits.
       sql: `SELECT credential_id AS id, state, role_name AS label, NULL::text AS target_id
               FROM registry.credentials WHERE cluster_id = $1 AND state = 'pending'`,
+      params: [clusterId],
+    }),
+    group(q, {
+      kind: 'cluster_member',
+      name: 'registry.retirement.cluster.members',
+      sql: `SELECT m.server_id AS id, 'member' AS state, s.display_name AS label, NULL::text AS target_id
+              FROM registry.cluster_members m JOIN registry.servers s ON s.server_id = m.server_id
+             WHERE m.cluster_id = $1 AND m.removed_at IS NULL`,
       params: [clusterId],
     }),
     // The node agent of an agent-managed cluster runs jobs on its host: an open one blocks.

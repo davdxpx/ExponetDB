@@ -39,6 +39,7 @@ const ORDER: readonly Kind[] = [
   'database',
   'credential',
   'node_job',
+  'cluster_member',
   'cluster',
   'node',
   'enrollment_token',
@@ -47,6 +48,7 @@ const ORDER: readonly Kind[] = [
 
 const GROUP_TITLE: Readonly<Record<Kind, MessageKey>> = {
   cluster: 'infra.retire.group.cluster',
+  cluster_member: 'infra.retire.group.cluster_member',
   node: 'infra.retire.group.node',
   enrollment_token: 'infra.retire.group.enrollment_token',
   node_job: 'infra.retire.group.node_job',
@@ -58,6 +60,7 @@ const GROUP_TITLE: Readonly<Record<Kind, MessageKey>> = {
 
 const GROUP_HINT: Readonly<Record<Kind, MessageKey>> = {
   cluster: 'infra.retire.hint.cluster',
+  cluster_member: 'infra.retire.hint.cluster_member',
   node: 'infra.retire.hint.node',
   enrollment_token: 'infra.retire.hint.enrollment_token',
   node_job: 'infra.retire.hint.node_job',
@@ -280,6 +283,8 @@ function blockerHref(kind: Kind, id: string, subject: RetirementSubject): string
   switch (kind) {
     case 'cluster':
       return clusterPath(id)
+    case 'cluster_member':
+      return subject.kind === 'server' ? clusterPath(id) : serverPath(id)
     case 'node':
       return nodePath(id)
     case 'operation':

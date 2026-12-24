@@ -49,6 +49,10 @@ export type ConflictReason =
   | 'cluster_unmapped'
   | 'cluster_ambiguous'
   | 'node_not_served'
+  | 'cluster_not_agent_managed'
+  | 'member_is_primary'
+  | 'member_exists'
+  | 'member_not_found'
 
 export function conflict(reason: ConflictReason): RegistryError {
   return new RegistryError('REGISTRY_CONFLICT', { reason })

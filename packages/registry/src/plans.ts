@@ -922,7 +922,7 @@ export async function adoptionNode(
  * production of an unknown tier); authority is resolved from the registry
  * facts, never from this.
  */
-function clusterRegistryTier(cluster: ClusterRecord): 'prod' | 'nonprod' | undefined {
+export function clusterRegistryTier(cluster: ClusterRecord): 'prod' | 'nonprod' | undefined {
   if (cluster.derivedTier === 'prod' || cluster.declaredTier === 'prod') return 'prod'
   return cluster.declaredTier === 'nonprod' ? 'nonprod' : undefined
 }

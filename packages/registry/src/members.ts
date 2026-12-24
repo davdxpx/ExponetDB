@@ -1,0 +1,374 @@
+import type { ClusterMemberRequest } from '@exponetdb/contracts'
+import type { Queryable, Tx } from '@exponetdb/control-store'
+import type {
+  ChangedBinding,
+  ExecutionContext,
+  ExecutionOutcome,
+  PlanRecord,
+} from '@exponetdb/operations'
+import { Body } from './content.ts'
+import { conflict, RegistryError } from './errors.ts'
+import { RegistryKind } from './kind-base.ts'
+import { changedFacts, nodeBindings, reportingNode } from './node-report.ts'
+import {
+  adoptionNode,
+  clusterRegistryTier,
+  type RegistryPlanContext,
+  storeRegistryPlan,
+} from './plans.ts'
+import type { RegistryActor } from './policy.ts'
+import { getCluster, getServer } from './reads.ts'
+import { type ClusterRecord, ts } from './records.ts'
+
+/**
+ * The members of a cluster (ADR-0043 §1, registry.md §4.6): the servers that
+ * hold a standby. The primary is `registry.clusters.server_id` and never a
+ * member. Both changes write the registry only; nothing on a host changes.
+ */
+
+/** Members a list names; a cluster has a handful. */
+export const MEMBER_LIST_LIMIT = 100
+
+const LIVE_NODE = `n.state IN ('active', 'degraded')`
+
+export interface ClusterMemberRecord {
+  readonly clusterId: string
+  readonly serverId: string
+  readonly serverName: string
+  readonly addedAt: string
+  readonly addedByOperationId: string
+  /** The live node of the server; null when it has none now. */
+  readonly nodeId: string | null
+  /**
+   * What that node last said about itself since the server is a member
+   * (`replication.inspect@1`): the same system identifier alone does not prove
+   * that a server follows, a copied data directory carries it too.
+   */
+  readonly replication: 'not_checked' | 'streaming' | 'not_streaming'
+  /** When the node was asked; null when it never was. */
+  readonly checkedAt: string | null
+}
+
+const MEMBER_COLUMNS = `m.cluster_id, m.server_id, s.display_name, ${ts('m.added_at')}, m.added_by_operation_id,
+  n.node_id, x.streaming, ${ts('x.observed_at')}`
+const MEMBER_FROM = `registry.cluster_members m
+  JOIN registry.servers s ON s.server_id = m.server_id
+  LEFT JOIN nodes.nodes n ON n.server_id = m.server_id AND ${LIVE_NODE}
+  LEFT JOIN LATERAL (
+    SELECT o.observed_at,
+           o.result ->> 'role' = 'standby'
+             AND o.result #>> '{standby,receiver,status}' IS NOT DISTINCT FROM 'streaming' AS streaming
+      FROM nodes.observations o
+     WHERE o.node_id = n.node_id AND o.cluster_id = m.cluster_id
+       AND o.capability = 'replication.inspect@1' AND o.observed_at >= m.added_at
+     ORDER BY o.observed_at DESC LIMIT 1) x ON true`
+
+/** The live members of a cluster, the longest one first. */
+export async function listClusterMembers(
+  q: Queryable,
+  clusterId: string,
+): Promise<ClusterMemberRecord[]> {
+  const { rows } = await q.query(
+    'registry.members.list',
+    `SELECT ${MEMBER_COLUMNS} FROM ${MEMBER_FROM}
+      WHERE m.cluster_id = $1 AND m.removed_at IS NULL ORDER BY m.added_at, m.server_id
+      LIMIT ${MEMBER_LIST_LIMIT + 1}`,
+    [clusterId],
+  )
+  return rows.map((row) => {
+    const checkedAt = row.textOrNull('observed_at')
+    return {
+      clusterId: row.text('cluster_id'),
+      serverId: row.text('server_id'),
+      serverName: row.text('display_name'),
+      addedAt: row.text('added_at'),
+      addedByOperationId: row.text('added_by_operation_id'),
+      nodeId: row.textOrNull('node_id'),
+      replication:
+        checkedAt === null
+          ? 'not_checked'
+          : row.boolOrNull('streaming') === true
+            ? 'streaming'
+            : 'not_streaming',
+      checkedAt,
+    }
+  })
+}
+
+/** The operation that made the server a member it still is, or null. */
+async function membership(
+  q: Queryable,
+  clusterId: string,
+  serverId: string,
+): Promise<string | null> {
+  const { rows } = await q.query(
+    'registry.members.live',
+    `SELECT added_by_operation_id FROM registry.cluster_members
+      WHERE cluster_id = $1 AND server_id = $2 AND removed_at IS NULL`,
+    [clusterId, serverId],
+  )
+  return rows[0]?.text('added_by_operation_id') ?? null
+}
+
+/** The cluster whose members change; the tier of its data is what the member's server gets. */
+async function memberCluster(tx: Tx, clusterId: string): Promise<ClusterRecord> {
+  const cluster = await getCluster(tx, clusterId)
+  if (cluster === undefined) throw new RegistryError('NOT_FOUND')
+  if (cluster.state === 'retired') throw conflict('cluster_retired')
+  return cluster
+}
+
+/** `registry.cluster.member.add`: a server that holds a copy of the cluster becomes its member. */
+export async function planClusterMemberAdd(
+  tx: Tx,
+  context: Pick<RegistryPlanContext, 'policy'>,
+  actor: RegistryActor,
+  clusterId: string,
+  input: ClusterMemberRequest,
+): Promise<PlanRecord> {
+  const cluster = await memberCluster(tx, clusterId)
+  if (cluster.managementMode !== 'agent') throw conflict('cluster_not_agent_managed')
+  if (cluster.state !== 'active' || cluster.systemIdentifier === null) {
+    throw conflict('cluster_not_confirmed')
+  }
+  const serverId: string = input.serverId
+  const server = await getServer(tx, serverId)
+  if (server === undefined) throw new RegistryError('NOT_FOUND')
+  if (server.state === 'retired') throw conflict('server_retired')
+  if (cluster.serverId === serverId) throw conflict('member_is_primary')
+  if ((await membership(tx, clusterId, serverId)) !== null) throw conflict('member_exists')
+  const node = await adoptionNode(
+    tx,
+    { serverId, systemIdentifier: cluster.systemIdentifier },
+    null,
+    context.policy.clock.nowMs(),
+  )
+  const tier = clusterRegistryTier(cluster)
+  return storeRegistryPlan(tx, context, actor, {
+    kind: 'registry.cluster.member.add',
+    actionClass: 'high',
+    subject: { clusterId, serverId, ...(tier === undefined ? {} : { tier }) },
+    content: {
+      clusterId,
+      serverId,
+      nodeId: node.nodeId,
+      localName: node.localName,
+      systemIdentifier: cluster.systemIdentifier,
+    },
+    expectedState: {
+      managementMode: 'agent',
+      clusterState: 'active',
+      clusterServerId: cluster.serverId,
+      clusterTier: tier ?? null,
+      systemIdentifier: cluster.systemIdentifier,
+      serverState: 'active',
+      membership: null,
+      nodeId: node.nodeId,
+      nodeServerId: node.serverId,
+      localName: node.localName,
+    },
+    analysis: {
+      primaryServerId: cluster.serverId,
+      node: { nodeId: node.nodeId, localName: node.localName, reportedAt: node.lastHelloAt },
+      systemIdentifier: cluster.systemIdentifier,
+      serverTier: { before: server.derivedTier, after: raised(server.derivedTier, tier) },
+      host: 'unchanged: only the registry is written',
+      notProven:
+        'the same system identifier shows a common origin, not that the server follows the primary',
+    },
+  })
+}
+
+/** The tier of a server once it holds the cluster's data too (a cluster without a tier counts as production). */
+function raised(server: string | null, cluster: 'prod' | 'nonprod' | undefined): string {
+  return server === 'prod' ? 'prod' : (cluster ?? 'prod')
+}
+
+/** `registry.cluster.member.remove`: the server is no longer a member; its data stays where it is. */
+export async function planClusterMemberRemove(
+  tx: Tx,
+  context: Pick<RegistryPlanContext, 'policy'>,
+  actor: RegistryActor,
+  clusterId: string,
+  serverId: string,
+): Promise<PlanRecord> {
+  const cluster = await memberCluster(tx, clusterId)
+  const added = await membership(tx, clusterId, serverId)
+  if (added === null) throw conflict('member_not_found')
+  const tier = clusterRegistryTier(cluster)
+  return storeRegistryPlan(tx, context, actor, {
+    kind: 'registry.cluster.member.remove',
+    actionClass: 'high',
+    subject: { clusterId, serverId, ...(tier === undefined ? {} : { tier }) },
+    content: { clusterId, serverId, addedByOperationId: added },
+    expectedState: { membership: added, clusterTier: tier ?? null },
+    analysis: {
+      primaryServerId: cluster.serverId,
+      host: 'unchanged: a standby on the server keeps running and keeps the data; remove it there first',
+      serverTier: 'no longer counts the data of this cluster',
+    },
+  })
+}
+
+const staleOutcome = (stale: readonly ChangedBinding[]): ExecutionOutcome => ({
+  outcome: 'not_applied',
+  errorCode: 'PLAN_STALE',
+  detail: { changedBindings: stale.map((b) => b.binding).slice(0, 32) },
+})
+
+export class ClusterMemberAddKind extends RegistryKind {
+  readonly kind = 'registry.cluster.member.add'
+  readonly actionClass = 'high'
+
+  bindings(_plan: PlanRecord, c: Body, expected: Body) {
+    return this.#changed(this.deps.store, c, expected)
+  }
+
+  async #changed(q: Queryable, c: Body, expected: Body, lock = false): Promise<ChangedBinding[]> {
+    const serverId = c.text('serverId')
+    const cluster = await getCluster(q, c.text('clusterId'))
+    const server = await getServer(q, serverId)
+    const changed = changedFacts([
+      ['managementMode', expected.text('managementMode'), cluster?.managementMode ?? null],
+      ['clusterState', expected.text('clusterState'), cluster?.state ?? null],
+      ['clusterServerId', expected.textOrNull('clusterServerId'), cluster?.serverId ?? null],
+      ['systemIdentifier', expected.text('systemIdentifier'), cluster?.systemIdentifier ?? null],
+      ['clusterTier', expected.textOrNull('clusterTier'), tierNow(cluster)],
+      ['serverState', expected.text('serverState'), server?.state ?? null],
+      ['membership', null, await membership(q, c.text('clusterId'), serverId)],
+    ])
+    if (changed.length > 0) return changed
+    const node = await reportingNode(
+      q,
+      { serverId, systemIdentifier: expected.text('systemIdentifier') },
+      c.text('nodeId'),
+      this.deps.clock.nowMs(),
+      { lock },
+    )
+    return nodeBindings(expected, node)
+  }
+
+  async run(ctx: ExecutionContext, c: Body) {
+    const clusterId = c.id('cls', 'clusterId')
+    const serverId = c.id('srv', 'serverId')
+    const nodeId = c.id('nod', 'nodeId')
+    const expected = Body.expected(ctx.plan)
+    let stale: ChangedBinding[] = []
+    const outcome = await this.effect(async (tx) => {
+      // The row lock first, then the checks: the guard takes the same one (EXG07 decides again).
+      await tx.query(
+        'registry.kind.member.lock_cluster',
+        'SELECT 1 FROM registry.clusters WHERE cluster_id = $1 FOR UPDATE',
+        [clusterId],
+      )
+      // A re-run of this operation after its commit: nothing is written twice.
+      if ((await membership(tx, clusterId, serverId)) === ctx.operationId) return true
+      stale = await this.#changed(tx, c, expected, true)
+      if (stale.length > 0) return false
+      await tx.query(
+        'registry.kind.member.add',
+        `INSERT INTO registry.cluster_members (added_by_operation_id, cluster_id, server_id, added_at)
+         VALUES ($1, $2, $3, clock_timestamp())`,
+        [ctx.operationId, clusterId, serverId],
+      )
+      await this.audit(
+        tx,
+        ctx,
+        { clusterId, serverId, nodeId, localName: c.text('localName'), member: 'added' },
+        { clusterId, serverId },
+      )
+      return true
+    })
+    return outcome === 'not_applied' && stale.length > 0 ? staleOutcome(stale) : outcome
+  }
+
+  check(ctx: ExecutionContext, c: Body) {
+    return this.exists(
+      'registry.kind.member_add.verify',
+      `SELECT 1 FROM registry.server_clusters v JOIN registry.cluster_members m
+           ON m.cluster_id = v.cluster_id AND m.server_id = v.server_id AND m.removed_at IS NULL
+        WHERE v.held_as = 'member' AND m.added_by_operation_id = $1 AND m.cluster_id = $2 AND m.server_id = $3`,
+      [ctx.operationId, c.text('clusterId'), c.text('serverId')],
+    )
+  }
+
+  applied(ctx: ExecutionContext) {
+    return this.exists(
+      'registry.kind.member_add.reconcile',
+      'SELECT 1 FROM registry.cluster_members WHERE added_by_operation_id = $1',
+      [ctx.operationId],
+    )
+  }
+}
+
+export class ClusterMemberRemoveKind extends RegistryKind {
+  readonly kind = 'registry.cluster.member.remove'
+  readonly actionClass = 'high'
+
+  bindings(_plan: PlanRecord, c: Body, expected: Body) {
+    return this.#changed(this.deps.store, c, expected)
+  }
+
+  async #changed(q: Queryable, c: Body, expected: Body): Promise<ChangedBinding[]> {
+    const clusterId = c.text('clusterId')
+    return changedFacts([
+      [
+        'membership',
+        expected.text('membership'),
+        await membership(q, clusterId, c.text('serverId')),
+      ],
+      ['clusterTier', expected.textOrNull('clusterTier'), tierNow(await getCluster(q, clusterId))],
+    ])
+  }
+
+  async run(ctx: ExecutionContext, c: Body) {
+    const clusterId = c.id('cls', 'clusterId')
+    const serverId = c.id('srv', 'serverId')
+    const added = c.id('op', 'addedByOperationId')
+    let stale: ChangedBinding[] = []
+    const outcome = await this.effect(async (tx) => {
+      const { rows } = await tx.query(
+        'registry.kind.member.remove_before',
+        `SELECT removed_by_operation_id FROM registry.cluster_members
+          WHERE added_by_operation_id = $1 FOR UPDATE`,
+        [added],
+      )
+      if (rows[0]?.textOrNull('removed_by_operation_id') === ctx.operationId) return true
+      stale = await this.#changed(tx, c, Body.expected(ctx.plan))
+      if (stale.length > 0) return false
+      const { rowCount } = await tx.query(
+        'registry.kind.member.remove',
+        `UPDATE registry.cluster_members
+            SET removed_at = clock_timestamp(), removed_by_operation_id = $2
+          WHERE added_by_operation_id = $1 AND removed_at IS NULL`,
+        [added, ctx.operationId],
+      )
+      if (rowCount !== 1) return false
+      await this.audit(
+        tx,
+        ctx,
+        { clusterId, serverId, addedByOperationId: added, member: 'removed' },
+        { clusterId, serverId },
+      )
+      return true
+    })
+    return outcome === 'not_applied' && stale.length > 0 ? staleOutcome(stale) : outcome
+  }
+
+  check(ctx: ExecutionContext, c: Body) {
+    return this.exists(
+      'registry.kind.member_remove.verify',
+      `SELECT 1 FROM registry.cluster_members
+        WHERE added_by_operation_id = $1 AND removed_by_operation_id = $2 AND removed_at IS NOT NULL`,
+      [c.text('addedByOperationId'), ctx.operationId],
+    )
+  }
+
+  applied(ctx: ExecutionContext, c: Body) {
+    return this.check(ctx, c)
+  }
+}
+
+function tierNow(cluster: ClusterRecord | undefined): string | null {
+  return cluster === undefined ? null : (clusterRegistryTier(cluster) ?? null)
+}

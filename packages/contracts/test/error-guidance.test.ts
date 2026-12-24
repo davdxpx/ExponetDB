@@ -320,7 +320,7 @@ describe('error guidance (maturation AGT, error-model.md §3.1)', () => {
     }
     const served = problem('REGISTRY_CONFLICT', 'node_not_served')
     expect(served[0]).toBe('ask_admin')
-    expect(served[1]).toMatch(/node agent of this cluster's server is not live/)
+    expect(served[1]).toMatch(/node agent of this server is not live/)
     expect(served[1]).not.toMatch(/another name, path or address/)
     expect(problem('REGISTRY_CONFLICT', 'cluster_unmapped')[1]).toMatch(/Enroll a node agent/)
     // A naming conflict keeps the naming advice.

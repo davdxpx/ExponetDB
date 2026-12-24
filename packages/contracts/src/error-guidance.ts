@@ -922,17 +922,31 @@ export const ERROR_GUIDANCE = {
       node_not_served: {
         resolution: ADMIN,
         remediation:
-          "The node agent of this cluster's server is not live: it is not active, or its last heartbeat is older than four heartbeat intervals. Start the agent on the host, wait until the node page shows it active with a recent heartbeat and this cluster among its reported clusters, then plan the adoption again.",
+          'The node agent of this server is not live: it is not active, or its last heartbeat is older than four heartbeat intervals. Start the agent on the host, wait until the node page shows it active with a recent heartbeat and this cluster among its reported clusters, then plan again.',
+      },
+      member_is_primary: {
+        resolution: 'fix_input',
+        remediation:
+          'This server is the primary of the cluster, so it cannot be its member as well. Name the server that holds the standby.',
+      },
+      member_exists: {
+        resolution: 'fix_input',
+        remediation: 'Nothing to do: this server is already a member of the cluster.',
+      },
+      member_not_found: {
+        resolution: 'fix_input',
+        remediation:
+          'This server is not a member of the cluster now. Read the members of the cluster and name one of them.',
       },
       cluster_unmapped: {
         resolution: ADMIN,
         remediation:
-          "No live node of this cluster's server reports this cluster's system identifier. Enroll a node agent on the cluster's host (server page), wait until its status lists this cluster, then plan the adoption again.",
+          "No live node of the server reports this cluster's system identifier. Enroll a node agent on the host (server page), wait until its status lists this cluster, then plan again.",
       },
       cluster_ambiguous: {
         resolution: ADMIN,
         remediation:
-          'More than one node, or one node twice, reports this cluster (a standby or a copied data directory). Name the node to adopt the cluster with, or remove the copy, then plan the adoption again.',
+          'More than one node, or one node twice, reports this cluster (a standby or a copied data directory). Name the node to adopt the cluster with, or remove the copy, then plan again.',
       },
       cluster_not_confirmed: {
         resolution: 'fix_input',

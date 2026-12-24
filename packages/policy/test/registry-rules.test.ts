@@ -165,3 +165,30 @@ describe('registry.cluster-adopt-agent-approval', () => {
     expect(rule).toMatchObject({ overridableByBreakGlass: false, severity: 'require', version: 1 })
   })
 })
+
+/** `registry.cluster-member-approval` (ADR-0043 §1): a member holds the data of its cluster. */
+describe('registry.cluster-member-approval', () => {
+  const ID = 'registry.cluster-member-approval'
+
+  it.each(['registry.cluster.member.add', 'registry.cluster.member.remove'])(
+    '%s runs without approval on a nonprod cluster only',
+    async (kind) => {
+      const free = await decide(kind, 'nonprod')
+      expect([free.decision, free.requirements]).toEqual(['allow', []])
+      for (const [tier, result] of [
+        ['prod', 'fail'],
+        [undefined, 'unknown'],
+      ] as const) {
+        const d = await decide(kind, tier)
+        expect(d.decision).toBe('require')
+        expect(d.requirements).toEqual(
+          expect.arrayContaining([
+            { kind: 'approval', count: 1, permission: 'plans.approve' },
+            { kind: 'reauth', withinSeconds: 300 },
+          ]),
+        )
+        expect(d.rules.map((r) => [r.id, r.result])).toEqual([[ID, result]])
+      }
+    },
+  )
+})

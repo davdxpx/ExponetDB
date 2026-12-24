@@ -8,6 +8,7 @@ import {
   ExecutionRoleExceptionIdSchema,
   IdentityIdSchema,
   NodeIdSchema,
+  OperationIdSchema,
   ProjectIdSchema,
   ServerIdSchema,
   SlugSchema,
@@ -347,6 +348,16 @@ export const ClusterAgentAdoptionRequestSchema = z
   })
   .meta({ id: 'ClusterAgentAdoptionRequest' })
 
+/** ADR-0043 §1: the server that holds a standby of the cluster; its live node must report the cluster exactly once. */
+export const ClusterMemberRequestSchema = z
+  .strictObject({
+    serverId: ServerIdSchema.meta({
+      description:
+        "The server that holds a standby of the cluster. Its own live node must report the cluster's system identifier exactly once.",
+    }),
+  })
+  .meta({ id: 'ClusterMemberRequest' })
+
 export const ServerRetireRequestSchema = z
   .strictObject({ reason: ReasonSchema.optional() })
   .meta({ id: 'ServerRetireRequest' })
@@ -356,6 +367,7 @@ export const ServerRetireRequestSchema = z
 export const RetirementDependencyKindSchema = z
   .enum([
     'cluster',
+    'cluster_member',
     'node',
     'enrollment_token',
     'node_job',
@@ -367,7 +379,7 @@ export const RetirementDependencyKindSchema = z
   .meta({
     id: 'RetirementDependencyKind',
     description:
-      'A record that depends on the subject: a cluster on a server, a node of a server and its enrollment tokens and jobs, a registered database, an endpoint or a credential of a cluster, an open operation that names the subject.',
+      'A record that depends on the subject: a cluster on a server, a cluster_member (for a server, the cluster it is a member of; for a cluster, the server that is its member), a node of a server and its enrollment tokens and jobs, a registered database, an endpoint or a credential of a cluster, an open operation that names the subject.',
   })
 
 export const RetirementDependencySchema = z
@@ -375,7 +387,7 @@ export const RetirementDependencySchema = z
     kind: RetirementDependencyKindSchema,
     id: z
       .string()
-      .regex(/^(cls|nod|ent|job|dbs|end|crd|op)_[0-7][0-9A-HJKMNP-TV-Z]{25}$/)
+      .regex(/^(cls|srv|nod|ent|job|dbs|end|crd|op)_[0-7][0-9A-HJKMNP-TV-Z]{25}$/)
       .meta({ description: 'The id of the dependent record.' }),
     state: z
       .string()
@@ -556,6 +568,30 @@ export const EndpointViewSchema = z
   .meta({
     id: 'EndpointView',
     description: 'An endpoint with its address: visible to registry.manage only (resources.md).',
+  })
+
+export const ClusterMemberViewSchema = z
+  .object({
+    clusterId: ClusterIdSchema,
+    serverId: ServerIdSchema,
+    serverName: untrustedText(128, 'Display name of the server.'),
+    addedAt: TimestampSchema,
+    addedByOperationId: OperationIdSchema,
+    nodeId: NodeIdSchema.nullable().meta({
+      description: 'The live node of the server; null when it has none.',
+    }),
+    replication: z.object({
+      state: z.enum(['not_checked', 'streaming', 'not_streaming']).meta({
+        description:
+          'What the node said of itself at checkedAt (replication.inspect@1), not what is true now. not_checked: it was not asked since the server became a member. The same system identifier does not prove that a server follows.',
+      }),
+      checkedAt: TimestampSchema.nullable(),
+    }),
+  })
+  .meta({
+    id: 'ClusterMemberView',
+    description:
+      'A server that a person recorded as a standby of the cluster (ADR-0043). The primary is the serverId of the cluster and not listed.',
   })
 
 export const DatabaseViewSchema = z
@@ -828,6 +864,8 @@ export type DatabaseRegisterRequest = z.infer<typeof DatabaseRegisterRequestSche
 export type DatabaseRetireRequest = z.infer<typeof DatabaseRetireRequestSchema>
 export type ClusterRetireRequest = z.infer<typeof ClusterRetireRequestSchema>
 export type ClusterAgentAdoptionRequest = z.infer<typeof ClusterAgentAdoptionRequestSchema>
+export type ClusterMemberRequest = z.infer<typeof ClusterMemberRequestSchema>
+export type ClusterMemberView = z.infer<typeof ClusterMemberViewSchema>
 export type ServerRetireRequest = z.infer<typeof ServerRetireRequestSchema>
 export type RetirementPreflight = z.infer<typeof RetirementPreflightSchema>
 export type RetirementGroup = z.infer<typeof RetirementGroupSchema>
