@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -22,7 +24,8 @@ type Server struct {
 	// AgentUID is the only caller uid accepted (SO_PEERCRED).
 	AgentUID int
 	// Log receives one line per refused connection or failed request; it
-	// never carries request content.
+	// never carries request content, except the cluster's name in the refusal
+	// of a drill the operator of this host has to act on (drillRefused).
 	Log func(format string, args ...any)
 }
 
@@ -102,6 +105,10 @@ func (s *Server) serveConn(ctx context.Context, c *net.UnixConn) {
 	}
 	_ = c.SetReadDeadline(time.Now().Add(ioTimeout))
 	data, err := helperproto.ReadFrame(c)
+	if errors.Is(err, io.EOF) {
+		// The agent only woke the helper (helperclient.Wake).
+		return
+	}
 	if err != nil {
 		s.logf("helper: unreadable request")
 		return
@@ -110,7 +117,11 @@ func (s *Server) serveConn(ctx context.Context, c *net.UnixConn) {
 	defer cancel()
 	resp := s.Helper.Handle(ctx, data)
 	if resp.Error != nil {
-		s.logf("helper: refused (%s)", resp.Error.Code)
+		if strings.HasPrefix(resp.Error.Message, drillRefused) {
+			s.logf("helper: refused (%s): %s", resp.Error.Code, resp.Error.Message)
+		} else {
+			s.logf("helper: refused (%s)", resp.Error.Code)
+		}
 	}
 	out, err := json.Marshal(resp)
 	if err != nil {

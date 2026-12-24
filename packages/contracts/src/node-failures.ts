@@ -42,6 +42,8 @@ export const NODE_FAILURE_REASONS = [
   'proof_invalid',
   // restore.discard: a process may be a server on the copy, so nothing was removed.
   'copy_in_use',
+  // A drill of a cluster the host does not hold: its operator has to change something there (ADR-0044).
+  'drill_host_refused',
   // No statement of the node proves an end.
   'statement_invalid',
   'no_answer',

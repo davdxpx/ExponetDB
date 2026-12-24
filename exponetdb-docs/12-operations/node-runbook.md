@@ -910,3 +910,57 @@ say any more how it went, so its operation needs attention and holds the
 backups and the configuration of the server's clusters. End it with what you
 found: `exponetdb operation force-release <operation> --outcome <outcome>
 --reason "<what you found>"`.
+
+## 13. A machine for restore drills
+
+A server that does not hold a cluster can run its restore drills
+([`restore.md` §6.1](../09-backups-and-restore/restore.md#61-a-drill-on-another-machine)). Only such a drill proves
+that the backups survive the loss of the cluster's server.
+
+**Whoever has root on this machine can read every backup of the cluster.** Keep it like the production server: the
+same operator and updates, no other tenants, no inbound service except administration, the same legal
+area. [ADR-0044](../01-architecture/adr/0044-restore-drills-on-another-machine.md#what-a-taken-over-control-plane-gains) has the reasons.
+
+1. **What it needs.** The processor architecture of the cluster's server (a backup from x86-64 does not run on Arm). The
+   cluster's PostgreSQL major with the packages of the extensions in use, from the same version of the
+   operating system (a newer sorting library makes indexes over text look damaged); pgBackRest in the version of the cluster's
+   server; twice the largest backup free under `/var/lib/exponetdb-node-engine`, on an encrypted volume where there is one; and a
+   repository it can reach. A repository on the cluster's own disk cannot be used. Remove the
+   cluster the PostgreSQL package creates (`pg_dropcluster`), the drill needs none.
+2. **The agent.** Register the server and install the agent as in §2.2 and §3, without step 2 of §2.2 and with
+   `"instances": []` in `config.json`.
+3. **The repository.** Copy the repository options of the cluster's `/etc/pgbackrest/pgbackrest.conf` with their `repo<n>` numbers and
+   the stanza; the stanza's `pg1-path` names a directory that does not exist. Use storage credentials that can
+   list and read only. The file belongs to `root:postgres` with mode `0640`: the helper refuses a drill when others or another group can read it.
+4. **The permission.** `/etc/exponetdb-node/foreign-clusters.json`, owned by root, mode `0600`:
+
+   ```json
+   {
+     "schema": "exponetdb.node-foreign-clusters/v1",
+     "clusters": [
+       {
+         "localName": "17/main",
+         "systemIdentifier": "7000000000000000001",
+         "use": "drill",
+         "engineUser": "postgres"
+       }
+     ]
+   }
+   ```
+
+   `localName` and `systemIdentifier` are those of the cluster on its own server (`exponetdb node show` of that
+   server's node lists the first, `exponetdb cluster show` the second). `engineUser` runs the
+   restore and is neither root nor the agent's user. The helper reads the file again for every job, so no restart
+   is needed; any fault in it refuses every use.
+5. **The policy.** Name the node in the cluster's backup policy (Web App, target page "Backups", "Plan a policy
+   change", or `drillNodeId` in the file of `exponetdb backup policy set`), then plan a drill.
+
+Where the machine refuses a drill, the operation says `drill_host_refused`, and `journalctl -u exponetdb-node-helper` on
+that machine names the cause. Too little space is shown in the operation itself (`space_insufficient`).
+
+A machine that is enrolled again gets a new node ID: name it in the policy, until then its drills are refused.
+
+To stop it, set the policy's node back first and remove the entry afterwards. Set it back too before the Control Plane
+returns to a release that does not know `drillNodeId`: that one cannot show such a policy, and it runs the drills on the
+cluster's own server. When the machine is given up, revoke its storage
+credentials and its node, retire its server in the registry, and treat the repository's key as known to whoever gets the disk.

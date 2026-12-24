@@ -1501,6 +1501,11 @@ export const ERRORS = {
             'run_active',
             'restore_not_discardable',
             'policy_repository_unknown',
+            // ADR-0044: a restore drill on another machine.
+            'policy_drill_node_omitted',
+            'drill_node_not_named',
+            'drill_node_is_source',
+            'drill_node_holds_cluster',
             'backup_not_found',
             'backup_not_verified',
             'wal_not_continuous',

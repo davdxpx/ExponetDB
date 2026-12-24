@@ -194,7 +194,7 @@ source, never deciding an operation.
   subject carries the derived tier of the node's server (absent when it has
   none); the content names the `action` (`revoke` or `decommission`), so the two
   kinds never share a content checksum; the analysis states the `effect` and the
-  `impact` counted when the plan is made (`servedClusters` the node reported,
+  `impact` counted when the plan is made (`servedClusters` the node reported, `drillsOfClusters` whose backup policy names it,
   `waitingJobs`, `runningJobs`, `openOperations` with a job on the node, and
   `activePlans` naming the node); and the policy rule `node.lifecycle-reauth`
   ([policy-engine.md §4](../02-control-plane/policy-engine.md)) lists the fresh
@@ -300,6 +300,14 @@ made, when it is accepted and again under the operation's locks:
   identifier (`precondition_failed`, [`protocol.md` §4.2](./protocol.md#42-verification-by-the-agent-before-anything-executes));
 - the node accepted every capability the operation needs in its last
   `hello`, otherwise `CAPABILITY_UNAVAILABLE`.
+
+**A drill on another machine** ([ADR-0044](../01-architecture/adr/0044-restore-drills-on-another-machine.md)) is the
+one exception: `restore.drill` goes to the node the cluster's backup policy names (`drillNodeId`).
+That node is live, on another server, and does not report the cluster itself
+(`drill_node_is_source`, `drill_node_holds_cluster`); the job's `cluster` is what the agent on the
+cluster's own server reported last, whether or not it answers now. An agent whose PostgreSQL is down reports no
+cluster; then it is the name the policy's own plan recorded (`drillClusterName`). A discard goes to
+the node that has the copy, whatever became of the cluster.
 
 The operation's tier is the stricter of the cluster's derived and declared
 tier; a cluster without either counts as production (fail closed). The plan's subject names the cluster,
@@ -495,7 +503,8 @@ prefix in front of it (the run limit) leaves the job unknown.
 as `journal_corrupt`), the helper's code, or what stopped the job
 (`helper_unavailable`, `run_limit`, `interrupted`, `result_invalid`,
 `statement_invalid`, `no_answer`, `worker_interrupted`), or that a restored
-copy may still be in use (`copy_in_use`: nothing was removed); `capability_failed`
+copy may still be in use (`copy_in_use`: nothing was removed), or that the host
+of a drill on another machine refused it (`drill_host_refused`, ADR-0044; its helper's journal names the cause); `capability_failed`
 when the node said no more. Each has its own next step
 ([`error-model.md` §4.2](../02-control-plane/error-model.md#42-installation-preconditions-of-precondition_failed-maturation-dbx-2026-12-05)).
 The reason never changes what is proven: a delivery rejection still proves

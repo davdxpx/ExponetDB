@@ -30,6 +30,8 @@ export type BackupConflictReason =
   | 'run_active'
   | 'restore_not_discardable'
   | 'policy_repository_unknown'
+  | 'policy_drill_node_omitted'
+  | 'drill_node_not_named'
   | 'backup_not_found'
   | 'backup_not_verified'
   | 'wal_not_continuous'

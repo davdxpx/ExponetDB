@@ -22,6 +22,10 @@ func All(e *Env) []agent.Capability {
 		}
 		return helperEffect{precondition: pre, f: f(key, step), op: op}
 	}
+	restore := func(key string) helperEffect {
+		m := m(key, "start_run")
+		return helperEffect{precondition: restorable{m}.Precondition, f: m.fixed, op: helperproto.OpRestoreExecute}
+	}
 	return []agent.Capability{
 		postgresStatus{f("postgres.status@1", "")},
 		postgresReload{c("postgres.reload@2", "reload")},
@@ -66,9 +70,9 @@ func All(e *Env) []agent.Capability {
 		forwarded{u("run.status@1"), helperproto.OpRunStatus},
 		forwarded{u("run.status@2"), helperproto.OpRunStatus},
 		effect("run.cancel@1", "stop_run", false, helperproto.OpRunCancel),
-		mappedForward{m("restore.prepare@1", ""), helperproto.OpRestorePrepare},
-		effect("restore.execute@1", "start_run", true, helperproto.OpRestoreExecute),
-		effect("restore.execute@2", "start_run", true, helperproto.OpRestoreExecute),
+		restoreForward{mappedForward{m("restore.prepare@1", ""), helperproto.OpRestorePrepare}},
+		restore("restore.execute@1"),
+		restore("restore.execute@2"),
 		effect("restore.verify@1", "start_run", false, helperproto.OpRestoreVerify),
 		effect("restore.discard@1", "remove_scratch", false, helperproto.OpRestoreDiscard),
 	}

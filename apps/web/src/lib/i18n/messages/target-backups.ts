@@ -210,6 +210,13 @@ export const targetBackupsMessages = {
   'wave9.policy.notSet': 'Not set',
   'wave9.policy.cadence': 'Drill cadence',
   'wave9.policy.days': '{days} days',
+  'wave9.policy.drillNode': 'Drills run on',
+  'wave9.policy.drillNode.own': "The cluster's own server",
+  'wave9.policy.drillNode.other': 'Another server ({node})',
+  'wave9.policy.drillNode.option': '{server} ({node})',
+  'wave9.policy.drillNode.hint':
+    "Only a drill on another server proves that the backups survive the loss of this one. That server's operator has to allow it there first, in foreign-clusters.json.",
+  'wave9.policy.drillNode.unread': 'The other servers could not be read.',
   'wave9.policy.retention': 'Retention',
   'wave9.policy.retentionValue': '{full} full, {differential} differential, {logical} days logical',
   'wave9.policy.revision': 'Revision',
@@ -291,6 +298,10 @@ export const targetBackupsMessages = {
   'wave9.list.drill.sameServer':
     "Ran on the cluster's own server: does not prove that the loss of this server can be survived",
   'wave9.list.drill.otherServer': 'Ran on another server',
+  'wave9.list.drill.otherServerProof':
+    "Ran on another server: a passed drill proves that the backup survives the loss of the cluster's server",
+  'wave9.list.drill.otherServerDisk':
+    "Ran on another server, but the repository may be on the cluster's server: does not prove that the loss of that server can be survived",
   'wave9.list.drill.tables': 'Tables: {count}',
   'wave9.list.drill.rows': 'Rows: {count}',
   'wave9.list.drill.roles': 'Roles: {count}',

@@ -29,6 +29,18 @@ func (m mapped) Precondition(args canon.Object) error {
 	return err
 }
 
+// restorable is the precondition of a restore: a mapped cluster, or a drill
+// of one this host does not hold. Whether the operator allows that is in a
+// file only the root helper reads (ADR-0044), so the helper answers it.
+type restorable struct{ mapped }
+
+func (m restorable) Precondition(args canon.Object) error {
+	if purpose, _ := args.Get("purpose"); purpose == canon.String("drill") {
+		return nil
+	}
+	return m.mapped.Precondition(args)
+}
+
 // helperEffect forwards an apply the helper performs: the effect begins
 // before the call.
 type helperEffect struct {
@@ -73,6 +85,13 @@ func startRefused(effect string, err error) error {
 type mappedForward struct {
 	mapped
 	op string
+}
+
+// restoreForward is restore.prepare@1.
+type restoreForward struct{ mappedForward }
+
+func (f restoreForward) Precondition(args canon.Object) error {
+	return restorable{f.mapped}.Precondition(args)
 }
 
 func (f mappedForward) Run(ctx context.Context, job *verify.Job, run *agent.Run) (canon.Object, error) {

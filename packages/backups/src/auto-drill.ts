@@ -5,7 +5,7 @@ import { drillsScheduled } from './activation.ts'
 import { DRILL_COUNTED } from './census.ts'
 import { BackupError } from './errors.ts'
 import { SCHEDULED_DRILL_MAX_MS } from './kinds.ts'
-import { nodeFor, planDrill, planRestoreDiscard, RUN_CAPABILITIES } from './plans.ts'
+import { drillNodeFor, planDrill, planRestoreDiscard, RUN_CAPABILITIES } from './plans.ts'
 import { type BackupTime, quietSlot, startTime } from './quiet.ts'
 import {
   acceptScheduled,
@@ -176,6 +176,9 @@ async function clearLeft(tx: Tx, context: ScheduleContext, clusterId: string): P
         AND NOT (o.state = 'needs_attention' AND a.actor_kind <> 'system'
                  AND a.state IN ('queued', 'awaiting_approval'))
       WHERE x.cluster_id = $1 AND x.purpose = 'drill' AND x.state NOT IN ('discarded', 'promoted')
+        -- Where the node was given up and no newer one is on its server, nobody answers a discard.
+        AND EXISTS (SELECT 1 FROM nodes.nodes n JOIN nodes.nodes l ON l.server_id = n.server_id
+                     WHERE n.node_id = x.node_id AND l.state NOT IN ('revoked', 'decommissioned', 'binding_failed'))
         AND o.actor_kind = 'system' AND o.apply_outcome IS DISTINCT FROM 'not_applied'
         -- An unknown start is asked again by the operation itself; then its drill ends and discards.
         -- One whose verification ended in an error may still be verified again by a person while
@@ -185,20 +188,23 @@ async function clearLeft(tx: Tx, context: ScheduleContext, clusterId: string): P
       GROUP BY x.restore_id, x.created_at ORDER BY x.created_at`,
     [clusterId, new Date(nowMs - SCHEDULED_DRILL_MAX_MS - 15 * 60_000).toISOString()],
   )
-  const due = rows.find(
-    (r) =>
-      r.json('open') !== true && discardDue(r.int('attempts'), r.dateOrNull('last_attempt'), nowMs),
-  )
-  if (due === undefined) return false
-  const plan = await planRestoreDiscard(
-    tx,
-    context.plan,
-    'system',
-    clusterId,
-    due.text('restore_id'),
-  )
-  await acceptScheduled(tx, context, plan)
-  return true
+  let refusal: BackupError | undefined
+  for (const r of rows) {
+    if (r.json('open') === true) continue
+    if (!discardDue(r.int('attempts'), r.dateOrNull('last_attempt'), nowMs)) continue
+    try {
+      const restoreId = r.text('restore_id')
+      const plan = await planRestoreDiscard(tx, context.plan, 'system', clusterId, restoreId)
+      await acceptScheduled(tx, context, plan)
+      return true
+    } catch (error) {
+      // The planner refuses before it writes. A server that does not answer keeps no other copy waiting.
+      if (!(error instanceof BackupError)) throw error
+      refusal ??= error
+    }
+  }
+  if (refusal !== undefined) throw refusal
+  return false
 }
 
 /** Nothing could start: the pass rolls back, so no night leaves a pile of denied plans behind. */
@@ -225,7 +231,7 @@ async function scheduleOne(
 ): Promise<'drill' | 'not_due' | 'elsewhere'> {
   await lockSchedule(tx)
   const nowMs = context.plan.policy.clock.nowMs()
-  const backups = await backupTimes(tx, clusterId)
+  const backups = await backupTimes(tx, clusterId, 'drill')
   if (!startTime(backups, nowMs, SCHEDULE_HOURS)) return 'not_due'
   const facts = await drillFacts(tx, clusterId)
   if (!drillDue(facts, nowMs)) return 'not_due'
@@ -235,7 +241,7 @@ async function scheduleOne(
   if (await scratchLeft(tx, clusterId)) throw new DrillRefused('scratch_left')
   // Asked before a plan is made: an agent that cannot count what it restored, or cannot stop a run
   // of the schedule, gets none.
-  await nodeFor(tx, clusterId, nowMs, [
+  await drillNodeFor(tx, clusterId, nowMs, [
     ...(RUN_CAPABILITIES['restore.drill'] ?? []),
     'run.cancel@1',
   ])
@@ -345,8 +351,13 @@ const OVER = `('succeeded', 'failed', 'verification_failed', 'canceled')`
 async function scratchLeft(tx: Tx, clusterId: string): Promise<boolean> {
   const { rows } = await tx.query(
     'backups.scheduled_drill.left',
-    `SELECT 1 AS one FROM backups.restores x LEFT JOIN operations.operations o USING (operation_id)
+    `SELECT 1 AS one FROM backups.restores x JOIN nodes.nodes n ON n.node_id = x.node_id
+       LEFT JOIN operations.operations o ON o.operation_id = x.operation_id
       WHERE x.cluster_id = $1 AND x.purpose = 'drill' AND x.state NOT IN ('discarded', 'promoted')
+        AND n.server_id = coalesce(
+              (SELECT d.server_id FROM backups.policies p JOIN nodes.nodes d ON d.node_id = p.body ->> 'drillNodeId'
+                WHERE p.cluster_id = $1 AND p.state = 'active'),
+              (SELECT c.server_id FROM registry.clusters c WHERE c.cluster_id = $1))
         AND o.apply_outcome IS DISTINCT FROM 'not_applied' LIMIT 1`,
     [clusterId],
   )

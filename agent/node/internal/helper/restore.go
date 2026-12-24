@@ -210,7 +210,7 @@ func (e *engineRun) restore(ctx context.Context) {
 		}
 		stopped = true
 		end := e.phase("stop")
-		end(e.stopScratch(proc))
+		end(e.stopScratch(ctx, proc))
 	}
 	defer stop()
 	if err := e.waitPromoted(ctx, proc, port); err != nil {
@@ -253,20 +253,20 @@ func (e *engineRun) reverify(ctx context.Context) {
 		e.note("%s", log.String())
 		verified(false)
 		end := e.phase("stop")
-		end(e.stopScratch(proc))
+		end(e.stopScratch(ctx, proc))
 		return
 	}
 	if err := e.noWorkers(ctx, port); err != nil {
 		e.note("refused to verify: %v", err)
 		verified(false)
 		end := e.phase("stop")
-		end(e.stopScratch(proc))
+		end(e.stopScratch(ctx, proc))
 		return
 	}
 	ok := e.runChecks(ctx, port, e.requestedChecks(), nil)
 	verified(ok)
 	end := e.phase("stop")
-	stoppedOK := e.stopScratch(proc)
+	stoppedOK := e.stopScratch(ctx, proc)
 	end(stoppedOK)
 	if ok && stoppedOK {
 		e.outcome.State = "succeeded"
@@ -511,12 +511,54 @@ func (e *engineRun) waitPromoted(ctx context.Context, p engineProc, port int) er
 	}
 }
 
-// stopScratch: a fast shutdown, then immediate, then a kill.
-func (e *engineRun) stopScratch(p engineProc) bool {
-	for _, step := range []struct {
+// emptyScratch removes what the run restored; the directory itself is root's
+// to remove. Until it is done the run has no outcome, and a copy that cannot
+// be removed fails the run.
+func (e *engineRun) emptyScratch() {
+	remove := func() error {
+		dir, err := e.scratchDir()
+		if err != nil {
+			return err
+		}
+		defer dir.Close()
+		names, err := dir.Names()
+		if err != nil {
+			return err
+		}
+		for _, n := range names {
+			if _, err := dir.RemoveAll(context.Background(), n); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	// The last process of a killed server may still write for a moment.
+	for try := 0; ; try++ {
+		err := remove()
+		if err == nil {
+			return
+		}
+		if try == 5 {
+			e.note("the restored copy could not be removed: %v", err)
+			e.outcome.State = "failed"
+			return
+		}
+		time.Sleep(time.Second)
+	}
+}
+
+// stopScratch: a fast shutdown, then immediate, then a kill. An aborted run
+// whose copy is not kept skips the first: a clean end would write for minutes.
+func (e *engineRun) stopScratch(ctx context.Context, p engineProc) bool {
+	type stopStep struct {
 		sig  syscall.Signal
 		wait time.Duration
-	}{{syscall.SIGINT, 2 * time.Minute}, {syscall.SIGQUIT, 30 * time.Second}, {syscall.SIGKILL, 10 * time.Second}} {
+	}
+	steps := []stopStep{{syscall.SIGINT, 2 * time.Minute}, {syscall.SIGQUIT, 30 * time.Second}, {syscall.SIGKILL, 10 * time.Second}}
+	if e.foreign && ctx.Err() != nil {
+		steps = steps[1:]
+	}
+	for _, step := range steps {
 		select {
 		case <-p.exited():
 			return step.sig == syscall.SIGINT

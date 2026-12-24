@@ -38,6 +38,8 @@ type Paths struct {
 	// HelperBinary is this binary, run by the transient unit as
 	// `engine-run --run <runId>`.
 	HelperBinary string
+	// ForeignClusters is the operator's list of clusters of other hosts.
+	ForeignClusters string
 }
 
 // DefaultPaths are the production locations. The engine directory is not
@@ -50,6 +52,8 @@ var DefaultPaths = Paths{
 	Repositories: "/etc/exponetdb-node/repositories",
 	PostgresLib:  "/usr/lib/postgresql",
 	HelperBinary: "/usr/sbin/exponetdb-node-helper",
+
+	ForeignClusters: ForeignClustersFile,
 }
 
 func (h *Helper) paths() Paths {
@@ -65,6 +69,9 @@ func (h *Helper) paths() Paths {
 	}
 	if h.Paths.HelperBinary != "" {
 		p.HelperBinary = h.Paths.HelperBinary
+	}
+	if h.Paths.ForeignClusters != "" {
+		p.ForeignClusters = h.Paths.ForeignClusters
 	}
 	return p
 }
@@ -189,7 +196,7 @@ func (r *runRecord) validate() error {
 		!regexp.MustCompile(`^sha256:[0-9a-f]{64}$`).MatchString(r.StartArgsHash),
 		runtimeMax[r.Purpose] == 0, r.Domain != "backup" && r.Domain != "restore",
 		!regexp.MustCompile(`^[0-9]{1,20}$`).MatchString(r.SystemIdentifier),
-		r.EngineUser.UID <= 0, r.EngineUser.GID < 0, !regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`).MatchString(r.EngineUser.Name),
+		r.EngineUser.UID <= 0, r.EngineUser.GID < 0, !userNameRE.MatchString(r.EngineUser.Name),
 		r.PostgresMajor < 16 || r.PostgresMajor > 18, len(r.Args) == 0:
 		return errors.New("helper: the run record is invalid")
 	}
@@ -516,7 +523,7 @@ func (h *Helper) engineUser(uid, gid int) (engineUser, *Refusal) {
 		}
 	}
 	name, err := lookup(uid)
-	if err != nil || uid <= 0 || !regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`).MatchString(name) {
+	if err != nil || uid <= 0 || !userNameRE.MatchString(name) {
 		return engineUser{}, refuse(CodePreconditionFailed, "the data directory's owner is not a system user the engine can run as")
 	}
 	return engineUser{Name: name, UID: uid, GID: gid}, nil

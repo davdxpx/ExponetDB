@@ -620,6 +620,7 @@ export type BackupPolicy = {
   readonly clusterId: string
   readonly createdAt: string
   readonly drillCadenceDays: number
+  readonly drillNodeId?: string | null
   readonly id: string
   readonly objectives: {
     readonly rpoSeconds: number | null
@@ -640,6 +641,7 @@ export type BackupPolicy = {
 export type BackupPolicyBody = {
   readonly archiveTimeoutSeconds: number | null
   readonly drillCadenceDays: number
+  readonly drillNodeId?: string | null
   readonly objectives: {
     readonly rpoSeconds: number | null
     readonly rtoSeconds: number | null
@@ -1404,6 +1406,7 @@ export type DrillComparison = {
   readonly detail: string | null
   readonly host: "source" | "other"
   readonly outcome: "passed" | "failed" | "not_run" | "error"
+  readonly provesServerLoss?: boolean
   readonly source: ({
     readonly databases: ReadonlyArray<{
       readonly estimatedRows: number

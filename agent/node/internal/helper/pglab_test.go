@@ -391,7 +391,7 @@ func (l *lab) mode(repo, m string) {
 // wait polls run.status until the run ends and returns the final status.
 func (l *lab) wait(runID string, startResult canon.Object, timeout time.Duration) canon.Object {
 	l.t.Helper()
-	runDir := l.dir + "/engine/runs/" + runID
+	runDir := l.h.paths().Engine + "/runs/" + runID
 	data, err := os.ReadFile(runDir + "/record.json")
 	if err != nil {
 		l.t.Fatal(err)
@@ -778,6 +778,8 @@ func TestPglab(t *testing.T) {
 	}
 	t.Logf("publisher slot confirmed_flush_lsn before and after the drill: %s", slotBefore)
 	fmt.Fprintf(&l.log, "C-2: publisher slot confirmed_flush_lsn %s unchanged, 0 replication connections\n", slotBefore)
+
+	l.onAnotherHost(execArgs)
 
 	// 7. Expiry: owned only; a retention that would drop a kept label is
 	// refused before the engine runs; a safe one runs.

@@ -120,7 +120,7 @@ async function checkOne(
 ): Promise<'started' | 'none_due' | 'elsewhere' | 'off'> {
   await lockSchedule(tx)
   const nowMs = context.plan.policy.clock.nowMs()
-  const backups = await backupTimes(tx, clusterId)
+  const backups = await backupTimes(tx, clusterId, 'check')
   if (!startTime(backups, nowMs, SCHEDULE_HOURS)) return 'none_due'
   const due = checksDue(await uncheckedBackups(tx, clusterId, nowMs), nowMs)
   if (due.length === 0) return 'none_due'

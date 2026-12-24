@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -321,5 +322,26 @@ func TestServeSettlesTheTLSInstallationFirst(t *testing.T) {
 	}
 	if data, err := os.ReadFile(record); err != nil || string(data) != damaged {
 		t.Fatalf("the record was changed: %q %v", data, err)
+	}
+}
+
+// The copies of ended drills are looked for at the start and again, also
+// after a time that failed (ADR-0044).
+func TestCopiesAreLookedForAgain(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	var said []string
+	n := 0
+	keepSwept(ctx, func(context.Context) (int, error) {
+		switch n++; n {
+		case 1:
+			return 0, errors.New("busy")
+		case 2:
+			return 1, nil
+		}
+		cancel()
+		return 0, nil
+	}, func(format string, args ...any) { said = append(said, fmt.Sprintf(format, args...)) }, time.Millisecond)
+	if n != 3 || len(said) != 2 || !strings.Contains(said[1], "1 copies") {
+		t.Fatalf("%d %q", n, said)
 	}
 }

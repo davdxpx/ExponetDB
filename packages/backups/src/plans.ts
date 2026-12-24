@@ -9,7 +9,14 @@ import type {
 import { reservedStorageHostMessage, reservedStorageHostSuffix } from '@exponetdb/contracts'
 import type { Tx } from '@exponetdb/control-store'
 import { type JsonObject, newId } from '@exponetdb/kernel'
-import { mapCluster, NodeError, requireCapabilities } from '@exponetdb/nodes'
+import {
+  mapCluster,
+  mapDrillNode,
+  NodeError,
+  reportedLocalName,
+  requireCapabilities,
+  servedNode,
+} from '@exponetdb/nodes'
 import type { PlanRecord } from '@exponetdb/operations'
 import {
   getCluster,
@@ -24,6 +31,7 @@ import {
 } from './activation.ts'
 import type { ExpectedDatabase } from './census.ts'
 import { CronInvalid, parseCron } from './cron.ts'
+import { drillClusterName, mapDrill } from './drill-node.ts'
 import { BackupError, conflict } from './errors.ts'
 import type { Slot } from './quiet.ts'
 import {
@@ -110,7 +118,7 @@ export async function nodeFor(
   capabilities: readonly NodeCapabilityKey[],
   nodeId?: string,
 ) {
-  try {
+  return refusals(async () => {
     const { mapping, node } = await mapCluster(
       tx,
       clusterId,
@@ -119,6 +127,27 @@ export async function nodeFor(
     )
     requireCapabilities(node, capabilities)
     return { mapping, node }
+  })
+}
+
+/** {@link nodeFor} for a drill, which may run on another machine (ADR-0044). */
+export async function drillNodeFor(
+  tx: Tx,
+  clusterId: string,
+  nowMs: number,
+  capabilities: readonly NodeCapabilityKey[],
+  nodeId?: string,
+) {
+  return refusals(async () => {
+    const { mapping, node } = await mapDrill(tx, clusterId, nowMs, nodeId)
+    requireCapabilities(node, capabilities)
+    return { mapping, node }
+  })
+}
+
+async function refusals<T>(work: () => Promise<T>): Promise<T> {
+  try {
+    return await work()
   } catch (error) {
     if (error instanceof NodeError) {
       throw new BackupError(error.code, error.details)
@@ -408,6 +437,17 @@ export async function planPolicySet(
     }
   }
   const current = await activePolicy(tx, clusterId)
+  const { drillNodeId, ...rest } = body
+  const drillNode = current?.body.drillNodeId ?? null
+  // A client that does not know the member must not move the drills back by leaving it out.
+  if (drillNodeId === undefined && drillNode !== null) throw conflict('policy_drill_node_omitted')
+  // Kept in every revision: a drill node may be named while the cluster's own server reports nothing.
+  const known = await drillClusterName(tx, current)
+  const drillName =
+    drillNodeId != null && drillNodeId !== drillNode
+      ? (await refusals(() => mapDrillNode(tx, clusterId, drillNodeId, nowOf(context), known)))
+          .mapping.localName
+      : ((await reportedLocalName(tx, clusterId)) ?? known)
   const revision = (current?.revision ?? 0) + 1
   const tier = clusterTier(cluster)
   return storeRegistryPlan(tx, context, actor, {
@@ -418,11 +458,17 @@ export async function planPolicySet(
       policyId: newId('bpl', nowOf(context)),
       clusterId,
       revision,
-      body: body as unknown as JsonObject,
+      body: {
+        ...(rest as unknown as JsonObject),
+        ...(drillNodeId == null ? {} : { drillNodeId }),
+      },
+      // The name a later drill uses when the cluster's own server reports nothing (drill-node.ts).
+      ...(drillName === null ? {} : { drillClusterName: drillName }),
     },
     expectedState: { currentRevision: current?.revision ?? 0 },
     analysis: {
       schedules: body.schedules.length,
+      drillsRunOn: drillNodeId ?? "the cluster's own server",
       effect:
         'A new policy revision: schedules, retention, objectives and drill cadence. The objectives and the drill cadence drive the protection state and its findings; ExponetDB starts no scheduled backup (the host keeps its own timers), so the schedules are recorded intent; restore drills run every week by themselves where an operator switched that on.',
     },
@@ -591,7 +637,7 @@ async function planRestoreLike(
     throw new BackupError('CAPABILITY_UNAVAILABLE')
   }
   const kind = d.purpose === 'drill' ? 'restore.drill' : 'restore.execute'
-  const { mapping, node } = await nodeFor(
+  const { mapping, node } = await (d.purpose === 'drill' ? drillNodeFor : nodeFor)(
     tx,
     d.clusterId,
     nowOf(context),
@@ -785,8 +831,9 @@ export async function planRestoreDiscard(
   const { rows } = await tx.query(
     'backups.plans.restore',
     `SELECT x.restore_id, x.cluster_id, x.state, x.run_id, x.node_id, x.purpose, o.operation_id AS stuck,
+            n.server_id, n.state IN ('revoked', 'decommissioned', 'binding_failed') AS given_up,
             (SELECT s.actor_kind FROM operations.operations s WHERE s.operation_id = x.operation_id) AS started_by
-       FROM backups.restores x LEFT JOIN operations.operations o
+       FROM backups.restores x JOIN nodes.nodes n ON n.node_id = x.node_id LEFT JOIN operations.operations o
          ON o.operation_id = x.operation_id AND o.state = 'needs_attention' AND o.apply_outcome <> 'unknown'
       WHERE x.restore_id = $1`,
     [restoreId],
@@ -813,26 +860,28 @@ export async function planRestoreDiscard(
   // Discarding a recovered cluster is a recovery-level action: its activation and a higher class.
   // A drill's copy may always go, also after restores were switched off.
   if (purpose === 'recovery') requireRestoreExecution(context.execution, purpose)
-  await nodeFor(
-    tx,
-    clusterId,
-    nowOf(context),
-    [
+  // Asked of the node that has the copy, whatever became of the cluster and its server. A server
+  // that was enrolled again has a new node; the copy is still on its disk.
+  const nodeId = await refusals(async () => {
+    const recorded = { nodeId: row.text('node_id') }
+    const by = row.json('given_up') === true ? { serverId: row.text('server_id') } : recorded
+    const node = await servedNode(tx, by, nowOf(context))
+    requireCapabilities(node, [
       ...(RUN_CAPABILITIES['restore.discard'] ?? []),
       // The system ends a run that is still there itself.
       ...(actor === 'system' ? (['run.cancel@1'] as const) : []),
-    ],
-    row.text('node_id'),
-  )
+    ])
+    return node.nodeId
+  })
   return storeRegistryPlan(tx, context, actor, {
     kind: 'restore.discard',
     actionClass: purpose === 'drill' ? 'standard' : 'high',
-    subject: { clusterId, nodeId: row.text('node_id'), ...(tier === undefined ? {} : { tier }) },
+    subject: { clusterId, nodeId, ...(tier === undefined ? {} : { tier }) },
     content: {
       restoreId,
       clusterId,
       runId,
-      nodeId: row.text('node_id'),
+      nodeId,
       purpose: row.text('purpose'),
       startedBy,
       ...(stuck === null ? {} : { supersedes: stuck }),

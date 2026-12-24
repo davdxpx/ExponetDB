@@ -190,6 +190,11 @@ const NODE_FAILURE_GUIDANCE = {
     remediation:
       'The node did not prove that it holds the key it generated, so no certificate was issued. Start the operation again; if it repeats, check the node before you trust it.',
   },
+  drill_host_refused: {
+    resolution: ADMIN,
+    remediation:
+      "The server that runs this cluster's drills refused it, and nothing was restored. The journal of the root helper there names the cause (journalctl -u exponetdb-node-helper): for example no entry in /etc/exponetdb-node/foreign-clusters.json, a pgBackRest configuration others can read, a missing PostgreSQL version or pgBackRest, another restore that runs there, or a copy of an earlier drill. Correct it, then start the drill again.",
+  },
   copy_in_use: {
     resolution: ADMIN,
     remediation:
@@ -948,6 +953,26 @@ export const ERROR_GUIDANCE = {
         resolution: ADMIN,
         remediation:
           "The node agent of this cluster's server is not live: it is not active, or its last heartbeat is older than four heartbeat intervals. Start the agent on the host, wait until the node page shows it active with a recent heartbeat and this cluster among its reported clusters, then plan the adoption again.",
+      },
+      policy_drill_node_omitted: {
+        resolution: 'fix_input',
+        remediation:
+          "The current policy names a node for restore drills (drillNodeId) and the new one does not mention it. Repeat the node to keep it, or send null to run the drills on the cluster's own server again.",
+      },
+      drill_node_not_named: {
+        resolution: 'fix_input',
+        remediation:
+          "The cluster's backup policy names another node for its restore drills. Leave the node out of the request, or change the policy first.",
+      },
+      drill_node_is_source: {
+        resolution: 'fix_input',
+        remediation:
+          "This node serves the cluster's own server. Name a node on another server, or null: without a name the drills run on the cluster's own server.",
+      },
+      drill_node_holds_cluster: {
+        resolution: 'fix_input',
+        remediation:
+          'The agent of this node reports this very cluster on its host, for example a standby or a copy of the data directory. Restore drills run only on a host that does not hold the cluster.',
       },
       cluster_unmapped: {
         resolution: ADMIN,

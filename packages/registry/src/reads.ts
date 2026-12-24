@@ -23,6 +23,7 @@ import {
   targetFrom,
   ts,
 } from './records.ts'
+import { SERVER_TIER } from './server-tier.ts'
 
 /**
  * Registry reads ([registry.md](../../../exponetdb-docs/02-control-plane/registry.md)).
@@ -258,7 +259,7 @@ export async function getProjectByPath(
 
 // ----- servers and clusters -----
 
-const SERVER_COLUMNS = `s.server_id, s.display_name, s.provider, s.location, st.derived_tier, s.state,
+const SERVER_COLUMNS = `s.server_id, s.display_name, s.provider, s.location, ${SERVER_TIER} AS derived_tier, s.state,
   ${ts('s.retired_at')}`
 const SERVER_FROM = `registry.servers s JOIN registry.server_tiers st ON st.server_id = s.server_id`
 

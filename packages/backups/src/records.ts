@@ -594,8 +594,14 @@ function storedCounts(checks: unknown): RestoreCounts | null {
 function storedComparison(checks: unknown): DrillComparison | null {
   const item = (Array.isArray(checks) ? checks : []).find((k) => k?.check === 'source_comparison')
   if (item === undefined) return null
-  const { outcome, detail, host, source } = item
-  return { outcome, detail, host, source: source ?? null }
+  const { outcome, detail, host, provesServerLoss, source } = item
+  return {
+    outcome,
+    detail,
+    host,
+    ...(typeof provesServerLoss === 'boolean' ? { provesServerLoss } : {}),
+    source: source ?? null,
+  }
 }
 
 function restoreOf(row: Row): RestoreView {

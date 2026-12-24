@@ -1,5 +1,6 @@
 import type { Queryable } from '@exponetdb/control-store'
 import { tierOf } from './records.ts'
+import { DRILLS_PRODUCTION } from './server-tier.ts'
 
 /**
  * Authorization subject chains from the registry (authorization.md §3, §5):
@@ -153,6 +154,7 @@ export function registryChains(q: Queryable): RegistryChains {
                   SELECT 1 FROM registry.clusters c JOIN registry.cluster_tiers ct ON ct.cluster_id = c.cluster_id
                    WHERE c.server_id = st.server_id AND c.state <> 'retired'
                      AND 'prod' IN (coalesce(ct.derived_tier, c.declared_tier, 'prod'), c.declared_tier))
+                  OR ${DRILLS_PRODUCTION}
                 THEN 'prod' ELSE st.derived_tier END AS tier
            FROM registry.server_tiers st WHERE st.server_id = $1`,
         [serverId],

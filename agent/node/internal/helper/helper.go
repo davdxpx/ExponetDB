@@ -77,12 +77,16 @@ type Helper struct {
 	// when nil; tests).
 	supervisor supervisor
 	lookupUser func(uid int) (string, error)
+	// lookupName finds a system user's ids (os/user when nil; tests).
+	lookupName func(name string) (uid, gid int, err error)
 	// noProcess reports that no process has the number (kill(2) when nil; tests).
 	noProcess func(pid int) bool
 
 	// One request at a time: the effect admission and the file preconditions
 	// are not raced by another request.
 	mu sync.Mutex
+	// sweeps counts the passes that looked for left copies (foreign.go).
+	sweeps int
 }
 
 func (h *Helper) trust() (*Trust, error) { return LoadTrust(h.TrustPath, h.TrustOwner) }

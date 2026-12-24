@@ -195,6 +195,17 @@ export async function maintainDrillFindings(
   /** Whether the weekly drill runs by itself here (`drillsScheduled`). */
   drillsScheduled = false,
 ): Promise<DrillFindingsOutcome> {
+  // Whoever retires a server says that it is gone, and its disk with it: a drill's copy there (ADR-0044)
+  // no longer waits for a discard nobody can answer, which would also keep its cluster from being retired.
+  await tx.query(
+    'backups.findings.copies_gone',
+    `UPDATE backups.restores x SET state = 'discarded', discarded_at = clock_timestamp()
+       FROM nodes.nodes n JOIN registry.servers s ON s.server_id = n.server_id
+      WHERE n.node_id = x.node_id AND s.state = 'retired' AND x.purpose = 'drill'
+        AND x.state NOT IN ('discarded', 'promoted')
+        AND NOT EXISTS (SELECT 1 FROM operations.operations o WHERE o.operation_id = x.operation_id
+                           AND o.state NOT IN ('succeeded', 'failed', 'verification_failed', 'canceled'))`,
+  )
   const { rows } = await tx.query(
     'backups.findings.drill_facts',
     `SELECT c.cluster_id,

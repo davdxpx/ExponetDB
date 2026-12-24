@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/davdxpx/ExponetDB/agent/node/internal/canon"
+	"github.com/davdxpx/ExponetDB/agent/node/internal/config"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/fsafe"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/procfs"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/verify"
@@ -340,7 +341,7 @@ func (h *Helper) removeSecrets(runDir *fsafe.Dir) {
 
 // activeRuns finds the runs that are not terminal, settling the ones that
 // ended (their result is written). It reports whether a run of the cluster
-// and domain is starting or running, and whether any run uses scratch.
+// ("": of any) and domain is starting or running, or a run uses scratch.
 func (h *Helper) activeRuns(ctx context.Context, runs *fsafe.Dir, sysid, domain, scratch string) (bool, *Refusal) {
 	if runs == nil {
 		return false, nil
@@ -405,7 +406,7 @@ func (h *Helper) activeRuns(ctx context.Context, runs *fsafe.Dir, sysid, domain,
 		res := h.collect(p.rec, p.dir, st)
 		state, _ := res.Get("state")
 		if s, _ := state.(canon.String); s == "running" || s == "starting" {
-			same := p.rec.SystemIdentifier == sysid && p.rec.Domain == domain
+			same := (sysid == "" || p.rec.SystemIdentifier == sysid) && p.rec.Domain == domain
 			usesScratch := scratch != "" && p.rec.ScratchDirectory == scratch
 			conflict = conflict || same || usesScratch
 		}
@@ -513,6 +514,8 @@ type startPlan struct {
 	scratchRunID        string
 	rowCounts           []rowCount
 	port                int
+	// foreign: a drill of a cluster this host does not hold (foreign.go).
+	foreign bool
 }
 
 func (h *Helper) startRun(ctx context.Context, job *verify.Job, p startPlan) (canon.Object, *Refusal) {
@@ -545,8 +548,15 @@ func (h *Helper) startRun(ctx context.Context, job *verify.Job, p startPlan) (ca
 			return nil, refuse(CodePreconditionFailed, "the scratch directory overlaps a data, WAL or tablespace directory")
 		}
 	}
-	if busy, r := h.activeRuns(ctx, runs, p.sysid, p.domain, ""); r != nil {
+	sysid := p.sysid
+	if p.foreign {
+		// One restore at a time on a host that lends its disk.
+		sysid = ""
+	}
+	if busy, r := h.activeRuns(ctx, runs, sysid, p.domain, ""); r != nil {
 		return nil, r
+	} else if busy && p.foreign {
+		return nil, refuseDrill("a restore is active on this host")
 	} else if busy {
 		return nil, refuse(CodePreconditionFailed, "a %s run of this cluster is active", p.domain)
 	}
@@ -626,6 +636,11 @@ func (h *Helper) startRun(ctx context.Context, job *verify.Job, p startPlan) (ca
 			return fail("the run's repository files could not be prepared")
 		}
 		spec.EnvironmentFile = env
+	}
+	if p.foreign {
+		if err := runDir.Create(foreignMark, foreignMarkContent, fsafe.Owner{UID: h.rootUID(), GID: p.user.GID, Mode: 0o640}); err != nil {
+			return fail("the run could not be marked for its removal")
+		}
 	}
 	if p.newScratch {
 		if err := scratchRoot.Mkdir(p.runID, fsafe.Owner{UID: p.user.UID, GID: p.user.GID, Mode: 0o700}); err != nil {
@@ -924,18 +939,30 @@ func restoreExecute(ctx context.Context, h *Helper, job *verify.Job) (canon.Obje
 			return nil, refuse(CodeJobInvalid, "a row count range is empty")
 		}
 	}
-	p, r := h.clusterRun(ctx, args.Cluster, args.Repository)
+	source, r := h.restoreSource(args)
 	if r != nil {
 		return nil, r
 	}
+	var p startPlan
+	if source != nil {
+		if p, r = h.foreignStart(ctx, source, args); r != nil {
+			return nil, r
+		}
+	} else if p, r = h.clusterRun(ctx, args.Cluster, args.Repository); r != nil {
+		return nil, r
+	}
 	for _, b := range []string{"postgres", "pg_ctl"} {
-		if r := h.checkBinary(h.postgresBin(p.major) + "/" + b); r != nil {
+		if r := h.checkBinary(h.postgresBin(p.major) + "/" + b); r != nil && source != nil {
+			return nil, asDrillRefusal(r)
+		} else if r != nil {
 			return nil, r
 		}
 	}
 	// VC-060: the space prepare measured may be gone; it is measured again before anything is written.
-	if r := h.restoreSpace(ctx, args); r != nil {
-		return nil, r
+	if source == nil {
+		if r := h.restoreSpace(ctx, args); r != nil {
+			return nil, r
+		}
 	}
 	p.op, p.purpose, p.domain, p.runID = OpRestoreExecute, "restore", "restore", args.RunID
 	p.newScratch, p.rowCounts, p.port = true, args.RowCounts, args.Port
@@ -996,6 +1023,9 @@ func restoreVerify(ctx context.Context, h *Helper, job *verify.Job) (canon.Objec
 	}
 	if runDir != nil {
 		defer runDir.Close()
+		if mark, err := marked(runDir, h.rootUID()); err != nil || mark {
+			return nil, refuse(CodePreconditionFailed, "the copy of run %s was removed when the run ended", args.RunID)
+		}
 	}
 	if rec == nil || rec.Purpose != "restore" || rec.ScratchDirectory == "" {
 		return nil, refuse(CodePreconditionFailed, "run %s is not a restore this node ran", args.RunID)
@@ -1070,6 +1100,18 @@ func runStatus(ctx context.Context, h *Helper, job *verify.Job) (canon.Object, *
 		st = states[rec.Unit]
 	}
 	res := h.collect(rec, runDir, st)
+	if s, _ := res.Get("state"); s != canon.String("running") && s != canon.String("starting") {
+		// What is left here is looked for again every hour.
+		if lent, err := marked(runDir, h.rootUID()); err == nil && lent {
+			if left, err := h.sweepForeign(ctx, args.RunID); err != nil || left > 0 {
+				for i, m := range res {
+					if text, ok := m.Value.(canon.String); ok && m.Name == "excerpt" {
+						res[i].Value = canon.String(Redact(string(text)+"\nthe copy of this drill could not be removed yet; the helper tries again every hour", 2048))
+					}
+				}
+			}
+		}
+	}
 	out := canon.Object{
 		{Name: "runId", Value: canon.String(rec.RunID)}, {Name: "found", Value: canon.Bool(true)},
 		{Name: "startJobId", Value: canon.String(rec.StartJobID)}, {Name: "startArgsHash", Value: canon.String(rec.StartArgsHash)},
@@ -1439,9 +1481,17 @@ func restorePrepare(ctx context.Context, h *Helper, job *verify.Job) (canon.Obje
 	}
 	ctx, cancel := context.WithTimeout(ctx, startBudget)
 	defer cancel()
-	in, r := h.instance(args.Cluster)
+	source, r := h.restoreSource(args)
 	if r != nil {
 		return nil, r
+	}
+	var in config.Instance
+	if source == nil {
+		if in, r = h.instance(args.Cluster); r != nil {
+			return nil, r
+		}
+	} else if left, err := h.sweepForeign(ctx, ""); err != nil || left > 0 {
+		return nil, refuseDrill(copyLeft)
 	}
 	var refusals []string
 	add := func(s string) {
@@ -1490,7 +1540,13 @@ func restorePrepare(ctx context.Context, h *Helper, job *verify.Job) (canon.Obje
 	required := canon.Value(canon.Null{})
 	engineCanRead := false
 	walContinuous := canon.Value(canon.Null{})
-	stanza, r := h.prepareInfo(ctx, in.DataDirectory, args)
+	var stanza *pgbrStanza
+	if source == nil {
+		stanza, r = h.prepareInfo(ctx, in.DataDirectory, args)
+	} else if _, stanza, r = h.drillRun(ctx, source, args); r != nil && r.Code == CodePreconditionFailed {
+		// What the operator has to change on this host, in the helper's words.
+		return nil, r
+	}
 	switch {
 	case r != nil && r.Code == "repository_not_configured":
 		add("repository_not_configured")
@@ -1517,8 +1573,20 @@ func restorePrepare(ctx context.Context, h *Helper, job *verify.Job) (canon.Obje
 		}
 		if chosen != nil && chosen.Info.Size != nil && *chosen.Info.Size >= 0 {
 			required = canon.Number(*chosen.Info.Size)
-			if available < *chosen.Info.Size+*chosen.Info.Size/10 {
+			if source == nil && available < *chosen.Info.Size+*chosen.Info.Size/10 {
 				add("space_insufficient")
+			}
+		}
+		if source != nil && chosen != nil {
+			if !foreignFits(chosen, available) {
+				add("space_insufficient")
+			}
+			major, ok := drillMajor(stanza, chosen, args.Cluster.SystemIdentifier)
+			if !ok {
+				return nil, refuseDrill("the chosen backup is not of cluster %s, or of a PostgreSQL major this node restores", args.Cluster.LocalName)
+			}
+			if r := h.checkBinary(h.postgresBin(major) + "/postgres"); r != nil {
+				return nil, refuseDrill("PostgreSQL %d is not installed on this host", major)
 			}
 		}
 	}

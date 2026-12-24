@@ -534,7 +534,7 @@ export async function planServerRetire(
       retiredChildren: retirement.retiredChildren,
       backups: retirement.backups,
       effect:
-        'The server record is retired (final) and stays as history; the machine, its files and its databases are not touched.',
+        'The server record is retired (final) and stays as history; the machine, its files and its databases are not touched. Copies that restore drills left on it count as gone from then on, so remove them first if the machine lives on.',
     },
   })
 }

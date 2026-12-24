@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -304,5 +305,23 @@ func TestStatusSaysHowLongTheCertificateLasts(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Errorf("an expired certificate: status lacks %q: %s", want, got)
 		}
+	}
+}
+
+// systemd starts the helper for a connection only, and the helper looks for
+// left copies itself: one that was killed is woken again (ADR-0044).
+func TestTheHelperIsWokenAgain(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	var out bytes.Buffer
+	n := 0
+	keepAwake(ctx, func(context.Context) error {
+		if n++; n == 3 {
+			cancel()
+			return nil
+		}
+		return errors.New("no socket")
+	}, slog.New(slog.NewJSONHandler(&out, nil)), time.Millisecond)
+	if n != 3 || strings.Count(out.String(), "could not be woken") != 2 {
+		t.Fatalf("%d %s", n, out.String())
 	}
 }

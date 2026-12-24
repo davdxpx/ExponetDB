@@ -356,7 +356,11 @@ const hostText = (c: Drill['comparison']): string | null =>
   c == null
     ? null
     : c.host === 'other'
-      ? 'another server'
+      ? c.provesServerLoss === undefined
+        ? 'another server'
+        : c.provesServerLoss
+          ? "another server (a passed drill proves that the loss of the cluster's server can be survived)"
+          : "another server, but the repository may be on the cluster's server (does not prove that its loss can be survived)"
       : "the cluster's own server (does not prove that its loss can be survived)"
 
 function drillBlocks(d: Drill, now: number): Block[] {
@@ -700,6 +704,7 @@ export const backupCommands: readonly CommandSpec[] = [
             ],
             ['Drill cadence', `every ${p.drillCadenceDays} days`],
             ['Size floor', `${p.sizeFloorPercent}%`],
+            ['Drills run on', p.drillNodeId ?? "the cluster's own server"],
             ['Read', `${v.source}, ${ago(v.observedAt, now)}`],
           ],
         },
@@ -950,7 +955,7 @@ export const backupCommands: readonly CommandSpec[] = [
     summary:
       'Plan a new revision of a cluster’s backup policy (high: a person applies it with a fresh re-authentication).',
     description:
-      'The file holds schedules (kind, repository, five-field UTC cron, enabled), retention, the archive timeout, the RPO and RTO objectives, the drill cadence and the size floor.',
+      'The file holds schedules (kind, repository, five-field UTC cron, enabled), retention, the archive timeout, the RPO and RTO objectives, the drill cadence, the size floor and the node on another server that runs the drills (drillNodeId, null for the cluster’s own server).',
     group: 'backup',
     args: [CLUSTER_ARG],
     action: 'backup.policy.set.plan',

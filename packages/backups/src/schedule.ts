@@ -72,16 +72,28 @@ export async function obstacleOf(
   return rows.length > 0 ? 'elsewhere' : undefined
 }
 
-/** When backups were made on the cluster's server in the last weeks, by whomever; monthly ones too. */
-export async function backupTimes(tx: Tx, clusterId: string): Promise<BackupTime[]> {
+/**
+ * When backups were made in the last weeks, by whomever, on the server that has the work; monthly ones
+ * too. A check reads on the cluster's own server, a drill where its policy says (ADR-0044).
+ */
+export async function backupTimes(
+  tx: Tx,
+  clusterId: string,
+  purpose: 'check' | 'drill',
+): Promise<BackupTime[]> {
   const { rows } = await tx.query(
     'backups.schedule.times',
     `SELECT DISTINCT date_trunc('minute', b.started_at) AS started_at, date_trunc('minute', b.finished_at) AS finished_at
        FROM backups.catalog b JOIN backups.repositories r USING (repository_id)
        JOIN registry.clusters c ON c.cluster_id = r.cluster_id
-      WHERE (c.cluster_id = $1 OR c.server_id = (SELECT o.server_id FROM registry.clusters o WHERE o.cluster_id = $1))
+       LEFT JOIN LATERAL (
+            SELECT n.server_id FROM backups.policies p JOIN nodes.nodes n ON n.node_id = p.body ->> 'drillNodeId'
+             WHERE $2 AND p.cluster_id = $1 AND p.state = 'active') elsewhere ON true
+      WHERE CASE WHEN elsewhere.server_id IS NOT NULL THEN c.server_id = elsewhere.server_id
+                 ELSE c.cluster_id = $1
+                   OR c.server_id = (SELECT o.server_id FROM registry.clusters o WHERE o.cluster_id = $1) END
         AND b.started_at > clock_timestamp() - interval '40 days' AND b.finished_at >= b.started_at`,
-    [clusterId],
+    [clusterId, purpose === 'drill'],
   )
   return rows.map((row) => ({
     startedAt: row.date('started_at'),

@@ -452,6 +452,14 @@ const EXCERPT_CAUSES: readonly (readonly [string, NodeFailureReason])[] = [
     "helper refused (failed): the process in the scratch directory's postmaster.pid may be a server on it",
     'copy_in_use',
   ],
+  [
+    'helper refused (precondition_failed): no drill of a cluster of another host: ',
+    'drill_host_refused',
+  ],
+  [
+    'start_refused (precondition_failed): no drill of a cluster of another host: ',
+    'drill_host_refused',
+  ],
 ]
 
 export function excerptCause(excerpt: unknown): NodeFailureReason | undefined {
