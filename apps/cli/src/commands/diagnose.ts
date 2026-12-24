@@ -1039,6 +1039,76 @@ export const diagnoseCommands: readonly CommandSpec[] = [
     ],
   }),
   showCommand({
+    path: ['diagnose', 'observation-cost'],
+    summary: 'What ExponetDB’s own reading costs the database, and whether that is light.',
+    description:
+      'DATABASE is what PostgreSQL counted for the observer role (pg_stat_statements), statements only. The table is measured by ExponetDB over the last 24 hours, so the network is in it.',
+    group: 'diagnose',
+    args: [TARGET_ARG],
+    flags: [],
+    action: 'query_stats.list',
+    scopes: DIAG,
+    output: 'ObservationCost',
+    title: 'observation cost',
+    operation: 'getObservationCost',
+    params: (i) => ({ target: arg(i, 'target') }),
+    view: (c) => {
+      const share = (part: number, of: number) =>
+        `${((of === 0 ? 0 : part / of) * 100).toFixed(3)} percent`
+      const d = c.database
+      return [
+        {
+          kind: 'fields',
+          rows: [
+            ['Verdict', [c.verdict, ...c.reasons].map((w) => w.replaceAll('_', ' ')).join(', ')],
+            [
+              'Database',
+              d.state === 'measured'
+                ? `${d.atLeast ? 'at least ' : ''}${ms(d.executionMs)} ms in ${d.calls} calls since ${d.since}`
+                : d.state.replaceAll('_', ' '),
+            ],
+            ...(d.state === 'measured'
+              ? ([
+                  ['One processor', share(d.executionMs, d.elapsedMs)],
+                  ['All statements', share(d.executionMs, d.allExecutionMs)],
+                  ['Blocks', `${d.blocksRead} read from disk, ${d.blocksHit} from memory`],
+                ] as const)
+              : []),
+            ['Connecting', `about ${ms(c.connectionMs)} ms in 24 hours (estimate)`],
+            [
+              'Last 24 hours',
+              c.recent === null
+                ? 'not known: samples cover less than an hour'
+                : `at least ${ms(c.recent.executionMs)} ms, ${share(c.recent.executionMs, c.recent.coveredMs)} of one processor, samples cover ${(c.recent.coveredMs / 3_600_000).toFixed(1)} hours`,
+            ],
+          ],
+        },
+        {
+          kind: 'table',
+          columns: [
+            { title: 'READ', flexible: true },
+            { title: 'RUNS', align: 'right' },
+            { title: 'CONNECTIONS', align: 'right' },
+            { title: 'TYPICAL MS', align: 'right' },
+            { title: 'LONGEST MS', align: 'right' },
+            { title: 'TOTAL MS', align: 'right' },
+            { title: 'SLOW' },
+          ],
+          rows: c.samplers.map((s) => [
+            s.name,
+            String(s.runs),
+            String(s.connections),
+            known(s.typicalMs),
+            known(s.longestMs),
+            known(s.typicalMs === null ? null : s.totalMs),
+            s.slow ? 'yes' : 'no',
+          ]),
+          empty: 'Nothing was read in the last 24 hours.',
+        },
+      ]
+    },
+  }),
+  showCommand({
     path: ['diagnose', 'storage-history'],
     summary: 'Growth of the database and its tables, vacuum runs, and the indexes nobody used.',
     description:

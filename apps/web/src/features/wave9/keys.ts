@@ -34,6 +34,7 @@ export const wave9Keys = {
     ['wave9', 'statement-history', path, queryId, range, role ?? null] as const,
   statementAdvice: (path: string, queryId: string, role?: string) =>
     ['wave9', 'statement-advice', path, queryId, role ?? null] as const,
+  observationCost: (path: string) => ['wave9', 'observation-cost', path] as const,
   roleLimits: (path: string) => ['wave9', 'role-limits', path] as const,
   activityHistory: (path: string, range: ActivityRange) =>
     ['wave9', 'activity-history', path, range] as const,
@@ -162,6 +163,16 @@ export function roleLimitsQuery(client: ApiClient, path: string) {
     queryKey: wave9Keys.roleLimits(path),
     queryFn: ({ signal }) =>
       client.operation('getRoleLimits', { params: { target: path }, signal }),
+    enabled: isTargetPath(path),
+  })
+}
+
+/** Read live from the database: asked again when the page is looked at, not by a clock. */
+export function observationCostQuery(client: ApiClient, path: string) {
+  return queryOptions({
+    queryKey: wave9Keys.observationCost(path),
+    queryFn: ({ signal }) =>
+      client.operation('getObservationCost', { params: { target: path }, signal }),
     enabled: isTargetPath(path),
   })
 }

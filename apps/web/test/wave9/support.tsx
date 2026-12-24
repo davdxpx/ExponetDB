@@ -38,6 +38,7 @@ export type QueryStats = ResponseOf<'getQueryStats'>
 export type TableStats = ResponseOf<'getTableStats'>
 export type StatementHistory = ResponseOf<'getStatementHistory'>
 type StatementAdvice = ResponseOf<'getStatementAdvice'>
+export type ObservationCost = ResponseOf<'getObservationCost'>
 export type RoleLimits = ResponseOf<'getRoleLimits'>
 export type ActivityHistory = ResponseOf<'getActivityHistory'>
 export type StorageHistory = ResponseOf<'getStorageHistory'>
@@ -109,6 +110,37 @@ const HISTORY_SAMPLING = {
   lastSampleAt: null,
   lastErrorCode: null,
 } as const
+
+/** A light target, with the reads of a day. */
+export function observationCost(over: Partial<ObservationCost> = {}): ObservationCost {
+  const read = { connections: 288, typicalMs: 31, longestMs: 90, slow: false }
+  return {
+    targetId: activityHistory().targetId,
+    window: { from: '2026-12-22T08:00:00.000Z', to: '2026-12-23T08:00:00.000Z' },
+    verdict: 'light',
+    reasons: [],
+    samplers: [
+      { ...read, name: 'health', runs: 5760, connections: 11_520, typicalMs: 4, totalMs: 23_000 },
+      { ...read, name: 'activity', runs: 288, totalMs: 9000 },
+    ],
+    connectionMs: 141_696,
+    database: {
+      state: 'measured',
+      since: '2026-12-01T08:00:00.000Z',
+      elapsedMs: 22 * 86_400_000,
+      calls: 1_500_000,
+      executionMs: 380_160,
+      blocksRead: 100,
+      blocksHit: 90_000,
+      allExecutionMs: 7_603_200,
+      atLeast: false,
+    },
+    recent: { executionMs: 15_000, coveredMs: 86_100_000 },
+    source: 'live',
+    observedAt: new Date().toISOString(),
+    ...over,
+  }
+}
 
 /** One role with proposals, one with a limit that fits, one no plan can name. */
 export function roleLimits(over: Partial<RoleLimits> = {}): RoleLimits {
@@ -828,6 +860,7 @@ export class Wave9World extends World {
   statementHistory: StatementHistory | undefined
   statementAdvice: StatementAdvice | undefined
   activityHistory: ActivityHistory | undefined
+  observationCost: ObservationCost | undefined
   roleLimits: RoleLimits | undefined
   storageHistory: StorageHistory | undefined
   tableHistory: TableHistory | undefined
@@ -924,7 +957,7 @@ function respond(world: Wave9World, method: string, input: string, body: unknown
     return json(200, { ...(operation('node.inspect') as object), state: world.inspection })
   }
   const mine =
-    /\/(query-stats|activity-history|role-limits|storage-history|storage-history\/table|table-stats|backup-repositories|backup-policy|backup-runs|drills|restores|restore-runbook|restore-preview|sessions|locks)$/.test(
+    /\/(query-stats|activity-history|observation-cost|role-limits|storage-history|storage-history\/table|table-stats|backup-repositories|backup-policy|backup-runs|drills|restores|restore-runbook|restore-preview|sessions|locks)$/.test(
       p,
     ) ||
     /\/query-stats\/-?\d+\/(history|advice)$/.test(p) ||
@@ -947,6 +980,7 @@ function respond(world: Wave9World, method: string, input: string, body: unknown
   if (p.endsWith('/query-stats')) return give(world.queryStats, url)
   if (p.endsWith('/history')) return give(world.statementHistory, url)
   if (p.endsWith('/activity-history')) return give(world.activityHistory, url)
+  if (p.endsWith('/observation-cost')) return give(world.observationCost, url)
   if (p.endsWith('/role-limits')) return give(world.roleLimits, url)
   if (p.endsWith('/storage-history')) return give(world.storageHistory, url)
   if (p.endsWith('/storage-history/table')) return give(world.tableHistory, url)

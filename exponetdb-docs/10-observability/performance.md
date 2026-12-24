@@ -425,8 +425,11 @@ read; the operator session of a signal gets the same limits.
   take heavy locks.
 - Expensive collections (bloat estimates, index duplication, sizes of all
   relations) run at most hourly and on demand with rate limits.
-- Every collection records its own duration; a collection that regularly takes
-  more than half its timeout raises a self-observability warning.
+- Every collection records its own duration. A collection whose whole run
+  repeatedly takes 2.5 s or longer (30 s for a schema snapshot) is marked as slow by the read of §9 and makes
+  its verdict `noticeable`. **[PLANNED]** It opens no finding by itself: the
+  kinds of `observation.subject_findings` do not include it, so that needs a new
+  bundle.
 
 ## 7. The history of activity and growth
 
@@ -606,3 +609,73 @@ over it there; the page then offers no change of it.
 **What it costs to look.** Two short catalog reads on the target when somebody
 opens the page, and none by themselves. The whole answer took 0.2 s with 28 days
 of samples (measured on 2026-12-23 on a PostgreSQL 17 container).
+
+## 9. What observing costs
+
+**[OBSERVED]** (2026-12-23, `packages/diagnostics/src/observation-cost.ts`)
+`GET /targets/{id}/observation-cost` (action `query_stats.list`), `exponetdb
+diagnose observation-cost`, page `…/performance/observing`. ExponetDB says for
+each database how much work it makes there. REST, CLI and Web App only; there is
+no MCP tool.
+
+**Three numbers that do not mix.**
+
+- **Statements**, counted by PostgreSQL itself (`pg_stat_statements`) for the
+  role `exponetdb_observer` in this database: calls, execution time, blocks,
+  next to the execution time of all roles. They run since the counters were last
+  emptied, which can be long before ExponetDB came. No statement text is read.
+  The same for the last 24 hours comes from the samples of §2 (`recent`); a
+  sample holds the 200 statements with the most time, so it is "at least".
+  `coveredMs` is the time between samples that belong together: gaps, resets and
+  restarts are not in it.
+- **Connections**, which PostgreSQL does not count per role. ExponetDB counts
+  those it tried to open in the last 24 hours and estimates 12 ms of processor
+  time for each (`connectionMs`): the start of the process, TLS, the password
+  check, and planning with empty caches.
+- **Durations** of the samplers in the last 24 hours, as ExponetDB measured them:
+  health, statements, activity, storage, schema snapshots (a drift check that
+  failed counts as one) and advisor runs, with the median, the longest and the sum. The network is in them. A health check
+  records only its two test queries for each address, so the time of its other
+  reads is missing there; a test query that timed out counts with its deadline.
+
+**The verdict.**
+
+| Verdict | When |
+|---|---|
+| `noticeable`, `database_time` | statements and connections together take one percent of the time of one processor or more, since the counters began or in the last 24 hours |
+| `noticeable`, `slow_sampler` | at least two runs of a sampler, and one in twenty, took 2.5 s or longer as a whole (30 s for a schema snapshot): half of what a single statement may take. The network can be the cause as well. For health the longest test query counts, and one that timed out through a pooler can mean the pooler. Attempts that never reached the database do not count, nor do advisor runs, which are the sum of many rules |
+| `light` | PostgreSQL has counted for at least an hour, the samples of the last 24 hours cover at least an hour, and neither of the above holds |
+| `not_measured` | not enough to judge: `pg_stat_statements` is not in use or older than 1.9, the observer lacks `pg_read_all_stats`, or counters or samples cover less than an hour |
+
+`light` is a statement about the average since the counters began. A statement
+that became expensive yesterday shows in the samples only when it is among the 200
+with the most time since then; with many heavier statements it is missed.
+When PostgreSQL has dropped entries of rare statements (`atLeast`), its count is
+not complete, and the page says so next to the verdict. The estimate for
+connections is spread over the time in which health checks really ran, so a
+worker that was off for most of the day does not make the rest look light.
+
+**What it does not see.** Reads by other roles of ExponetDB (a migration, its
+verification, a read of rows), the node agent, a backup, and ExponetDB's sessions
+to other databases of the same server. They are work somebody asked for, or
+belong to the other database's own page. The connections count the samplers and
+advisor runs only: an open page of live sessions or table statistics reads as the
+observer too, so its statements are counted, its connections are not. PostgreSQL
+does not count a statement that was cancelled by its timeout; such runs show only
+in the durations.
+
+**Measured** on 2026-12-23 on a PostgreSQL 17 container with 300 empty tables, a
+target with one address and no other load; the processor time is that of the whole
+container, less what it uses when idle. A real server differs.
+
+| | Statements per run | Processor time per run | Runs per day | Processor time per day |
+|---|---|---|---|---|
+| Health check (two connections) | 2.5 ms | 24 ms | 5,760 | 139 s |
+| Statement sample | 3.3 ms | 18 ms | 288 | 5 s |
+| Activity sample | 1.3 ms | 15 ms | 288 | 4 s |
+| Storage sample | 23 ms | 42 ms | 4 | 0.2 s |
+| Schema snapshot (production: every 15 minutes) | 48 ms | 86 ms | 96 | 8 s |
+| Together | | | | about 157 s, 0.18 percent of one processor |
+
+Nine tenths of it is the health check every 15 seconds, and most of that is
+opening its connections. Looking at the page itself took 19 ms of processor time.
