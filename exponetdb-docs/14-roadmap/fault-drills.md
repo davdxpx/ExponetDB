@@ -23,7 +23,8 @@ All drills run in throwaway containers or on throwaway test runners, never on a 
 - **The network is a proxy** in front of the database. It can cut, silence or refuse a connection,
   before or after one exact statement, or show an expired certificate.
 - **The object storage of the backup drills is a stand-in** that speaks the part of S3 that pgBackRest
-  uses. pgBackRest, PostgreSQL and the node helper are real. The helper runs without systemd there.
+  uses. pgBackRest, PostgreSQL and the node helper are real. In the drills 30 to 37 the helper runs
+  without systemd.
 - **The groups of the agent alone run without a host**: against a stand-in gateway, or only its journal.
   The host scenarios run the real agent under systemd.
 
@@ -256,6 +257,26 @@ counted. The next `serve` must show what is true, and the same request sent agai
 | 72 | It dies after a cancellation counted, the answer is lost | `dies after a cancellation counted, before it said so: nothing runs, and it shows as canceled` |
 | 73 | It is stopped for an update in the middle of a request | `is stopped for an update while it accepts a change: the request still gets its answer` |
 
+### Backup storage, and what ExponetDB shows of it
+
+File: `apps/server/test/host/backup-storage.host.test.ts`
+
+The drills 30 to 37 ask the node. These go through ExponetDB: a real host with the shipped units, the
+real pgBackRest, and an object storage that fails on command. After every fault the backups that
+ExponetDB shows are compared with the ones that lie in the storage.
+
+| No. | Fault | Drill |
+|---|---|---|
+| 74 | Away | `is away: nothing starts, its backups stay listed but count for nothing until it is back` |
+| 75 | The access key is refused | `refuses the access key: unreadable, never shown as empty` |
+| 76 | Away in the middle of a backup | `goes away in the middle of a backup: the backup failed, and none is claimed` |
+| 77 | Full | `is full: the backup failed, and the ones before it are still there` |
+| 78 | Slow | `is slow: the backup is shown as running, and as done only when it lies there` |
+| 79 | Away right after a backup ended | `goes away right after a backup ended: not called done, and found later without a second one` |
+| 80 | Away in the middle of a check | `goes away in the middle of a check: the backup was not read, which is not called damaged` |
+| 81 | Back with an old state | `comes back with an old state: a checked backup that is missing counts for nothing` |
+| 82 | Away while the database keeps writing | `is away while the database writes: the archive is shown as failing until it has caught up` |
+
 ## 3. Running them
 
 ```bash
@@ -266,6 +287,9 @@ bun run --cwd apps/server test:drills connection       # one file
 
 # Backup storage: root, PostgreSQL 17, pgBackRest 2.59.3 or newer.
 cd agent/node && go test -tags pglab -count=1 -timeout 20m -run '^TestDrill' -v ./internal/helper
+
+# Backup storage through ExponetDB: the host scenario `backup-storage`, about 10 minutes. It needs
+# systemd, root and pgBackRest (../12-operations/local-development.md).
 
 # The full disk of the agent: root, because each drill mounts a small filesystem.
 cd agent/node && go test -count=1 -run 'FullDisk|LostRecords' ./internal/agent ./internal/helper
