@@ -12,7 +12,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { isDocsPath, needsHeavyJobs, needsUpdateLab } from '../ci/changes.ts'
+import {
+  DRILL_PATHS,
+  isDocsPath,
+  needsDrills,
+  needsHeavyJobs,
+  needsUpdateLab,
+} from '../ci/changes.ts'
 import { REFUSED_STEP } from '../release/main.ts'
 
 /**
@@ -53,12 +59,76 @@ const HEAVY = [
 ]
 const ALWAYS = ['changes', 'workflows', 'typescript', 'unit']
 
+/**
+ * What `ci-ok` stands for: the steps that check something, by job. A step may move or be split only
+ * when this list still names every check, so none is lost while the jobs are rearranged. New
+ * checks need no entry to run, but add one: then they cannot be lost either.
+ */
+const CHECKS: Record<string, readonly string[]> = {
+  workflows: ['actionlint', 'labels.yml'],
+  typescript: [
+    'Lint and format (Biome)',
+    'Typecheck',
+    'Build',
+    'MCP conformance and Inspector (both eras)',
+    'Generated artifacts are deterministic and committed',
+    'Golden vectors are locked and append-only',
+    'Golden history is immutable',
+    'Golden history is immutable since the G4 freeze',
+    'Package boundaries',
+    'Secret scan',
+    'Third-party register',
+    'Dependency licenses',
+    'UI safety',
+    'Dependency audit',
+    'Working tree is unchanged',
+  ],
+  unit: ['Unit, contract, golden and generator tests', 'Working tree is unchanged'],
+  postgres: [
+    'Integration tests against PostgreSQL 17 and the managed-target matrix',
+    'Packed CLI installed outside the repository',
+    'CLI process suite against the installed artifact',
+  ],
+  browser: ['Build the Web App', 'Browser end-to-end tests'],
+  image: [
+    'Build the image',
+    'Image runs as a non-root user',
+    'Bill of materials of the image',
+    'Role-start smoke test (bootstrap, migrate, serve, worker, gateway, shutdown)',
+    'The Control Store is gone (its export is proven, damaged ones are refused, it comes back)',
+    'Local test lab from the image',
+    'Quickstart acceptance run (installed CLI, lab, browser)',
+  ],
+  'mcp-lab': ['/mcp behind Traefik, and the stability of the stateless endpoint'],
+  go: [
+    'gofmt',
+    'go vet',
+    'Golden vectors, protocol fixtures and the node agent (race detector)',
+    'Bounded fuzzing of the journal',
+    'Bounded fuzzing of the root helper (requests, frames, pg_hba splicing)',
+    'govulncheck',
+    'Release build (archives, checksums, bill of materials, reproducible) and the systemd units',
+  ],
+  'update-lab': ['Every scenario', 'Setup of a new server, every scenario'],
+  'node-pg': [
+    'The wire client and the capabilities (race detector)',
+    'Switchovers between two servers under faults (pglab)',
+  ],
+  'backup-lab': [
+    'The helper against the real engines (pglab)',
+    'The offline restore from the generated runbook (C-35)',
+  ],
+  'node-host-scenarios': ['Scenarios'],
+}
+
 describe('ci.yml', () => {
   const ci = read('ci.yml')
   const all = jobs(ci)
 
   it('has the expected jobs', () => {
-    expect([...all.keys()].sort()).toEqual([...ALWAYS, ...HEAVY, 'update-lab', 'ci-ok'].sort())
+    expect([...all.keys()].sort()).toEqual(
+      [...ALWAYS, ...HEAVY, 'update-lab', 'ci-ok', 'drills'].sort(),
+    )
   })
 
   it('makes ci-ok depend on every other job and always run', () => {
@@ -69,10 +139,138 @@ describe('ci.yml', () => {
         .exec(ok)?.[1]
         ?.split(',')
         .map((s) => s.trim()) ?? []
-    expect(needs.sort()).toEqual([...all.keys()].filter((j) => j !== 'ci-ok').sort())
+    expect(needs.sort()).toEqual(
+      [...all.keys()].filter((j) => j !== 'ci-ok' && j !== 'drills').sort(),
+    )
     // Only heavy jobs may be skipped, and only for documentation-only changes.
     expect(ok).toContain('changes|workflows|typescript|unit) ;;')
     expect(ok).toContain('if [ "$heavy" = false ]; then may_skip=true; fi')
+  })
+
+  it('still runs every check that ci-ok stands for', () => {
+    expect(Object.keys(CHECKS).sort()).toEqual(
+      [...all.keys()].filter((j) => !['changes', 'ci-ok', 'drills'].includes(j)).sort(),
+    )
+    for (const [id, checks] of Object.entries(CHECKS)) {
+      const names = [...(all.get(id) ?? '').matchAll(/^ {6}- name: (.*)$/gm)].map((m) => m[1])
+      expect(
+        checks.filter((c) => !names.includes(c)),
+        id,
+      ).toEqual([])
+    }
+  })
+
+  it('starts the fault drills of a pull request after every required job, whatever its result', () => {
+    const drills = code(all.get('drills') ?? '')
+    const needs = (id: string) => /needs: \[.*\]/.exec(all.get(id) ?? '')?.[0]
+    // The same jobs as ci-ok, and not ci-ok: so they are listed as waiting before ci-ok is green.
+    expect(needs('drills')).toBe(needs('ci-ok'))
+    expect(drills).toContain(
+      `if: $` +
+        "{{ !cancelled() && github.event_name == 'pull_request' && needs.changes.outputs.drills != 'false' }}\n",
+    )
+    expect(drills).toContain('uses: ./.github/workflows/nightly-drills.yml\n')
+    expect(all.get('changes')).toContain('drills: $' + '{{ steps.classify.outputs.drills }}')
+    const nightly = code(read('nightly-drills.yml'))
+    expect(nightly).toContain('\n  workflow_call:\n')
+    // A called workflow has the caller's `github` context. In the group of ci.yml it would cancel, or
+    // wait for, the run that called it; and it may not ask for more rights than ci.yml has.
+    const top = (text: string, key: string) =>
+      new RegExp(`^${key}:\\n((?: {2}.*\\n)+)`, 'm').exec(code(text))?.[1]
+    const group = (text: string) => /^ {2}group: (.*)$/m.exec(top(text, 'concurrency') ?? '')?.[1]
+    expect(group(ci)).toBe('ci-$' + '{{ github.ref }}')
+    expect(group(nightly)).toBe('nightly-drills-$' + '{{ github.ref }}')
+    expect(top(nightly, 'permissions')).toBe(top(ci, 'permissions'))
+    expect(nightly).not.toMatch(/^ {4}(?:permissions|concurrency):/m)
+    // Not a second time beside ci.yml.
+    expect(nightly).not.toMatch(/^ {2}pull_request/m)
+  })
+
+  it('starts the drills for a change of the drills and of what they break', () => {
+    for (const path of [
+      '.github/workflows/nightly-drills.yml',
+      'agent/node/internal/agent/agent.go',
+      'agent/node/internal/helper/ledger_test.go',
+      'apps/server/test/host/hba.host.test.ts',
+      'tooling/dev/node-clusters.sh',
+    ]) {
+      expect(needsDrills(['README.md', path]), path).toBe(true)
+    }
+    expect(needsDrills(['apps/web/src/a.ts', 'agent/node/internal/helper/helper.go'])).toBe(false)
+    expect(needsDrills([])).toBe(true)
+    // A renamed file or directory would start nothing any more.
+    for (const path of DRILL_PATHS) expect(existsSync(`${ROOT}${path}`), path).toBe(true)
+    // Leaving one out stops the drills at pull requests, and ci-ok would stay green.
+    expect(DRILL_PATHS).toEqual([
+      '.github/workflows/nightly-drills.yml',
+      'apps/server/test/drills/',
+      'apps/server/test/host/',
+      'apps/server/test/support/',
+      'apps/server/vitest.drill.config.ts',
+      'packages/testkit/src/proxy.ts',
+      'agent/node/internal/helper/storage_drill_test.go',
+      'agent/node/internal/helper/ledger_test.go',
+      'agent/node/cmd/exponetdb-node/',
+      'agent/node/internal/agent/',
+      'agent/node/internal/journal/',
+      'agent/node/internal/testdisk/',
+      'agent/node/internal/replica/',
+      'agent/node/packaging/systemd/',
+      'tooling/dev/mixed-versions.sh',
+      'tooling/dev/node-clusters.sh',
+      'tooling/dev/slow-postgres.sh',
+    ])
+  })
+
+  it('hands all three answers to the jobs, read from a real diff', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'exdb-changes-'))
+    try {
+      const git = (...args: string[]) =>
+        spawnSync(
+          'git',
+          [
+            '-c',
+            'user.name=t',
+            '-c',
+            'user.email=t@example.invalid',
+            '-c',
+            'commit.gpgsign=false',
+            ...args,
+          ],
+          { cwd: dir, encoding: 'utf8' },
+        )
+      const commit = (message: string) => {
+        git('add', '-A')
+        expect(git('commit', '-q', '-m', message).status).toBe(0)
+        return git('rev-parse', 'HEAD').stdout.trim()
+      }
+      git('init', '-q')
+      mkdirSync(join(dir, 'agent/node/internal/agent'), { recursive: true })
+      writeFileSync(join(dir, 'agent/node/internal/agent/a.go'), 'package agent\n')
+      const base = commit('base')
+      writeFileSync(join(dir, 'README.md'), 'text\n')
+      const docs = commit('docs')
+      git('mv', 'agent/node/internal/agent/a.go', 'moved.go')
+      const moved = commit('moved')
+      const answers = (...args: string[]) => {
+        const output = join(dir, 'output')
+        writeFileSync(output, '')
+        const run = spawnSync(process.execPath, [`${ROOT}tooling/ci/changes.ts`, ...args], {
+          cwd: dir,
+          env: { PATH: process.env['PATH'], GITHUB_OUTPUT: output },
+          encoding: 'utf8',
+        })
+        expect(run.status, run.stderr).toBe(0)
+        return readFileSync(output, 'utf8')
+      }
+      expect(answers(base, docs)).toBe('heavy=false\nagent=false\ndrills=false\n')
+      // The old name of a moved file counts.
+      expect(answers(docs, moved)).toBe('heavy=true\nagent=true\ndrills=true\n')
+      // A push to main: the drills run at night.
+      expect(answers('', '')).toBe('heavy=true\nagent=true\ndrills=false\n')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   it('skips the update lab only when nothing of the node agent changed', () => {
@@ -151,7 +349,20 @@ describe('ci.yml', () => {
   })
 
   it('lets no job or step fail unseen, and leaves no part of a matrix out', () => {
-    expect(code(ci)).not.toMatch(/continue-on-error|^ +exclude:/m)
+    for (const text of [code(ci), code(read('nightly-drills.yml'))]) {
+      expect(text).not.toMatch(/continue-on-error|^ +exclude:/m)
+      // One red part does not stop the others.
+      expect(text.match(/^ {6}matrix:$/gm)?.length).toBe(
+        text.match(/^ {6}fail-fast: false$/gm)?.length,
+      )
+    }
+    // The steps that run only sometimes: a part's own setup, and what is kept of a run.
+    expect([...new Set(code(ci).match(/^ {8}if: .*$/gm))].map((l) => l.trim()).sort()).toEqual([
+      'if: always()',
+      'if: failure()',
+      'if: matrix.chromium',
+      'if: matrix.cli',
+    ])
   })
 
   it('runs every lab file of the server once', () => {
