@@ -13301,6 +13301,7 @@
               "member_is_primary",
               "member_exists",
               "member_not_found",
+              "node_not_of_cluster",
               "agent_release_missing",
               "agent_release_not_newer",
               "agent_release_incompatible"

@@ -371,23 +371,25 @@ describe('an update planned before its server got a copy of production data (ADR
         [operationId, primary.clusterId, w.serverId],
       )
     })
-    return primary
   }
 
   it('is refused when it is applied; a new plan waits for a person', async () => {
     const { w, node } = await setup('nonprod')
     const planned = await plan(node)
     expect(planned.body).toMatchObject({ requirements: [], subject: { tier: 'nonprod' } })
-    const primary = await joinsProduction(w, node)
+    await joinsProduction(w, node)
     await owner.reauth()
     const applied = await owner.browser.call('POST', `/api/v1/plans/${planned.body.id}/apply`, {})
     expect([applied.status, applied.body?.code]).toEqual([409, 'PLAN_STALE'])
+    // Nothing else the plan bound has changed.
+    expect(applied.body.details.changedBindings).toMatchObject([{ binding: 'policy' }])
     const again = await plan(node)
     expect(again.body).toMatchObject({
       subject: { tier: 'prod' },
       requirements: [{ kind: 'approval', count: 1, permission: 'plans.approve' }],
     })
-    expect(again.body.change.content.clusterIds).toEqual([w.clusterId, primary.clusterId].sort())
+    // The clusters whose jobs it holds up are the ones that run here.
+    expect(again.body.change.content.clusterIds).toEqual([w.clusterId])
     await node.stop()
   })
 

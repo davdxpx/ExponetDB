@@ -254,6 +254,21 @@ describe('registry.cluster.member.add', () => {
   )
 })
 
+it.each(['prod', 'nonprod', null] as const)(
+  'the plan announces the tier the server then has (cluster declared %s)',
+  async (declared) => {
+    const p = await pair(declared)
+    const planned = await add(p, p.standby)
+    const said = (planned.body['analysis'] as { serverTier: { after: string | null } }).serverTier
+    await seed(
+      `INSERT INTO registry.cluster_members (added_by_operation_id, cluster_id, server_id, added_at)
+       SELECT created_by_operation_id, $1, server_id, now() FROM registry.servers WHERE server_id = $2`,
+      [p.clusterId, p.standby],
+    )
+    expect(said.after).toBe(await tierOf(p.standby))
+  },
+)
+
 describe('what the node of a member said', () => {
   const said = (p: Pair, result: object, agoMinutes = 0) =>
     seed(

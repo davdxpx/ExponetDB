@@ -185,7 +185,7 @@ export const infrastructureMessages = {
   'infra.server.nodes.title': 'Nodes on this server',
   'infra.server.nodes.none': 'No node agent is enrolled on this server.',
   'infra.server.clusters.title': 'Clusters on this server',
-  'infra.server.clusters.none': 'No cluster is registered on this server.',
+  'infra.server.clusters.none': 'No cluster has its primary on this server.',
 
   // Enrollment.
   'infra.enroll.title': 'Enroll a node',

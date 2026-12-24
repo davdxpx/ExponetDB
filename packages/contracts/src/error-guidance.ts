@@ -933,6 +933,11 @@ export const ERROR_GUIDANCE = {
         resolution: 'fix_input',
         remediation: 'Nothing to do: this server is already a member of the cluster.',
       },
+      node_not_of_cluster: {
+        resolution: 'fix_input',
+        remediation:
+          "This node does not answer for the cluster. Ask the node of the cluster's server. The node of a second server answers for replication.inspect@1 only, once that server is a member of the cluster (exponetdb cluster member-add).",
+      },
       member_not_found: {
         resolution: 'fix_input',
         remediation:
@@ -946,7 +951,7 @@ export const ERROR_GUIDANCE = {
       cluster_ambiguous: {
         resolution: ADMIN,
         remediation:
-          'More than one node, or one node twice, reports this cluster (a standby or a copied data directory). Name the node to adopt the cluster with, or remove the copy, then plan again.',
+          'More than one node, or one node twice, reports this cluster (a standby or a copied data directory). Remove the copy, or, to adopt a cluster that two hosts report, name the node. Then plan again.',
       },
       cluster_not_confirmed: {
         resolution: 'fix_input',

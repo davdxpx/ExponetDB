@@ -630,13 +630,15 @@ changes anything on a host.
   acceptance, at the start and under the row locks (`PLAN_STALE`).
 - **The tier of the server is at least that of the cluster** from the same
   transaction on, in what is shown, in authorization and in every policy
-  decision about a node-wide change (`packages/registry/src/server-tier.ts`,
-  view `registry.server_clusters`). A node-wide operation planned before is
+  decision about a node-wide change: `server-tier.ts` in `packages/registry` and
+  `nodePolicySubject` in `packages/nodes`, both over the view
+  `registry.server_clusters`. A node-wide operation planned before is
   checked again when it is applied and when it starts: with stricter
   requirements it is refused and planned anew. An operation that already runs
   goes on. A change of one named cluster keeps the tier of that cluster.
 - **Reads.** The node of a member answers `replication.inspect@1` for the
-  cluster; every other capability goes to the primary's node only. The list
+  cluster; every other capability goes to the primary's node only
+  (`node_not_of_cluster`). The list
   shows `not_checked` until that node was asked after the server became a
   member, then `streaming` or `not_streaming` with the time of the answer. The
   same system identifier does not prove that a server follows: a copied data

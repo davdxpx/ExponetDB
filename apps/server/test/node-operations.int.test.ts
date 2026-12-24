@@ -1033,7 +1033,7 @@ describe('the second server of a cluster (ADR-0043 §1)', () => {
     // The same system identifier alone gives a node no say about the cluster.
     expect((await ask('replication.inspect@1')).body).toMatchObject({
       code: 'REGISTRY_CONFLICT',
-      details: { reason: 'cluster_unmapped' },
+      details: { reason: 'node_not_of_cluster' },
     })
 
     const planned = await owner.browser.call('POST', `/api/v1/clusters/${w.clusterId}/members`, {
@@ -1078,9 +1078,11 @@ describe('the second server of a cluster (ADR-0043 §1)', () => {
       checkedAt: expect.any(String),
     })
     // Every other question and every change about the cluster goes to the primary only.
-    for (const capability of ['postgres.status@1', 'postgres.wal.status@1']) {
-      const refused = await ask(capability)
-      expect(refused.status, capability).toBeGreaterThanOrEqual(400)
+    for (const capability of ['postgres.status@1', 'wal.status@1']) {
+      expect((await ask(capability)).body, capability).toMatchObject({
+        code: 'REGISTRY_CONFLICT',
+        details: { reason: 'node_not_of_cluster' },
+      })
     }
     const change = await owner.browser.call('POST', `/api/v1/nodes/${standby.nodeId}/plans`, {
       clusterId: w.clusterId,
@@ -1088,7 +1090,7 @@ describe('the second server of a cluster (ADR-0043 §1)', () => {
     })
     expect(change.body).toMatchObject({
       code: 'REGISTRY_CONFLICT',
-      details: { reason: 'cluster_unmapped' },
+      details: { reason: 'node_not_of_cluster' },
     })
     expect([...answered]).toEqual(['replication.inspect@1'])
     await primary.stop()

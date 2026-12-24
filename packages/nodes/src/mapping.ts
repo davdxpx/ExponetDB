@@ -205,7 +205,7 @@ export async function mapCluster(
       : undefined) ?? cluster.serverId
   const node = await servedNode(q, { serverId }, nowMs)
   if (nodeId !== undefined && node.nodeId !== nodeId) {
-    throw unmapped()
+    throw new NodeError('REGISTRY_CONFLICT', { reason: 'node_not_of_cluster' })
   }
   const matches = node.clusters.filter((c) => c.systemIdentifier === cluster.systemIdentifier)
   if (matches.length > 1) {

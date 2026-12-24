@@ -62,7 +62,8 @@ and the fence empties them on the old primary too. The pre-check names them.
   checks this again when the row is written, with the server and node locked, as
   an adoption does. The same identifier proves a common origin, not that the
   server follows: a copied data directory passes too. So the member is shown as
-  "not checked" until its own node said that it streams from the primary.
+  "not checked" until its own node was asked, and then as what that node said:
+  streaming or not, and when. That a server streams does not say from which one.
 - **The tier of a member's server is at least that of the cluster.** It holds the
   same data. Without this rule, a server with a copy of production data and no
   cluster of its own would count as nonprod for every node operation. Adding a
@@ -90,7 +91,11 @@ A member is not a drill machine by itself, and a drill machine is not a member: 
 holds a copy for the length of a drill only. When one machine is both, the policy
 names its node and the role is read from the membership, not written a second
 time. The tier of a server counts all three reasons to hold a cluster's data (its
-own cluster, a membership and, with ADR-0044, a drill policy) in one place, `server-tier.ts` in `packages/registry`.
+own cluster, a membership and, with ADR-0044, a drill policy). Two places judge it:
+`server-tier.ts` in `packages/registry` for what is shown and authorized, and
+`nodePolicySubject` in `packages/nodes` for the policy of a node-wide change, which
+keeps an unknown tier apart. Both read the view `registry.server_clusters`, so a
+membership reaches both; a drill policy has to be added to both.
 
 ### 2. The fence is PostgreSQL's own: `standby.signal`
 

@@ -368,6 +368,63 @@ describe('the primary is never a member', () => {
   })
 })
 
+describe('a membership that meets the end of what it needs', () => {
+  const ended = async (c: pg.Client, w: World, what: 'server' | 'cluster' | 'node') => {
+    const by = await op('registry.test')
+    return what === 'server'
+      ? attempt(
+          c,
+          `UPDATE registry.servers SET state = 'retired', retired_at = now(), retired_by_operation_id = $2 WHERE server_id = $1`,
+          [w.standby, by],
+        )
+      : what === 'cluster'
+        ? attempt(
+            c,
+            `UPDATE registry.clusters SET state = 'retired', retired_at = now(), retired_by_operation_id = $2 WHERE cluster_id = $1`,
+            [w.cluster, by],
+          )
+        : attempt(c, `UPDATE nodes.nodes SET state = 'revoked' WHERE node_id = $1`, [w.standbyNode])
+  }
+
+  it.each(['server', 'cluster', 'node'] as const)(
+    'waits for the end of the %s, and is then refused',
+    async (what) => {
+      const w = await world()
+      const id = await add()
+      await db.asSuperuser((ender) =>
+        db.asSuperuser(async (adder) => {
+          await ender.query('BEGIN')
+          // Past the ender's own guards: they are proven elsewhere, only the member's side is asked.
+          await ender.query("SET LOCAL session_replication_role = 'replica'")
+          expect(await ended(ender, w, what)).toBeNull()
+          const pid = await pidOf(adder)
+          const added = attempt(adder, INSERT, [id, w.cluster, w.standby])
+          await waits(pid)
+          await ender.query('COMMIT')
+          expect(await added).toMatch(/^EXG0[67] /)
+        }),
+      )
+      expect(await live(w)).toEqual([])
+    },
+  )
+
+  it('makes the retirement of the cluster wait for a member, and refuses it', async () => {
+    const w = await world()
+    const id = await add()
+    await db.asSuperuser((adder) =>
+      db.asSuperuser(async (ender) => {
+        await adder.query('BEGIN')
+        expect(await attempt(adder, INSERT, [id, w.cluster, w.standby])).toBeNull()
+        const pid = await pidOf(ender)
+        const gone = ended(ender, w, 'cluster')
+        await waits(pid)
+        await adder.query('COMMIT')
+        expect(await gone).toMatch(/^EXG07 .*with a member/)
+      }),
+    )
+  })
+})
+
 describe('the tier of a server with a copy', () => {
   it('is that of the cluster from the moment of the membership, and ends with it', async () => {
     const w = await world()

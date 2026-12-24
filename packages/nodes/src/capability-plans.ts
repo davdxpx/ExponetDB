@@ -1185,7 +1185,10 @@ export async function planNodeConfigUpdate(
 
 // ----- node.agent.update (§9.10, ADR-0042) -----
 
-/** What an update of a node's agent depends on, as the registry shows it now. */
+/**
+ * What an update of a node's agent depends on, as the registry shows it now. Not the
+ * clusters the server is a member of: the node runs no job for them that the update cuts off.
+ */
 export async function agentUpdateBasis(
   q: Queryable,
   nodeId: string,
@@ -1193,9 +1196,8 @@ export async function agentUpdateBasis(
   const { rows } = await q.query(
     'nodes.plan.agent_update_basis',
     `SELECT n.agent_version,
-            ARRAY(SELECT c.cluster_id FROM registry.server_clusters sc
-                    JOIN registry.clusters c ON c.cluster_id = sc.cluster_id
-                   WHERE sc.server_id = n.server_id AND c.state <> 'retired'
+            ARRAY(SELECT c.cluster_id FROM registry.clusters c
+                   WHERE c.server_id = n.server_id AND c.state <> 'retired'
                    ORDER BY c.cluster_id) AS clusters
        FROM nodes.nodes n WHERE n.node_id = $1`,
     [nodeId],

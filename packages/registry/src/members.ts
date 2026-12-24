@@ -1,4 +1,4 @@
-import type { ClusterMemberRequest } from '@exponetdb/contracts'
+import type { ClusterMemberRequest, Tier } from '@exponetdb/contracts'
 import type { Queryable, Tx } from '@exponetdb/control-store'
 import type {
   ChangedBinding,
@@ -171,7 +171,7 @@ export async function planClusterMemberAdd(
       primaryServerId: cluster.serverId,
       node: { nodeId: node.nodeId, localName: node.localName, reportedAt: node.lastHelloAt },
       systemIdentifier: cluster.systemIdentifier,
-      serverTier: { before: server.derivedTier, after: raised(server.derivedTier, tier) },
+      serverTier: { before: server.derivedTier, after: raised(server.derivedTier, cluster) },
       host: 'unchanged: only the registry is written',
       notProven:
         'the same system identifier shows a common origin, not that the server follows the primary',
@@ -179,9 +179,12 @@ export async function planClusterMemberAdd(
   })
 }
 
-/** The tier of a server once it holds the cluster's data too (a cluster without a tier counts as production). */
-function raised(server: string | null, cluster: 'prod' | 'nonprod' | undefined): string {
-  return server === 'prod' ? 'prod' : (cluster ?? 'prod')
+/** The tier of a server once it holds the cluster's data too, by the rule of `server-tier.ts`. */
+function raised(server: Tier | null, cluster: ClusterRecord): Tier | null {
+  const { derivedTier, declaredTier } = cluster
+  return server === 'prod' || [derivedTier ?? declaredTier ?? 'prod', declaredTier].includes('prod')
+    ? 'prod'
+    : (server ?? derivedTier)
 }
 
 /** `registry.cluster.member.remove`: the server is no longer a member; its data stays where it is. */

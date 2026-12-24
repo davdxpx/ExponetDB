@@ -1526,6 +1526,8 @@ export const ERRORS = {
             'member_is_primary',
             'member_exists',
             'member_not_found',
+            // The named node serves another server than the one that answers for the cluster.
+            'node_not_of_cluster',
             // ADR-0042 §8, node.agent.update: the release of this Control Plane's image.
             'agent_release_missing',
             'agent_release_not_newer',
