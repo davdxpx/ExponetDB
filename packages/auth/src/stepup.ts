@@ -223,15 +223,25 @@ export async function createStepUp(
   return viewOf(row, origin, userCode)
 }
 
-/** A step-up of this identity (anything else reads as not found). */
+/** Who reads a step-up: the person, or one CLI grant of the person, which sees only its own. */
+export interface StepUpReader {
+  readonly identityId: IdentityId
+  readonly grantId?: string | null
+}
+
+const isOf = (row: Row, reader: StepUpReader): boolean =>
+  row.text('identity_id') === reader.identityId &&
+  (reader.grantId === undefined || row.text('grant_id') === reader.grantId)
+
+/** A step-up of this reader (anything else reads as not found). */
 export async function readStepUp(
   q: Queryable,
-  identityId: IdentityId,
+  reader: StepUpReader,
   stepUpId: string,
   origin: string,
 ): Promise<StepUpView> {
   const row = await load(q, stepUpId, false)
-  if (row === undefined || row.text('identity_id') !== identityId) throw new AuthError('NOT_FOUND')
+  if (row === undefined || !isOf(row, reader)) throw new AuthError('NOT_FOUND')
   return viewOf(row, origin, null)
 }
 
@@ -352,12 +362,12 @@ async function refusedEvent(
 /** Cancels an own pending or confirmed step-up (from the CLI or the Web App). */
 export async function cancelStepUp(
   tx: Tx,
-  identityId: IdentityId,
+  reader: StepUpReader,
   stepUpId: string,
   origin: string,
 ): Promise<StepUpView> {
   const row = await load(tx, stepUpId, true)
-  if (row === undefined || row.text('identity_id') !== identityId) throw new AuthError('NOT_FOUND')
+  if (row === undefined || !isOf(row, reader)) throw new AuthError('NOT_FOUND')
   const state = row.text('state')
   if (state === 'pending' || state === 'confirmed') {
     await tx.query(

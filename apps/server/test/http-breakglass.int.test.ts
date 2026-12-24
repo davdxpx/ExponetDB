@@ -1917,6 +1917,26 @@ describe('the notification outbox with a webhook channel', () => {
 describe('the audit invariant', () => {
   beforeAll(generousLimits)
 
+  it('tells nobody by a proof for an activation which targets exist', async () => {
+    const developer = await person('proof-without-right@example.test', 'developer')
+    const body = { rules: ['connections.replication-protect'], reason: REASON }
+    const answer = async (target: string) => {
+      const o = await developer.browser.call('POST', '/auth/reauth/passkey/options', {})
+      const r = await developer.browser.call('POST', '/auth/reauth/passkey', {
+        credential: developer.authenticator.assert({
+          challenge: o.body.challenge,
+          origin: ORIGIN,
+          rpId: SITE.rpId,
+        }),
+        breakGlassActivation: { targets: [target], request: body },
+      })
+      return [r.status, r.body.code, r.body.details]
+    }
+    const existing = await answer(nonprodTarget)
+    expect(existing.slice(0, 2)).toEqual([403, 'PERMISSION_DENIED'])
+    expect(await answer(newId('tgt', Date.now()))).toEqual(existing)
+  })
+
   it('accepts on the Web only a proof bound to this activation, fresh and unused (REV-BG F-3, Web)', async () => {
     const body = { rules: ['connections.replication-protect'], reason: REASON }
     const post = () =>

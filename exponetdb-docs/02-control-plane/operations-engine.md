@@ -931,6 +931,14 @@ Wave 6 notification rule above ("refused without a channel"):
   never throws outside its promise, and a status outside 100 to 599 is stored
   as `http_invalid`; `fec0::/10` and `::ffff:0:0:0/96` are refused addresses.
   The confirmation summary shows `basedOnPlanId`.
+- **A confirmation asks for the right first (2026-12-24).** The bound proof of
+  the Web App and the CLI step-up for an activation need `breakglass.activate`
+  on every target they name, everything except the proof itself. A target
+  outside the person's reach or the consent answers like an unknown one
+  ([error-model.md §4](./error-model.md)), and nothing about it is shown; so
+  does one that was taken out of service. A step-up for plans needs the right
+  to read them, and a CLI consent sees and cancels only the step-ups it asked
+  for itself (the person sees all of them in the Web App).
 - **Web App proof bound to the content (2026-12-05).** A Web App activation
   no longer accepts the session's general re-authentication: the passkey or
   TOTP re-authentication names the activation (`breakGlassActivation`:

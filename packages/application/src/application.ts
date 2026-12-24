@@ -81,6 +81,7 @@ import {
   type SessionContext,
   type StepUpAction,
   type StepUpBinding,
+  type StepUpReader,
   type SubjectRef,
   scopeChain,
   scopeOfBinding,
@@ -235,6 +236,7 @@ import {
   type RegistryActor,
   RegistryError,
   operationActor as registryOperationActor,
+  type TargetRecord,
   targetIdsOf,
 } from '@exponetdb/registry'
 import { AuditChainReader } from './audit-chain.ts'
@@ -689,6 +691,14 @@ const REMEMBERED_BYTES = 32_768
 export function rememberedPlan(view: PlanView): JsonValue {
   const whole = json(view)
   return Buffer.byteLength(JSON.stringify(whole)) <= REMEMBERED_BYTES ? whole : { id: view.id }
+}
+
+/** Whose step-ups a caller sees: the person's own, and through the CLI only those its grant asked for. */
+function stepUpReader(caller: Caller): StepUpReader {
+  const identityId = identityOf(caller)
+  return caller.kind === 'bearer'
+    ? { identityId, grantId: ownCliGrant(caller.principal)?.grantId ?? null }
+    : { identityId }
 }
 
 export class Application {
@@ -1156,6 +1166,37 @@ export class Application {
   }
 
   /**
+   * The targets of an activation somebody is about to confirm: everything
+   * `breakglass.activate` asks for except the proof itself, which this
+   * confirmation is to bring. A target outside the person's reach answers
+   * like an unknown one (error-model.md §4), and nothing about it is shown.
+   */
+  async #activationTargets(
+    tx: Tx,
+    caller: Caller,
+    refs: readonly string[],
+  ): Promise<TargetRecord[]> {
+    const action = 'breakglass.activate'
+    await this.#admit(tx, action, caller)
+    const targets: TargetRecord[] = []
+    for (const ref of refs) {
+      const target = await findTarget(tx, ref)
+      if (target === undefined || target.state === 'decommissioned') {
+        throw new RegistryError('TARGET_NOT_FOUND')
+      }
+      if (targets.some((t) => t.targetId === target.targetId)) continue
+      try {
+        await this.#authorize(tx, action, caller, { kind: 'target', targetId: target.targetId })
+      } catch (error) {
+        // The proof is the last thing the engine asks for: everything before it holds.
+        if (!(error instanceof AuthError) || error.code !== 'REAUTH_REQUIRED') throw error
+      }
+      targets.push(target)
+    }
+    return targets
+  }
+
+  /**
    * A re-authentication that confirms one break-glass activation (REV-BG F-3, Web): the content
    * is resolved first (an unknown target refuses before any proof is made), and a successful
    * proof is recorded bound to the activation digest, the same digest the CLI's step-up binds.
@@ -1172,13 +1213,11 @@ export class Application {
     const digest = await this.#d.auth.store.transaction(
       'application.breakglass.proof_content',
       async (tx) => {
-        const targets: string[] = []
-        for (const ref of binding.targets) {
-          const target = await findTarget(tx, ref)
-          if (target === undefined) throw new RegistryError('TARGET_NOT_FOUND')
-          if (!targets.includes(target.targetId)) targets.push(target.targetId)
-        }
-        return activationDigest(targets, binding.request)
+        const targets = await this.#activationTargets(tx, sessionCaller(session), binding.targets)
+        return activationDigest(
+          targets.map((t) => t.targetId),
+          binding.request,
+        )
       },
     )
     const outcome = await run()
@@ -1929,6 +1968,14 @@ export class Application {
     return decision.allowed
   }
 
+  /** Whether `GET /plans/{id}` would show the plan to the caller. */
+  #mayReadPlan(q: Queryable, caller: Caller, plan: PlanRecord): Promise<boolean> {
+    return this.#mayRead(q, caller, 'plan.get', plan.kind, {
+      kind: 'plan',
+      subject: subjectOf(plan),
+    })
+  }
+
   async plan(caller: Caller, planId: string): Promise<PlanRead> {
     return this.#d.auth.store.transaction('application.plan.get', async (tx) => {
       const plan = isId('pln', planId) ? await readPlan(tx, planId) : undefined
@@ -2666,7 +2713,8 @@ export class Application {
             NOT_WINDOWABLE.has(plan.kind) ||
             plan.actor.kind !== 'human' ||
             plan.actor.identityId !== grant.identityId ||
-            plan.actor.client !== 'cli'
+            plan.actor.client !== 'cli' ||
+            !(await this.#mayReadPlan(tx, caller, plan))
           ) {
             throw new AuthError('NOT_FOUND')
           }
@@ -2683,7 +2731,8 @@ export class Application {
           plan === undefined ||
           plan.state !== 'active' ||
           plan.actor.identityId !== grant.identityId ||
-          plan.actor.client !== 'cli'
+          plan.actor.client !== 'cli' ||
+          !(await this.#mayReadPlan(tx, caller, plan))
         ) {
           throw new AuthError('NOT_FOUND')
         }
@@ -2697,7 +2746,7 @@ export class Application {
         bound = { planId: plan.planId, planHash: plan.planHash, tokenId: null }
       } else if (body.action === 'breakglass.activate') {
         // Bound to the exact activation the person confirms (REV-BG F-3); the activation itself is
-        // authorized when the receipt is redeemed (break-glass.md §8.3).
+        // authorized again when the receipt is redeemed (break-glass.md §8.3).
         const activation = body.activation
         if (body.planId !== undefined || body.tokenId !== undefined || activation === undefined) {
           throw new RegistryError('VALIDATION_FAILED', {
@@ -2710,12 +2759,7 @@ export class Application {
             ],
           })
         }
-        const targets: { targetId: string; path: string; tier: string }[] = []
-        for (const ref of activation.targets) {
-          const target = await findTarget(tx, ref)
-          if (target === undefined) throw new RegistryError('TARGET_NOT_FOUND')
-          if (!targets.some((t) => t.targetId === target.targetId)) targets.push(target)
-        }
+        const targets = await this.#activationTargets(tx, caller, activation.targets)
         bound = {
           planId: null,
           planHash: activationDigest(
@@ -2810,7 +2854,7 @@ export class Application {
     await this.#admit(this.#d.auth.store, 'step_up.get', caller)
     const view = await readStepUp(
       this.#d.auth.store,
-      identityOf(caller),
+      stepUpReader(caller),
       stepUpId,
       this.publicOrigin,
     )
@@ -2855,7 +2899,7 @@ export class Application {
       await this.#admit(tx, 'step_up.cancel', caller)
       return this.#withPlans(
         tx,
-        await cancelStepUp(tx, identityOf(caller), stepUpId, this.publicOrigin),
+        await cancelStepUp(tx, stepUpReader(caller), stepUpId, this.publicOrigin),
       )
     })
   }
