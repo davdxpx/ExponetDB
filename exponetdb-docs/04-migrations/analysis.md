@@ -164,6 +164,10 @@ Rule table excerpt (PostgreSQL 17):
 | `DROP EXTENSION`, `ALTER EXTENSION … SET SCHEMA` | `ACCESS EXCLUSIVE` on the extension's tables and views | brief | `high` |
 | `CREATE POLICY`, `ALTER TABLE … ENABLE ROW LEVEL SECURITY` | `ACCESS EXCLUSIVE` | brief | `high` |
 | `ALTER TYPE … ADD VALUE` | lock on the type | brief; new value unusable until commit | `low`; lint if the same migration uses the value |
+| `SET`/`RESET` of `fillfactor`, `autovacuum_*`, `vacuum_*`, `toast_tuple_target`, `parallel_workers`, `deduplicate_items`; `SET STATISTICS`, `SET (n_distinct …)`; `CLUSTER ON`, `SET WITHOUT CLUSTER` | `SHARE UPDATE EXCLUSIVE` | brief | `high` (kept, D-20: it decides about an approval) |
+| any other storage parameter; `SET STORAGE`, `REPLICA IDENTITY` | `ACCESS EXCLUSIVE` | brief | `high` |
+| `SET COMPRESSION` | `ACCESS EXCLUSIVE` | brief | `unknown` |
+| `LOCK TABLE … IN <mode>` | the mode it names | until the end of the transaction | `high` (kept, D-20) |
 | `ATTACH PARTITION` | `SHARE UPDATE EXCLUSIVE` on parent, `ACCESS EXCLUSIVE` on partition and default partition | scan of partition unless a CHECK proves bounds | `high` |
 | `DETACH PARTITION` | `ACCESS EXCLUSIVE` on parent and partition | brief | `high` |
 | `DETACH PARTITION … CONCURRENTLY` | `SHARE UPDATE EXCLUSIVE` on parent, at the end `ACCESS EXCLUSIVE` on the partition and `SHARE ROW EXCLUSIVE` on the tables of its foreign keys | waits for transactions; brief | `high`; non-transactional |
@@ -180,7 +184,7 @@ it, so a production plan with it keeps the `migration.lock-risk` approval
 (lowering a requirement is an owner decision, D-20). What changed is the
 explanation: the plan carries `facts.lockDetail` (the migration, the
 statement, the lock mode, the relation, and what the duration depends on:
-`brief`, `scan`, `rewrite`, `query`) for the first lock with the plan's
+`brief`, `scan`, `rewrite`, `query`) for the strongest lock mode with the plan's
 severity, and the rule's message names it, for example "Lock severity high:
 statement 1 of 01J… takes ACCESS EXCLUSIVE on public.customers (brief: a
 catalog change, no rewrite or scan). Even a brief ACCESS EXCLUSIVE lock waits
@@ -370,7 +374,7 @@ blocker.
 | `add_constraint_without_not_valid` | warn | yes above size threshold | validated constraint added to a non-trivial table, also beside a new column (only when the size is known); a key gets the way with `CREATE UNIQUE INDEX CONCURRENTLY` and `USING INDEX`, on a partitioned table partition by partition; a foreign key on a partitioned table does not block once every partition has the same one, validated, and nothing before it in the plan changed one, because the way for it ends with this statement |
 | `unique_needs_distinct_rows` | info | no | a unique index or key on a table that is there fails when two rows have the same values |
 | `volatile_default_rewrite` | warn | yes above size threshold | a domain with a constraint counts too, with its own way out; after code that can have changed domains a column of a domain, or of a type nobody here knows, counts as a possible rewrite; **[DECIDED]** (verification campaign VC-016/017/028, 2026-11-02) `ADD COLUMN` with `serial`, `smallserial`, `bigserial` or an `IDENTITY` column rewrites the table and is classified so; `DEFAULT now()`, `statement_timestamp()`, `transaction_timestamp()` and `current_timestamp` are STABLE and do not (an unknown function still counts as volatile: there is no per-function `provolatile` read yet) |
-| `lock_held_across_slow_statement` | warn | yes above size threshold | **[DECIDED]** (VC-032) an `ACCESS EXCLUSIVE` or `SHARE ROW EXCLUSIVE` lock taken by one statement of a transactional bundle is held until `COMMIT`; a later backfill, validation or index build on the same table lengthens it. Split the bundle |
+| `lock_held_across_slow_statement` | warn | yes above size threshold | **[DECIDED]** (VC-032) an `ACCESS EXCLUSIVE` or `SHARE ROW EXCLUSIVE` lock (from `LOCK TABLE` also `SHARE` or `EXCLUSIVE`) taken by one statement of a transactional bundle is held until `COMMIT`; a later backfill, validation or index build on the same table lengthens it. Split the bundle |
 | `type_change_rewrite` | warn | yes above size threshold | |
 | `drop_without_expand_contract` | warn | no | `DROP COLUMN` in the same migration that stops using it, or without a prior deprecation migration |
 | `rename_in_place` | warn | no | rename breaks running code; prefer add+copy+drop |

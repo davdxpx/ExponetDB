@@ -15,6 +15,7 @@ import {
   type LockSeverity,
   lockedRelation,
   mostSevere,
+  outranks,
   type StatementFacts,
   stronger,
   type VerifyCheckSpec,
@@ -101,11 +102,7 @@ export function statementAnalysis(
       lock === null
         ? null
         : {
-            mode: (
-              lock.find((l) => l.severity === worstSeverity(lock.map((x) => x.severity)))?.mode ??
-              lock[0]?.mode ??
-              ''
-            ).slice(0, 40),
+            mode: lock.reduce((best, l) => (outranks(l, best) ? l : best)).mode.slice(0, 40),
             severity: worstSeverity(lock.map((l) => l.severity)),
             objects: [...new Set(lock.map((l) => cutLockName(l.on, 300)))],
             onNewTable: lock.every((l) => isNew(s.index, l)),

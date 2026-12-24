@@ -35,10 +35,10 @@ import {
   type LockSeverity,
   loadParser,
   mostSevere,
+  outranks,
   planCode,
   proceduralReasons,
   type RelationLinks,
-  SEVERITY_ORDER,
   type StatementFacts,
   type StoredCodeCatalog,
   worstSeverity,
@@ -860,11 +860,7 @@ function rollbackAnalysis(
   } | null = null
   for (const s of statements) {
     for (const l of s.locks) {
-      if (
-        strongest !== null &&
-        SEVERITY_ORDER.indexOf(l.severity) <= SEVERITY_ORDER.indexOf(strongest.severity)
-      )
-        continue
+      if (strongest !== null && !outranks(l, strongest)) continue
       strongest = {
         migrationId,
         statement: s.index + 1,

@@ -30,6 +30,15 @@ type Held = {
 }
 
 const EXCLUSIVE = { mode: 'ACCESS EXCLUSIVE', duration: 'brief', severity: 'high' } as const
+/**
+ * Whether the lock counts as held against writers until COMMIT (`lock_held_across_slow_statement`).
+ * LOCK TABLE names its mode, and SHARE and EXCLUSIVE keep every writer out like the other two.
+ */
+export const keepsWritersOut = (s: StatementFacts, mode: string): boolean =>
+  mode === 'ACCESS EXCLUSIVE' ||
+  mode === 'SHARE ROW EXCLUSIVE' ||
+  (s.type === 'LockStmt' && (mode === 'SHARE' || mode === 'EXCLUSIVE'))
+
 const NO_WRITES = { mode: 'SHARE ROW EXCLUSIVE', duration: 'brief', severity: 'medium' } as const
 
 /**
@@ -127,7 +136,7 @@ export class LinkedLocks {
         const on = reach[i]?.table
         if (on === undefined) return
         const known = held.get(on)
-        const strong = l.mode === 'ACCESS EXCLUSIVE' || l.mode === 'SHARE ROW EXCLUSIVE'
+        const strong = keepsWritersOut(s, l.mode)
         held.set(on, {
           mode: stronger(LOCK_ORDER, known?.mode ?? l.mode, l.mode),
           since:

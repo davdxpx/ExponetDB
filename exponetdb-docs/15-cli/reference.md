@@ -2021,9 +2021,11 @@ Runs: against the server; effect: mutation; action: `migration.apply`; scopes: `
 | `--no-wait` | Return once the server accepted the operation. |
 | `--timeout-wait <duration>` | How long to wait for the outcome (default 15m). (default 900000) |
 | `--step-up <stu_…>` | A step-up confirmed for the plan. |
+| `--then <target>` | Once applied and verified on --target, or if it already has them, plan the same migrations here and show that plan. Nothing is applied here, also with --yes: that is plan apply. |
 
 ```sh
 exponetdb migration apply --target demo/platform/staging
+exponetdb migration apply --target demo/platform/staging --then demo/platform/production
 ```
 
 ### migration verify

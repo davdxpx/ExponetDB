@@ -70,7 +70,17 @@ commands are generated into [`../15-cli/reference.md`](../15-cli/reference.md),
 which is the authority. The table below is the Wave 0 design; where it differs,
 the reference wins: `migration apply` plans and applies the pending bundles in
 one call, a stored plan is applied with `plan apply <planId>`,
-`migration graph` reads the local stream only, and `lock-key` is not built. The original design, for reference
+`migration graph` reads the local stream only, and `lock-key` is not built. With `--then <target>`,
+`migration apply` goes from staging to the plan for production in one command:
+it applies on `--target`, waits until that is applied **and verified**, and
+plans the same migrations on the second target. It saves the steps between the
+two and no check: the second plan is a plan of its own, judged by the same
+evidence rule and policy. That plan is only shown, also with `--yes`: applying
+it is `plan apply <planId>`, with every confirmation, approval and step-up it
+needs. If the first target already has the migrations (verified or not: the
+evidence rule judges that for production), only the second is planned; after any other outcome than verified, and after Ctrl-C, nothing is
+planned there. In the JSON answer `operationId` is the first target's operation
+and `planId` the second target's plan. The original design, for reference
 (**[PLANNED]** in Wave 0):
 
 | Command | Purpose | Talks to server? |
