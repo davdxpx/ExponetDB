@@ -44,7 +44,7 @@ automatically, nothing in the ledger is edited
 | E27 | Grant of the applying client revoked mid-operation | authorization re-check at dispatch, at execution start and before each further migration | remaining migrations not started (`GRANT_REVOKED` in their progress); operation `failed` with `GRANT_REVOKED` when nothing ran, else `verification_failed` (`partially_applied`) with what ran verified | Re-plan by an authorized actor |
 | E28 | Plan approved after the target changed | bindings re-checked at execution start | `PLAN_STALE`, nothing executed | Re-plan, re-approve |
 | E29 | `ALTER TYPE … ADD VALUE` and use of the new value in one migration | lint `enum_value_used_in_same_tx` | n/a | Split into two migrations |
-| E30 | Data migration too large for one transaction | statement timeout / lock contention | E1 | Use batched data migrations: a non-transactional bundle whose statements each process a bounded batch, or an application-side backfill job; ExponetDB does not run unbounded backfills in a schema transaction |
+| E30 | Data migration too large for one transaction | statement timeout / lock contention | E1 | Use a data change in pieces ([§2.1](#21-a-data-change-in-pieces); it can be planned today, not run yet), a non-transactional bundle whose statements each process a bounded batch, or an application-side backfill job; ExponetDB does not run unbounded backfills in a schema transaction |
 | E31 | The start of a queued operation cannot finish (the binding read of a slow or unreachable target outlasts its deadline, the read throws, the worker dies between its claim and its start) | start deadline (`bindings_timeout`), a thrown start, an expired lease | nothing executed; each failed start is an event, the lease is given back, the claim backs off (5 s, doubling); after five failed starts `failed` / `not_started` (`TARGET_UNAVAILABLE` or `INTERNAL`, detail `start_attempts_exhausted`); a person may cancel it meanwhile, also after a worker died (STB-01, STB-02) | Re-plan once the target answers; see [`../02-control-plane/operations-engine.md` §4.2](../02-control-plane/operations-engine.md#42-workers-and-leases) |
 
 ### 1.1 A failed statement, explained (E1)
@@ -295,6 +295,25 @@ For `transactional: false`:
   forms where PostgreSQL offers them (`CREATE INDEX CONCURRENTLY IF NOT EXISTS`,
   `DROP INDEX CONCURRENTLY IF EXISTS`) so that `migration.resume` can re-run the
   failed statement safely.
+
+### 2.1 A data change in pieces
+
+**[DECIDED]** ([ADR-0049](../01-architecture/adr/0049-long-data-changes-in-pieces.md), 2026-12-23)
+A bundle whose only statement is `PREPARE exponetdb_pieces …` runs one `UPDATE` or `DELETE` in
+pieces cut by the primary key, each in a transaction of its own. Built is the first part: the form
+is recognized, the plan says why a change cannot run in pieces or what it means, and it is
+denied by the rule `pieces_not_built`. Nothing can run it yet; outside of `up.sql` at planning,
+`PREPARE` stays a forbidden statement, also for the executor. [PLANNED] is what follows.
+
+**A run is not one transaction.** Until its end every reader sees a mixture of rows in the old and
+in the new form, and a stop leaves exactly that behind:
+
+- The finished pieces are committed and stay. The piece that was under way is rolled back.
+- The migration is not applied: there is no ledger row, and migrations that depend on it wait.
+- The event log of the target names the last finished bound. A resume plan goes on from
+  there; giving the migration up ends it, and the same change planned anew passes over the rows that are done.
+- Nothing goes back by itself. The way back is to keep the old value: fill a new column, switch the reads, and
+  drop the old column in a later migration.
 
 ## 3. `down.sql`
 

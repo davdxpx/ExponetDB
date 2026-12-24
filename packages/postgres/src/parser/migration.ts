@@ -14,6 +14,14 @@ import {
   parseWith,
   walk,
 } from './parse.ts'
+import {
+  type PieceForm,
+  type PieceTable,
+  type PieceTrigger,
+  pieceForm,
+  piecesOf,
+  readsClock,
+} from './pieces.ts'
 import { isQuietBuiltin } from './quiet-functions.ts'
 import {
   type AddedKind,
@@ -21,6 +29,7 @@ import {
   relationsRead,
   StoredCode,
   type StoredCodeCatalog,
+  type StoredItem,
 } from './stored-code.ts'
 
 /**
@@ -512,6 +521,11 @@ export interface StatementDetails {
   readonly referencedNames: readonly string[]
   readonly dataChange?: 'insert' | 'update' | 'delete' | 'merge' | 'truncate'
   readonly unboundedDataChange?: boolean
+  /**
+   * `PREPARE exponetdb_pieces …` of a file that may hold one (ADR-0049): the change is the
+   * statement, and it runs in pieces.
+   */
+  readonly pieces?: PieceForm
   /**
    * A `DO` block or a created routine whose body runs dynamic SQL
    * (`EXECUTE` in its text; OD-55 (c)). Detected in the text only: a body
@@ -3737,6 +3751,11 @@ export interface AnalyzeOptions {
   readonly code?: PlanCode
   /** The search path the file runs with; only asked for together with `code`. */
   readonly searchPath?: readonly string[]
+  /**
+   * The file may hold a data change in pieces (ADR-0049): `up.sql` where it is judged. Everywhere
+   * else, above all where it would be executed, `PREPARE` stays forbidden.
+   */
+  readonly pieces?: boolean
 }
 
 /** The code a database has, and what the files of a plan have added so far, in their order. */
@@ -3847,6 +3866,134 @@ export function planCode(major: SupportedMajor, catalog: StoredCodeCatalog): Pla
   return { known: new KnownFunctions(major, catalog), stored: new Set(), quiet: new Set() }
 }
 
+export interface PieceCode {
+  /** What stands against cutting it, by name. */
+  readonly against: readonly {
+    readonly what: string
+    /** `unproven`: it can do anything; `reads`: it reads a table that the change also changes. */
+    readonly why: 'unproven' | 'reads'
+    readonly table: string | null
+  }[]
+  /** The tables its functions and views read. */
+  readonly reads: readonly string[]
+  /** A default it sets uses the current time. */
+  readonly usesTime: boolean
+}
+
+/**
+ * What a change in pieces runs that can depend on how it is cut (ADR-0049 §2): code that is not
+ * proven quiet, and code that reads a table which the change itself changes, directly, through a
+ * foreign key or by the rows its triggers add. Asked of the statement in `text` and of what the
+ * changed rows run.
+ */
+export function pieceCode(
+  major: SupportedMajor,
+  text: string,
+  plan: PlanCode,
+  table: PieceTable,
+  searchPath: readonly string[],
+): PieceCode {
+  try {
+    return codeOfPieces(major, text, plan, table, searchPath)
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error
+    const what = 'an expression nested too deep to look through'
+    return { against: [{ what, why: 'unproven', table: null }], reads: [], usesTime: false }
+  }
+}
+
+function codeOfPieces(
+  major: SupportedMajor,
+  text: string,
+  plan: PlanCode,
+  table: PieceTable,
+  searchPath: readonly string[],
+): PieceCode {
+  const { code } = plan.known
+  const against: { what: string; why: 'unproven' | 'reads'; table: string | null }[] = []
+  const nameOf = (t: { schema: string; name: string }) => `${t.schema}.${t.name}`
+  const parsed = parseWith(major, text, MAX_MIGRATION_PARSE_BYTES)
+  const written = parsed.ok ? parsed.statements.find((s) => piecesOf(s) !== undefined) : undefined
+  const form = written === undefined ? undefined : pieceForm(written)
+  if (code === undefined || written === undefined || form === undefined) {
+    return { against, reads: [], usesTime: false }
+  }
+  const unproven = (what: string) => against.push({ what, why: 'unproven', table: null })
+  for (const what of code.values) unproven(what)
+  const { relation: _, ...parts } = piecesOf(written)?.node ?? {}
+  const statement = 'a function or a view in the statement'
+
+  // Partitions and the tables above them hold the same rows.
+  const changed = new Set<string>()
+  for (const t of [...table.changes, ...table.above]) changed.add(nameOf(t))
+  const quiet: {
+    readonly what: string
+    readonly reads: readonly string[]
+    /** Null: it sees nothing of what its statement adds, only what earlier pieces added. */
+    readonly phase: PieceTrigger['phase'] | null
+  }[] = []
+  const added: { readonly table: string; readonly what: string; readonly phase: string }[] = []
+  const items = table.changes.flatMap((c) =>
+    c.command === 'update' ? code.rowItems(c, c.defaults) : [],
+  )
+  const look = (item: StoredItem, phase: PieceTrigger['phase'], frozen: boolean) => {
+    const what = `${item.kind} ${item.name} of ${item.schema}.${item.relation}`.slice(0, 200)
+    const reach = code.itemLoud(item) ? null : code.reach({ items: [item] })
+    if (reach === null) {
+      unproven(what)
+      return
+    }
+    quiet.push({ what, reads: reach.reads.map(nameOf), phase: frozen ? null : phase })
+    for (const t of reach.adds) added.push({ table: nameOf(t), what, phase })
+  }
+  for (const item of items) look(item, 'row', true)
+  for (const trigger of table.triggers) look(trigger, trigger.phase, trigger.frozen)
+  if (code.values.length === 0) {
+    const what = 'a cast, an operator or a domain of the database'
+    const reach = code.reach({ values: true })
+    if (reach === null) unproven(what)
+    else quiet.push({ what, reads: [...reach.reads, ...reach.adds].map(nameOf), phase: null })
+  }
+  const expressions = Object.values(parts)
+  const reach = code.treeLoud(expressions)
+    ? null
+    : code.reach({ expressions, relations: form.reads, searchPath })
+  if (reach === null) unproven('a function in the statement')
+  const reads = (reach?.reads ?? []).map(nameOf)
+  for (const t of reach?.adds ?? []) {
+    added.push({ table: nameOf(t), what: statement, phase: 'row' })
+  }
+
+  // Rows that are added while the same things run for each row are seen alike, however the table is
+  // cut. Those that one statement adds before or after that are all there or none; in pieces
+  // some are.
+  for (const { what, reads: read, phase } of quiet) {
+    const hit = read.find(
+      (t) => changed.has(t) || added.some((a) => a.table === t && a.phase !== phase),
+    )
+    if (hit !== undefined) against.push({ what, why: 'reads', table: hit })
+  }
+  // Rows of its own table that a trigger adds would be changed by a later piece.
+  for (const { table: t, what } of added) {
+    if (changed.has(t)) against.push({ what, why: 'reads', table: t })
+  }
+  for (const t of reads) {
+    if (changed.has(t) || added.some((a) => a.table === t)) {
+      const named = form.reads.some((f) => t.endsWith(`.${f.name}`))
+      against.push({ what: named ? 'the statement' : statement, why: 'reads', table: t })
+    }
+  }
+  const once = new Map(against.map((a) => [JSON.stringify([a.what, a.why]), a]))
+  const expression = (sql: string) => {
+    const made = parseWith(major, `SELECT ${sql}`)
+    return made.ok ? made.statements[0]?.node : undefined
+  }
+  const usesTime = items.some(
+    (i) => i.kind === 'default' && i.text !== null && readsClock(expression(i.text)),
+  )
+  return { against: [...once.values()], reads, usesTime }
+}
+
 /** The most severe compatibility class of a list (`unknown` wins for gating, C-30). */
 export function mostSevere(classes: readonly CompatibilityClass[]): CompatibilityClass {
   if (classes.length === 0 || classes.includes('unknown')) return 'unknown'
@@ -3912,10 +4059,18 @@ export function analyzeMigrationSql(
   const statements: StatementFacts[] = []
   const firsts = parsed.statements.map((st) => firstToken(text, st.start, st.end))
   const positions = positionsOf(text, firsts)
-  for (const [index, statement] of parsed.statements.entries()) {
+  for (const [index, written] of parsed.statements.entries()) {
+    const statement = (options.pieces === true ? piecesOf(written) : undefined) ?? written
     let d: Draft
     try {
       d = classify(statement, known, trusted)
+      const form = statement === written ? undefined : pieceForm(written)
+      if (form !== undefined) {
+        d.kind = `${d.kind} in pieces`
+        // Each piece commits by itself.
+        d.autocommitOnly = true
+        d.details.pieces = form
+      }
     } catch (error) {
       if (error instanceof RangeError) {
         return {
@@ -3972,7 +4127,7 @@ export function analyzeMigrationSql(
             : 'derived'
     statements.push({
       index,
-      type: statement.type,
+      type: written.type,
       kind: d.kind,
       start: firsts[index] ?? statement.start,
       end: statement.end,

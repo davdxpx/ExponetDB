@@ -183,6 +183,14 @@ target lock view and the `locks_list` MCP tool show ExponetDB advisory locks as
   afterwards: the next plan or the periodic drift check sees a fingerprint that
   no ledger entry explains ([`../03-database-model/drift-detection.md`](../03-database-model/drift-detection.md)).
 
+- **[PLANNED]** ([ADR-0049](../01-architecture/adr/0049-long-data-changes-in-pieces.md)) A data
+  change in pieces is one operation that holds the domain `target:<id>:schema` from its first piece to
+  its last, also while it is paused: no other migration of the database starts meanwhile, and one that
+  waits names the run, since when it runs or who paused it, and the two ways to free the database (let it
+  finish, or stop it). It is **not one transaction**: between two pieces everybody
+  reads and writes the table, readers see rows in the old and the new form side by side until the end, and
+  the rows added or changed meanwhile are the application's to keep right. The plan says all of it before the approval.
+
 ## 7. Different targets and databases
 
 - Different databases (for example `reosa_staging` and `reosa_production` on the
