@@ -196,6 +196,17 @@ describe('the schema page: fingerprint, drift and the way to a change', () => {
 
   it('says no drift finding is open only after a successful read, and fails separately', async () => {
     const world = readyWorld()
+    // A new partition built like its siblings is told as a finding, but it is no deviation.
+    world.findings = [findingFixture({ code: 'partition_added', severity: 'info' })]
+    mountApp(SCHEMA, world)
+    expect(await screen.findByText('No drift finding is open.')).toBeInTheDocument()
+    cleanup()
+    world.findingsNext = 'more'
+    mountApp(SCHEMA, world)
+    expect(await screen.findByText(/^No deviation is among the findings read here/)).toBeVisible()
+    expect(screen.queryByText('No drift finding is open.')).toBeNull()
+    cleanup()
+    world.findingsNext = null
     world.findings = []
     mountApp(SCHEMA, world)
     expect(await screen.findByText('No drift finding is open.')).toBeInTheDocument()

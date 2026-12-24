@@ -9,6 +9,13 @@ import {
 } from '@exponetdb/postgres'
 import type { TargetRecord } from '@exponetdb/registry'
 import { loadDocument } from './documents.ts'
+import {
+  type ObjectRef,
+  suspectTables,
+  unknownPartitions,
+  withoutPartitions,
+  withPartitions,
+} from './partitions.ts'
 import { type BaselineRecord, currentBaseline, sameScope, scopeOfHeader } from './snapshots.ts'
 
 /**
@@ -300,9 +307,6 @@ export function sameValue(a: JsonValue | undefined, b: JsonValue | undefined): b
   return x.ok && y.ok && x.value === y.value
 }
 
-/** An object of a schema document. */
-type ObjectRef = Pick<CanonicalEntry, 'class' | 'key'>
-
 /** The most runs one check carries the expected schema over; each needs two documents. */
 export const MAX_RUNS = 20
 
@@ -319,6 +323,8 @@ export interface ExpectedDocument {
   readonly whole: boolean
   /** The objects of which that is so, although the rest is known. */
   readonly conflicts: readonly ObjectRef[]
+  /** Tables that may hold a change made by hand ({@link suspectTables}). */
+  readonly suspects: ReadonlySet<string>
 }
 
 /**
@@ -346,6 +352,7 @@ export async function expectedDocument(
     !chain.unknown
   let conflicts: readonly ObjectRef[] = []
   const moved: ObjectRef[] = []
+  let suspects: ReadonlySet<string> = new Set()
   for (const run of chain.behind.slice(0, MAX_RUNS)) {
     const known = run.filter((s) => stored.has(s.fingerprint))
     const from = known[0]
@@ -358,12 +365,25 @@ export async function expectedDocument(
       whole = false
       continue
     }
-    const carried = carryForward(document, before, after, new Set(conflicts.map(entryId)))
-    document = carried.document
+    // A partition an application added before the run is no deviation (`partitions.ts`): what the
+    // run did to it is carried like what it did to the partition's siblings.
+    const adopted = withPartitions(document, before, [...conflicts, ...moved], suspects)
+    const carried = carryForward(adopted.document, before, after, new Set(conflicts.map(entryId)))
     moved.push(...carried.moved)
     conflicts = [...conflicts.filter((c) => !carried.gone.has(entryId(c))), ...carried.conflicts]
+    suspects = suspectTables(adopted.document, before, after, [...conflicts, ...moved], suspects)
+    document = withoutPartitions(carried.document, [
+      ...adopted.partitions,
+      ...unknownPartitions(adopted.document, before),
+    ])
   }
-  return { document, fingerprint: start.fingerprint, whole, conflicts: [...conflicts, ...moved] }
+  return {
+    document,
+    fingerprint: start.fingerprint,
+    whole,
+    conflicts: [...conflicts, ...moved],
+    suspects,
+  }
 }
 
 /**

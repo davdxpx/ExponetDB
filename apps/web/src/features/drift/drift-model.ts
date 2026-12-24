@@ -42,6 +42,19 @@ export function triage(findings: readonly DriftFinding[]): Triage {
   return { drifted, unmanaged, matched, other }
 }
 
+/**
+ * A new partition built like its siblings (`partition_added`): the server tells it among
+ * the open findings, but it is no deviation, so it never stands in the list of deviations.
+ */
+export function splitPartitions<T extends { readonly code: string }>(
+  items: readonly T[],
+): { readonly deviations: readonly T[]; readonly partitions: readonly T[] } {
+  return {
+    deviations: items.filter((item) => item.code !== 'partition_added'),
+    partitions: items.filter((item) => item.code === 'partition_added'),
+  }
+}
+
 const SEVERITY_RANK: Readonly<Record<string, number>> = { critical: 0, warning: 1, info: 2 }
 
 /** Most severe first; an unknown severity sorts last, not first. */

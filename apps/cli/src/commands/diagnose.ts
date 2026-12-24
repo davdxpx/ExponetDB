@@ -605,6 +605,7 @@ export const diagnoseCommands: readonly CommandSpec[] = [
         }),
       )
       const drifted = d.counts.drifted > 0
+      const partitions = d.findings.filter((f) => f.code === 'partition_added').length
       return result({
         command: 'drift check',
         status: d.errorCode !== null ? 'failed' : 'ok',
@@ -619,7 +620,11 @@ export const diagnoseCommands: readonly CommandSpec[] = [
             kind: 'status',
             word: drifted ? 'drifted' : d.status,
             tone: drifted ? 'warn' : 'ok',
-            text: `${d.counts.drifted} drifted, ${d.counts.unmanaged} unmanaged, ${d.counts.matched} matched`,
+            text: `${d.counts.drifted} drifted, ${d.counts.unmanaged} unmanaged, ${d.counts.matched} matched${
+              partitions === 0
+                ? ''
+                : `, ${partitions} new ${partitions === 1 ? 'partition' : 'partitions'} built like the others`
+            }`,
           },
           {
             kind: 'table',

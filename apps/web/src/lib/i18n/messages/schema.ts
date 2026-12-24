@@ -25,6 +25,7 @@ export const schemaMessages = {
   'schema.drift.more': 'More drift findings exist than one read returns. The first are counted.',
   'schema.drift.link': 'Open drift',
   'schema.drift.none': 'No drift finding is open.',
+  'schema.drift.noneSoFar': 'No deviation is among the findings read here; more exist.',
   'schema.drift.open': '{count} drift findings are open.',
   'schema.drift.lastSeen': 'Newest finding last seen',
   'schema.drift.note':

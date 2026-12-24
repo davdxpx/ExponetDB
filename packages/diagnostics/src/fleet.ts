@@ -113,7 +113,7 @@ export interface FleetFindingCounts {
   readonly asOf: string
 }
 
-/** Open findings by severity over the targets the caller may read (findings of a decommissioned target stay open and count; since Wave 9 Part B with the targets' advisor and statement findings). */
+/** Open findings by severity over the targets the caller may read (findings of a decommissioned target stay open and count; since Wave 9 Part B with the targets' advisor and statement findings; a new partition built like its siblings is no problem and does not count). */
 export async function fleetFindingCounts(
   q: Queryable,
   visibility: TargetVisibility,
@@ -124,6 +124,7 @@ export async function fleetFindingCounts(
     `SELECT f.severity, count(*)::int AS n,
             to_char(clock_timestamp() AT TIME ZONE 'UTC', ${ISO}) AS as_of
        FROM (SELECT f.severity, f.target_id, f.state FROM observation.findings f
+              WHERE f.code <> 'partition_added'
              UNION ALL
              SELECT s.severity, s.target_id, s.state FROM observation.subject_findings s
               WHERE s.target_id IS NOT NULL) f
