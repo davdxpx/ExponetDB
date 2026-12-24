@@ -28,7 +28,7 @@ import { openFindingCount, targetNavItems } from '../features/target/target-nav.
 import { t } from '../lib/i18n/i18n.ts'
 import { useLetterShortcuts } from '../lib/preferences/shortcuts.ts'
 import { useMe } from '../lib/session/guard.tsx'
-import { heldPermissions } from '../lib/session/holds-at.ts'
+import { offeredPermissions } from '../lib/session/holds-at.ts'
 import {
   isCurrent,
   type NavSection,
@@ -86,7 +86,7 @@ export function FleetRail({
   readonly current: NavSection | undefined
 }): ReactNode {
   const me = useMe()
-  const held = useMemo(() => heldPermissions(me), [me])
+  const held = useMemo(() => offeredPermissions(me), [me])
   const sections = shownSections(held)
   const blocks = ([1, 2, 3, 4] as const)
     .map((block) => sections.filter((item) => item.block === block))

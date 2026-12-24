@@ -1,4 +1,13 @@
 import { renamesColumns } from './admission.ts'
+import {
+  joinedColumn,
+  lastField,
+  nonAsciiName,
+  type Ranges,
+  rangesOf,
+  readsWholeRow,
+} from './column-refs.ts'
+import { cteReferences } from './cte-scope.ts'
 import type { SupportedMajor } from './majors.ts'
 import { type JsonNode, nodeType, parseWith, walk } from './parse.ts'
 
@@ -10,7 +19,8 @@ import { type JsonNode, nodeType, parseWith, walk } from './parse.ts'
  * origin. Anywhere else (a predicate, an ordering, a join, a grouping, an
  * expression, a subquery, a CTE, a set operation) it would answer a
  * question about the value through the rows returned, their order, their
- * count or an error. A whole-row reference, a `*` outside the top level,
+ * count or an error. A whole-row reference (also as `t.f`, the call `f(t)`),
+ * a `*` outside the top level,
  * a `USING` list naming the column, a `NATURAL` join, `DISTINCT`,
  * positional `ORDER BY`/`GROUP BY` and a column alias list (which renames a
  * column by position, so a check by name cannot follow it) are refused for
@@ -39,55 +49,46 @@ export function sensitiveReference(
     const inner = nodeType(stmt.node['query'])
     if (inner?.type !== 'SelectStmt') return 'statement'
     // The plan of an EXPLAIN shows no row; its row counts (ANALYZE) can still answer a predicate.
-    return offending({ SelectStmt: inner.body }, columns, new Set(), names(inner.body))
+    return offending(major, { SelectStmt: inner.body }, columns, new Set(), rangesIn(inner.body))
   } else {
     // SHOW reads no relation.
     return undefined
   }
   const plain = select['op'] === undefined || select['op'] === 'SETOP_NONE'
   const allowed = new Set<unknown>()
-  // An output name of a masked column (`password AS p`) refers to it in ORDER BY and GROUP BY.
+  // The output name of a masked column or a whole row (`password AS p`, `t AS x`, `t.f`) refers to
+  // it in ORDER BY and GROUP BY.
   const masked = new Set(columns)
+  const relations = rangesIn(select)
   if (plain && Array.isArray(select['targetList'])) {
     for (const item of select['targetList']) {
       const target = nodeType(item)
       const value = target?.type === 'ResTarget' ? nodeType(target.body['val']) : undefined
       if (value?.type !== 'ColumnRef') continue
       allowed.add(target?.body['val'])
-      const fields = Array.isArray(value.body['fields']) ? value.body['fields'] : []
-      const last = nodeType(fields[fields.length - 1])
-      const name = last?.type === 'String' ? last.body['sval'] : undefined
-      const alias = target?.body['name']
-      if (typeof alias === 'string' && typeof name === 'string' && columns.has(name)) {
-        masked.add(alias)
+      const { name } = lastField(value.body)
+      if (name === undefined) continue
+      if (columns.has(name) || readsWholeRow(major, value.body, relations)) {
+        const alias = target?.body['name']
+        masked.add(typeof alias === 'string' ? alias : name)
       }
     }
   }
   if (Array.isArray(select['distinctClause'])) return 'DISTINCT'
-  return offending({ SelectStmt: select }, masked, allowed, names(select))
+  return offending(major, { SelectStmt: select }, masked, allowed, relations)
 }
 
-/** Every name a whole-row reference could use: relations, aliases and CTEs of the statement. */
-function names(root: JsonNode): Set<string> {
-  const out = new Set<string>()
-  walk(root, (type, body) => {
-    if (type === 'RangeVar' && typeof body['relname'] === 'string') out.add(body['relname'])
-    if (type === 'CommonTableExpr' && typeof body['ctename'] === 'string') out.add(body['ctename'])
-    const alias =
-      typeof body['alias'] === 'object' && body['alias'] !== null
-        ? (body['alias'] as JsonNode)
-        : undefined
-    if (typeof alias?.['aliasname'] === 'string') out.add(alias['aliasname'])
-    return true
-  })
-  return out
+function rangesIn(select: JsonNode): Ranges {
+  const root = { SelectStmt: select }
+  return rangesOf(root, cteReferences(root))
 }
 
 function offending(
+  major: SupportedMajor,
   root: unknown,
   columns: ReadonlySet<string>,
   allowed: ReadonlySet<unknown>,
-  relations: ReadonlySet<string>,
+  relations: Ranges,
 ): string | undefined {
   let found: string | undefined
   walk(root, (type, body) => {
@@ -103,34 +104,20 @@ function offending(
       return false
     }
     if (type === 'ColumnRef') {
-      const fields = Array.isArray(body['fields']) ? body['fields'] : []
-      const last = nodeType(fields[fields.length - 1])
-      if (last?.type === 'A_Star') {
+      const { name, star } = lastField(body)
+      if (star) {
         found = '*'
-        return false
-      }
-      const name = last?.type === 'String' ? last.body['sval'] : undefined
-      if (typeof name === 'string' && columns.has(name)) {
-        found = name
-      } else if (typeof name === 'string' && fields.length === 1 && relations.has(name)) {
+      } else if (
+        name !== undefined &&
+        (columns.has(name) || readsWholeRow(major, body, relations))
+      ) {
         found = name
       }
       return false
     }
     if (type === 'JoinExpr') {
-      if (body['isNatural'] === true) {
-        found = 'NATURAL JOIN'
-        return false
-      }
-      const using = Array.isArray(body['usingClause']) ? body['usingClause'] : []
-      for (const item of using) {
-        const n = nodeType(item)
-        const name = n?.type === 'String' ? n.body['sval'] : undefined
-        if (typeof name === 'string' && columns.has(name)) {
-          found = name
-          return false
-        }
-      }
+      found = joinedColumn(body, columns)
+      if (found !== undefined) return false
     }
     if (type === 'SortBy') {
       // Positional ORDER BY 1 / GROUP BY 1 can name a masked output column.
@@ -141,14 +128,35 @@ function offending(
       }
     }
     if (type === 'SelectStmt' && Array.isArray(body['groupClause'])) {
-      for (const item of body['groupClause']) {
-        if (nodeType(item)?.type === 'A_Const') {
-          found = 'position'
-          return false
-        }
+      if (groupsByPosition(body['groupClause'])) {
+        found = 'position'
+        return false
       }
     }
     return true
   })
   return found
+}
+
+/** `GROUP BY 1`, also inside `ROLLUP`, `CUBE` and `GROUPING SETS`. */
+function groupsByPosition(items: unknown): boolean {
+  if (!Array.isArray(items)) return false
+  return items.some((item) => {
+    const n = nodeType(item)
+    if (n?.type === 'A_Const') return true
+    // Nested sets and the lists of a set: `GROUPING SETS ((1, 2), ROLLUP (1))`.
+    if (n?.type === 'GroupingSet') return groupsByPosition(n.body['content'])
+    if (n?.type === 'RowExpr') return groupsByPosition(n.body['args'])
+    return n?.type === 'List' && groupsByPosition(n.body['items'])
+  })
+}
+
+/**
+ * The name for which the parser and a target whose database is not in UTF-8 may disagree
+ * ({@link nonAsciiName}); masking goes by name, so such a statement is refused there.
+ */
+export function ambiguousName(major: SupportedMajor, text: string): string | undefined {
+  const parsed = parseWith(major, text)
+  if (!parsed.ok) return 'statement'
+  return nonAsciiName(parsed.statements.map((s) => s.node))
 }

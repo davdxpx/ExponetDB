@@ -5,7 +5,7 @@ import type { ReactNode } from 'react'
 import { useApi } from '../../lib/api/context.tsx'
 import { t } from '../../lib/i18n/i18n.ts'
 import { useMe } from '../../lib/session/guard.tsx'
-import { holds } from '../access/fields.tsx'
+import { holdsForAll } from '../../lib/session/holds-at.ts'
 import { ReadSection } from '../target-ops/read-section.tsx'
 import { CopyButton } from '../targets/copy.tsx'
 import { phrase } from '../targets/phrase.ts'
@@ -23,7 +23,7 @@ import { bootstrapSqlQuery } from './keys.ts'
  */
 export function BootstrapSql({ cluster }: { readonly cluster: Cluster }): ReactNode {
   const me = useMe()
-  if (!holds(me, 'registry.manage')) {
+  if (!holdsForAll(me, 'registry.manage')) {
     return (
       <NotPermittedState
         what={phrase('infra.bootstrap.notPermitted')}
