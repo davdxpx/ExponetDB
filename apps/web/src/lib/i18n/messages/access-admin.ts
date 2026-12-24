@@ -140,7 +140,7 @@ export const accessAdminMessages = {
   'people.reissue': 'Issue new invitation link',
   'people.reissue.title': 'Issue a new invitation link',
   'people.reissue.body':
-    'The current link stops working at once and a new one is shown once on this page.',
+    'The current link stops working at once and a new one is shown once on this page. A link works only while whoever issued it holds every permission of this person’s roles.',
   'people.reissue.action': 'Issue new link',
   'people.reissue.done': 'A new invitation link was issued. The old one no longer works.',
   'people.disable': 'Disable',

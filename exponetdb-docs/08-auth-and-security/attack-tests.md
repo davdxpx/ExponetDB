@@ -33,6 +33,9 @@ A token, a session, a key or a second factor in the wrong hands.
 | The administrator of one project makes a colleague an approver of their own changes | somebody above has to approve that role | `apps/server/test/http-scope-roles.int.test.ts` "is approved by somebody above only: not the giver, not the receiver, not a peer" |
 | They give a role that lasts longer than their own | shortened to their own end | `apps/server/test/http-scope-roles.int.test.ts` "a role never lasts longer than the giver’s own" |
 | They lose their role while a role they gave is being written | nothing is written | `apps/server/test/http-scope-roles.int.test.ts` "writes nothing when the giver lost the role after the apply" |
+| A person who was only invited gets a role after the link was sent | the link works only while its issuer holds every permission of that role | `packages/auth/test/invitation-links.int.test.ts` "stops working when the person gets a role its issuer does not hold in full" |
+| The role is written while the person completes the enrollment | the role that was written counts | `packages/auth/test/invitation-links.int.test.ts` "judges the roles again after waiting for a role that is being written" |
+| The person sets themselves up between the plan of a role and its writing | the plan is stale and nothing is written | `packages/auth/test/invitation-links.int.test.ts` "is not written when they set themselves up while the worker waits to write it" |
 | They try addresses to learn who has an account | one answer, then slowed down and locked | `apps/server/test/http-scope-roles.int.test.ts` "answers the same for an unknown, an invited and a disabled person, then slows down" |
 
 ## 2. Forged agent

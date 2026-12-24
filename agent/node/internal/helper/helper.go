@@ -83,6 +83,30 @@ type Helper struct {
 	// One request at a time: the effect admission and the file preconditions
 	// are not raced by another request.
 	mu sync.Mutex
+	// awaited says whether the caller of the request being served still waits
+	// for its answer (nil: it does). Guarded by mu.
+	awaited func() bool
+}
+
+type awaitedKey struct{}
+
+// withAwaited hands Handle what tells whether the caller still waits.
+func withAwaited(ctx context.Context, awaited func() bool) context.Context {
+	return context.WithValue(ctx, awaitedKey{}, awaited)
+}
+
+// abandoned refuses a request whose caller is gone. A request can lie on the
+// socket long after that: systemd starts the helper for it only when the agent
+// that is being stopped has ended. Nobody would complete such a change (load
+// the file, report it). It is asked before a change begins and never later:
+// one that began is carried to its end, whether its caller waits or not. That
+// includes the restore of pg_hba.conf: rules that the agent rejected must not
+// stay in the file until PostgreSQL loads it some day.
+func (h *Helper) abandoned(op string) *Refusal {
+	if op != OpHbaRestore && h.awaited != nil && !h.awaited() {
+		return refuse(CodeFailed, "the caller no longer waits; nothing was done")
+	}
+	return nil
 }
 
 func (h *Helper) trust() (*Trust, error) { return LoadTrust(h.TrustPath, h.TrustOwner) }
@@ -151,6 +175,8 @@ func (h *Helper) Handle(ctx context.Context, data []byte) Response {
 		return Response{V: Version, Error: &ErrorBody{Code: CodeFailed, Message: "the helper is busy; nothing was done"}}
 	}
 	defer h.mu.Unlock()
+	h.awaited, _ = ctx.Value(awaitedKey{}).(func() bool)
+	defer func() { h.awaited = nil }()
 	result, refusal := h.handle(ctx, data)
 	if refusal != nil {
 		return Response{V: Version, Error: &ErrorBody{Code: refusal.Code, Message: refusal.Message}}
@@ -180,6 +206,9 @@ func (h *Helper) handle(ctx context.Context, data []byte) (json.RawMessage, *Ref
 	run, ok := handlers[req.Op]
 	if !ok {
 		return nil, refuse(CodeRequestInvalid, "unknown operation")
+	}
+	if refusal := h.abandoned(req.Op); refusal != nil {
+		return nil, refusal
 	}
 	job, refusal := h.check(req.Op, req.Job)
 	if refusal != nil {

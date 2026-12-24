@@ -8,6 +8,9 @@ export {
   configHostState,
   configRuns,
   fragmentHolds,
+  hbaHostState,
+  hbaLeftAsItWas,
+  hbaLoaded,
   hbaRuleShows,
   NODE_OPERATION_KINDS,
   NodeAgentUpdateKind,
@@ -158,6 +161,7 @@ export {
   runJob,
   settleJob,
   startJob,
+  stepFollowed,
 } from './runner.ts'
 export { generatedPassword, scramVerifier } from './scram.ts'
 export {
