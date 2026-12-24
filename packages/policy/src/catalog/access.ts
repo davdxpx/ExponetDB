@@ -20,6 +20,11 @@ import type { Rule, RuleEvaluation } from '../rules.ts'
  * | `activeOwners` | active owners now |
  * | `removesOwner` | the change ends one active owner |
  * | `lowersSafety` | a policy settings change lowers safety (true, false, or null when unknown) |
+ * | `managesPartly` | the actor manages access for one product or project only, not for the installation |
+ * | `insideReach` | the scope of the role lies inside a scope where the actor manages access |
+ * | `targetIsService` | the change is about a service account |
+ * | `outlastsActor` | the new role would last longer than the roles that let the actor give it |
+ * | `needsApprovalAbove` | somebody whose role reaches further than the actor's has to approve |
  */
 type AccessFacts = {
   readonly actorIsOwner: boolean
@@ -30,6 +35,27 @@ type AccessFacts = {
   readonly activeOwners: number
   readonly removesOwner: boolean
   readonly lowersSafety: boolean | null
+}
+
+/** The facts about roles given in one product or project (authorization.md §3.4). */
+type ReachFacts = {
+  readonly managesPartly: boolean
+  readonly insideReach: boolean
+  readonly targetIsService: boolean
+  readonly outlastsActor: boolean
+  readonly needsApprovalAbove: boolean
+}
+
+function reachFacts(value: JsonValue | undefined): ReachFacts | undefined {
+  if (!isJsonObject(value)) return undefined
+  const { managesPartly, insideReach, targetIsService, outlastsActor, needsApprovalAbove } = value
+  return typeof managesPartly === 'boolean' &&
+    typeof insideReach === 'boolean' &&
+    typeof targetIsService === 'boolean' &&
+    typeof outlastsActor === 'boolean' &&
+    typeof needsApprovalAbove === 'boolean'
+    ? { managesPartly, insideReach, targetIsService, outlastsActor, needsApprovalAbove }
+    : undefined
 }
 
 function accessFacts(value: JsonValue | undefined): AccessFacts | undefined {
@@ -110,6 +136,91 @@ export const accessNoSelfEscalation: Rule = {
       }
     }
     return { result: 'pass', message: 'No escalation.', facts: { grantsNotHeld: [] } }
+  },
+}
+
+export const accessWithinReach: Rule = {
+  id: 'access.within-reach',
+  version: 1,
+  description:
+    'Who manages access for one product or project gives and takes away roles only inside it, only roles whose every permission they hold there, only of other people, and never for longer than their own.',
+  appliesTo: ['access.role_binding.create', 'access.role_binding.delete'],
+  severity: 'deny',
+  overridableByBreakGlass: false,
+  facts: ['access'],
+  defaults: {},
+  requirements: none,
+  evaluate({ facts }) {
+    const access = accessFacts(facts.access)
+    const reach = reachFacts(facts.access)
+    if (access === undefined || reach === undefined) {
+      return UNKNOWN
+    }
+    if (!reach.managesPartly) {
+      return { result: 'not_applicable', message: 'The actor manages access everywhere.' }
+    }
+    const refused = (message: string, named: JsonObject): RuleEvaluation => ({
+      result: 'fail',
+      message,
+      facts: named,
+    })
+    if (!reach.insideReach) {
+      return refused('The scope lies outside the product or project the actor looks after.', {
+        insideReach: false,
+      })
+    }
+    if (access.targetIsSelf) {
+      return refused('Nobody changes their own roles here; somebody above does.', {
+        targetIsSelf: true,
+      })
+    }
+    if (reach.targetIsService) {
+      return refused(
+        'Roles of a service account are changed by an administrator of the installation.',
+        { targetIsService: true },
+      )
+    }
+    if (access.grantsNotHeld.length > 0) {
+      return refused('The role carries permissions the actor does not hold at a covering scope.', {
+        grantsNotHeld: [...access.grantsNotHeld].sort().slice(0, 64),
+      })
+    }
+    if (reach.outlastsActor) {
+      return refused("The role would last longer than the actor's own.", { outlastsActor: true })
+    }
+    return { result: 'pass', message: 'Inside the scope the actor looks after.' }
+  },
+}
+
+/**
+ * Four eyes for roles that manage access or approve (authorization.md §3.4). Without it the
+ * administrator of one project could make a colleague an approver and have their own production
+ * change approved by them. It has no parameter: no setting takes it away. Who counts as above is
+ * judged where approvals are (packages/auth plan-approval.ts).
+ */
+export const accessApprovalAbove: Rule = {
+  id: 'access.approval-above',
+  version: 1,
+  description:
+    'A role that manages access or approves, given by the administrator of one product or project where it can reach production, needs the approval of somebody whose own role reaches further.',
+  appliesTo: ['access.role_binding.create'],
+  severity: 'require',
+  overridableByBreakGlass: false,
+  facts: ['access'],
+  defaults: {},
+  requirements: () => [{ kind: 'approval', count: 1, permission: 'plans.approve' }],
+  evaluate({ facts }) {
+    const reach = reachFacts(facts.access)
+    if (reach === undefined) {
+      return UNKNOWN
+    }
+    return reach.needsApprovalAbove
+      ? {
+          result: 'fail',
+          message: 'Somebody whose own role reaches further has to approve this role.',
+          facts: { needsApprovalAbove: true },
+        }
+      : { result: 'not_applicable', message: 'No approval from above is needed.' }
   },
 }
 
@@ -406,6 +517,8 @@ export const authorizationWindowLimits: Rule = {
 
 export const ACCESS_RULES: readonly Rule[] = [
   accessNoSelfEscalation,
+  accessWithinReach,
+  accessApprovalAbove,
   accessOwnerOnly,
   accessLastOwner,
   accessPolicySafety,

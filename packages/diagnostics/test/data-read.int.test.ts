@@ -105,6 +105,15 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
         'ALTER TABLE public.secured ENABLE ROW LEVEL SECURITY',
         'INSERT INTO public.secured VALUES (1)',
         'CREATE SEQUENCE public.s',
+        'CREATE TABLE public.staff (id integer, email text)',
+        'CREATE TABLE public.alumni (id integer, email text)',
+        'CREATE TABLE public.tutors () INHERITS (public.staff, public.alumni)',
+        "INSERT INTO public.tutors VALUES (1, 'tutor')",
+        'CREATE TABLE public.odd (id integer, "a\nb" text)',
+        'CREATE TABLE public.members (id integer, email text) PARTITION BY RANGE (id)',
+        'CREATE TABLE public.members_east PARTITION OF public.members FOR VALUES FROM (0) TO (10)',
+        'CREATE TABLE public.members_west PARTITION OF public.members FOR VALUES FROM (10) TO (20)',
+        `INSERT INTO public.members VALUES (1, '${CANARY}')`,
         'CREATE VIEW public.v AS SELECT id FROM public.accounts',
         `CREATE FUNCTION public.writer() RETURNS integer LANGUAGE plpgsql SECURITY DEFINER
          AS $$ BEGIN DELETE FROM public.accounts; RETURN 1; END $$`,
@@ -220,6 +229,11 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
         // REV-SEC R-01: a column alias list renames the masked column by position (an oracle).
         "SELECT a.id FROM public.accounts AS a(id, e) WHERE e LIKE 'canary%'",
         "SELECT a.id FROM public.accounts AS a(id, e, pw) WHERE pw = 'hunter2'",
+        // A whole row holds the masked column, however it is written.
+        "SELECT a.id FROM public.accounts a WHERE a.concat LIKE '%hunter%'",
+        'SELECT a.id, a AS x FROM public.accounts a ORDER BY x',
+        'SELECT a.id, a.concat FROM public.accounts a ORDER BY concat',
+        'SELECT password FROM public.accounts GROUP BY GROUPING SETS ((1))',
       ]) {
         const refused = await read(statement, { sensitiveColumns: patterns })
         expect(refused, statement).toMatchObject({
@@ -233,8 +247,148 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
         kind: 'query',
         rows: [[1]],
       })
+      // A whole row may be output like the column itself: masked.
+      expect(
+        await read('SELECT a.concat FROM public.accounts a WHERE id = 1', {
+          sensitiveColumns: patterns,
+        }),
+      ).toMatchObject({ rows: [[null]], columns: [{ masked: true }] })
       const rls = await read('SELECT id FROM public.secured')
       expect(rls).toMatchObject({ rowCount: 1, rlsRelations: ['public.secured'] })
+    })
+
+    it('masks a column in every relation of an inheritance line', async () => {
+      for (const pattern of ['public.members.email', 'public.members_east.email']) {
+        for (const table of ['members', 'members_east']) {
+          const options = { sensitiveColumns: [pattern] }
+          expect(
+            await read(`SELECT id, email FROM public.${table}`, options),
+            `${table} under ${pattern}`,
+          ).toMatchObject({ rows: [[1, null]], columns: [{ masked: false }, { masked: true }] })
+          expect(
+            await read(`SELECT id FROM public.${table} WHERE email LIKE 'canary%'`, options),
+            `${table} under ${pattern}`,
+          ).toMatchObject({ kind: 'refused', reason: 'sensitive_reference' })
+        }
+      }
+      // A row of two parents is a row of both, through either of them.
+      for (const table of ['staff', 'alumni', 'tutors']) {
+        expect(
+          await read(`SELECT id, email FROM public.${table}`, {
+            sensitiveColumns: ['public.staff.email'],
+          }),
+          table,
+        ).toMatchObject({ rows: [[1, null]], columns: [{ masked: false }, { masked: true }] })
+      }
+      // `*` is any name, one with a line break included.
+      expect(
+        await read('SELECT * FROM public.odd', { sensitiveColumns: ['public.odd.*'] }),
+      ).toMatchObject({ columns: [{ masked: true }, { masked: true }] })
+      // A sibling is no relative of the partition the pattern names.
+      expect(
+        await read('SELECT email FROM public.members_west', {
+          sensitiveColumns: ['public.members_east.email'],
+        }),
+      ).toMatchObject({ rowCount: 0, columns: [{ masked: false }] })
+    })
+
+    it('leaves a masked value on the server, so no cap depends on it', async () => {
+      const options = { sensitiveColumns: ['public.accounts.password'], maxBytes: 1_000 }
+      const statement = (pad: number, column: string) =>
+        `SELECT ${column}, repeat('x', ${pad}) AS pad FROM public.accounts a WHERE id IN (1, 2) ORDER BY id`
+      // Without a mask the values count; the two rows then pass the cap or not by their length.
+      expect(await read(statement(496, 'a.id, a.password'), { maxBytes: 1_000 })).toMatchObject({
+        truncated: true,
+      })
+      for (const column of ['a.password', 'a.concat', 'a']) {
+        // Expressions over a table with a masked column are hidden as well, so nothing is counted.
+        expect(await read(statement(9_000, column), options), column).toMatchObject({
+          rows: [
+            [null, null],
+            [null, null],
+          ],
+          truncated: false,
+        })
+      }
+      // The visible columns keep their name, type, order and origin, in every spelling of a read.
+      for (const text of [
+        'SELECT id AS n, password, id AS n FROM public.accounts WHERE id <= $1 ORDER BY id DESC; -- end',
+        'WITH k AS (SELECT $1::integer AS m) SELECT id AS n, a.concat AS password, id AS n FROM public.accounts a, k WHERE id <= k.m ORDER BY id DESC /* end */',
+      ]) {
+        expect(await read(text, { ...options, params: ['2'] }), text).toMatchObject({
+          columns: [
+            { name: 'n', type: 'integer', masked: false },
+            { name: 'password', type: 'text', masked: true },
+            { name: 'n', type: 'integer', masked: false },
+          ],
+          rows: [
+            [2, null, 2],
+            [1, null, 1],
+          ],
+        })
+      }
+      // The statement is cut out of its text by characters, not bytes.
+      for (const text of [
+        "/* ä€😀 */ SELECT id, password FROM public.accounts WHERE id = 1 AND 'ü😀' = 'ü😀'; -- ü",
+        "-- ü\nSELECT id, password FROM public.accounts WHERE id = 1 AND 'ü€😀' = 'ü€😀'",
+      ]) {
+        expect(await read(text, options), text).toMatchObject({ rows: [[1, null]] })
+      }
+      const visible = { sensitiveColumns: ['public.accounts.password'], maxBytes: 5_000 }
+      for (const id of [2, 5]) {
+        expect(
+          await read(`SELECT note, password FROM public.accounts WHERE id = ${id}`, visible),
+        ).toMatchObject(
+          id === 2
+            ? { code: 'QUERY_RESULT_TOO_LARGE' }
+            : { rows: [['five', null]], truncated: false },
+        )
+      }
+      // A statement that fails still answers with its own SQLSTATE.
+      for (const text of [
+        'SELECT missing, password FROM public.accounts',
+        'SELECT password FROM public.accounts WHERE 1 / (id - id) = 1; -- end',
+      ]) {
+        expect(await read(text, options), text).toMatchObject({
+          code: 'QUERY_FAILED',
+          details: { sqlstate: text.includes('missing') ? '42703' : '22012' },
+        })
+      }
+    })
+
+    it('refuses a name PostgreSQL may read differently where the database is not in UTF-8', async () => {
+      const latin = `exdb_t_dataread_latin_${server.major}`
+      const long = 'ü'.repeat(40)
+      const admin = await superuserClient(server, 'postgres')
+      try {
+        await admin.query(`DROP DATABASE IF EXISTS ${latin}`)
+        await admin.query(
+          `CREATE DATABASE ${latin} TEMPLATE template0 ENCODING 'LATIN1' LOCALE 'C'`,
+        )
+      } finally {
+        await admin.end()
+      }
+      await runAsSuperuser(server, latin, [
+        ...databaseBootstrapStatements(latin),
+        `CREATE TABLE public.t (id integer, "${long}" text)`,
+        `INSERT INTO public.t VALUES (1, 'x')`,
+      ])
+      const run = async (text: string, sensitiveColumns: string[]) => {
+        const session = await open(server, latin, 'reader')
+        try {
+          return await executeDataRead(session, request(text, { sensitiveColumns }))
+        } finally {
+          await session.close()
+        }
+      }
+      const masked = ['public.t.*ü*']
+      expect(await run(`SELECT id FROM public.t WHERE "${long}" = 'x'`, masked)).toMatchObject({
+        kind: 'refused',
+        reason: 'sensitive_reference',
+      })
+      expect(await run("SELECT id FROM public.t WHERE id = 1 OR 'ü' = 'x'", masked)).toMatchObject({
+        rows: [[1]],
+      })
     })
 
     const escapes: [string, string][] = [
