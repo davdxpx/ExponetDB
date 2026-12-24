@@ -922,6 +922,8 @@ describe('upgrade from the accepted G3B schema', () => {
         // A service account is given to another responsible person (identity.md §5).
         '01MAHH14GFKN25CZVQTGTQ7Q20',
         '01MAJ3TYD9GFZKNSK19TWDBXCJ',
+        // The history of activity and growth.
+        '01MAJ5FAQJM8GBDVYMZYF86400',
       ])
       expect(after.verifications.every((v) => v.status === 'passed')).toBe(true)
       expect(after.state.status).toBe('current')

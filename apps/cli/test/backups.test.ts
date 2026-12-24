@@ -319,6 +319,9 @@ describe('the registry', () => {
       'diagnose query-stats': 'query_stats.list',
       'diagnose query-history': 'query_stats.list',
       'diagnose query-advice': 'query_stats.list',
+      'diagnose activity-history': 'session.list',
+      'diagnose storage-history': 'table_stats.list',
+      'diagnose table-history': 'table_stats.list',
       'diagnose table-stats': 'table_stats.list',
       'diagnose advisors': 'advisor.run',
       'finding summary': 'finding.summary',
@@ -1303,6 +1306,210 @@ describe('diagnostics', () => {
     expect([q?.get('range'), q?.get('role')]).toEqual(['30d', 'app_rw'])
     const wrong = await cli(['diagnose', 'query-history', TGT, 'select 1'])
     expect(wrong.code).toBe(EXIT.usage)
+  })
+
+  it('shows connections over time, and a dash for what was not measured', async () => {
+    const point = {
+      from: T,
+      to: T,
+      state: 'measured',
+      samples: 3,
+      failedSamples: 0,
+      connectionsAverage: 4.5,
+      connectionsMax: 7,
+      activeMax: 2,
+      idleInTransactionMax: 1,
+      lockWaitsMax: 1,
+      samplesWithLockWaits: 1,
+      longestLockWaitMs: 1500,
+      longestTransactionMs: 4242,
+      serverConnectionsMax: 30,
+      maxConnections: 100,
+      deadlocks: null,
+    }
+    on(
+      'GET',
+      `/targets/${TGT}/activity-history`,
+      ok('getActivityHistory', {
+        targetId: TGT,
+        range: '7d',
+        window: { from: T, to: T },
+        bucketSeconds: 7200,
+        points: [
+          point,
+          {
+            ...Object.fromEntries(Object.keys(point).map((k) => [k, null])),
+            from: T,
+            to: T,
+            state: 'no_sample',
+            samples: 0,
+            failedSamples: 2,
+          },
+        ],
+        applications: [
+          {
+            application: 'billing\u001b[2J',
+            role: 'app_rw',
+            connectionsMax: 6,
+            idleInTransactionMax: 1,
+            lockWaitsMax: 0,
+            connections: [6, null],
+          },
+        ],
+        applicationsTruncated: true,
+        sampling: {
+          state: 'failing',
+          intervalSeconds: 300,
+          lastSampleAt: T,
+          lastErrorCode: 'TARGET_UNREACHABLE',
+        },
+        source: 'sampled',
+        observedAt: T,
+      }),
+    )
+    const out = await cli(['diagnose', 'activity-history', TGT, '--range', '7d'])
+    expect(out.code, out.stderr).toBe(0)
+    for (const text of [
+      'billing',
+      '4242',
+      'no sample (failed)',
+      'TARGET_UNREACHABLE',
+      'More app',
+    ]) {
+      expect(out.stdout).toContain(text)
+    }
+    expect(out.stdout).not.toContain('\u001b')
+    expect(sent('GET', `/targets/${TGT}/activity-history`).at(-1)?.query.get('range')).toBe('7d')
+  })
+
+  it('shows growth, unused indexes and one table day by day', async () => {
+    const sampling = {
+      state: 'active',
+      intervalSeconds: 21600,
+      lastSampleAt: T,
+      lastErrorCode: null,
+    }
+    const window = { from: '2026-11-24', to: '2026-12-23' }
+    on(
+      'GET',
+      `/targets/${TGT}/storage-history`,
+      ok('getStorageHistory', {
+        targetId: TGT,
+        range: '30d',
+        window,
+        points: [
+          { day: '2026-12-21', state: 'measured', databaseBytes: 1048576 },
+          { day: '2026-12-22', state: 'no_sample', databaseBytes: null },
+          { day: '2026-12-23', state: 'measured', databaseBytes: 3145728 },
+        ],
+        tables: [
+          {
+            schema: 'public',
+            table: 'orders',
+            firstDay: '2026-12-21',
+            current: true,
+            lastDay: '2026-12-23',
+            firstBytes: 0,
+            lastBytes: 2097152,
+            sizeBytes: 1048576,
+            indexBytes: 1048576,
+            liveRows: 10,
+            deadRows: 3,
+            lastVacuumAt: null,
+            vacuums: null,
+            autovacuums: null,
+            autoanalyzes: null,
+            sequentialScans: 4,
+            indexScans: 5,
+          },
+        ],
+        tablesTruncated: false,
+        indexes: [
+          {
+            schema: 'public',
+            table: 'orders',
+            index: 'orders_old_idx',
+            enforces: false,
+            firstDay: '2026-12-21',
+            current: true,
+            lastDay: '2026-12-23',
+            firstBytes: 8192,
+            sizeBytes: 8192,
+            use: 'unread',
+            unusedSince: '2026-12-21',
+          },
+          {
+            schema: 'public',
+            table: 'orders',
+            index: 'orders_dropped_idx',
+            enforces: false,
+            firstDay: '2026-12-21',
+            current: false,
+            lastDay: '2026-12-22',
+            firstBytes: 8192,
+            sizeBytes: 8192,
+            use: 'unread',
+            unusedSince: '2026-12-21',
+          },
+        ],
+        indexesTruncated: false,
+        unusedIndexes: { afterDays: 28, count: 3, bytes: 24576 },
+        measuredTruncated: true,
+        sampling,
+        source: 'sampled',
+        observedAt: T,
+      }),
+    )
+    const out = await cli(['diagnose', 'storage-history', TGT])
+    expect(out.code, out.stderr).toBe(0)
+    for (const text of [
+      '2 of 3',
+      '+2.0 MiB since 2026-12-21',
+      'orders_old_idx',
+      'none since 2026-12-21',
+      'last measured 2026-12-22',
+      '3 for 28 days',
+      'largest 200',
+    ]) {
+      expect(out.stdout).toContain(text)
+    }
+    const none = {
+      sizeBytes: null,
+      indexBytes: null,
+      liveRows: null,
+      deadRows: null,
+      vacuums: null,
+      autovacuums: null,
+      autoanalyzes: null,
+      sequentialScans: null,
+      indexScans: null,
+      lastVacuumAt: null,
+    }
+    on(
+      'GET',
+      `/targets/${TGT}/storage-history/table`,
+      ok('getTableHistory', {
+        targetId: TGT,
+        schema: 'public',
+        table: 'orders',
+        range: '1y',
+        window,
+        points: [
+          { ...none, day: '2026-12-22', state: 'no_sample' },
+          { ...none, day: '2026-12-23', state: 'measured', sizeBytes: 1048576, liveRows: 77 },
+        ],
+        indexes: [],
+        indexesTruncated: false,
+        sampling,
+        source: 'sampled',
+        observedAt: T,
+      }),
+    )
+    const table = await cli(['diagnose', 'table-history', TGT, 'public', 'orders', '--range', '1y'])
+    expect(table.code, table.stderr).toBe(0)
+    expect(table.stdout).toContain('77')
+    const q = sent('GET', `/targets/${TGT}/storage-history/table`).at(-1)?.query
+    expect([q?.get('schema'), q?.get('table'), q?.get('range')]).toEqual(['public', 'orders', '1y'])
   })
 
   it('shows a proposal with its price and the way back, and why another table has none', async () => {

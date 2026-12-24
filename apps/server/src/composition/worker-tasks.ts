@@ -562,6 +562,22 @@ export const WORKER_TASKS: readonly TaskDefinition[] = [
     intervalSeconds: 6 * HOUR,
     run: (ctx) => ctx.observation?.statementPartitions() ?? Promise.resolve('observation_off'),
   },
+  // ----- the history of activity and growth (performance.md §7) -----
+  {
+    name: 'activity.sample',
+    intervalSeconds: 5 * MINUTE,
+    run: (ctx) => ctx.observation?.sampleActivity() ?? Promise.resolve('observation_off'),
+  },
+  {
+    name: 'storage.sample',
+    intervalSeconds: 6 * HOUR,
+    run: (ctx) => ctx.observation?.sampleStorage() ?? Promise.resolve('observation_off'),
+  },
+  {
+    name: 'history.partitions',
+    intervalSeconds: 6 * HOUR,
+    run: (ctx) => ctx.observation?.historyPartitions() ?? Promise.resolve('observation_off'),
+  },
   // ----- Wave 5: the node agent's control plane (control-plane.md §6) -----
   {
     name: 'nodes.bind',

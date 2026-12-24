@@ -2135,6 +2135,234 @@ export const StatementAdviceSchema = z
   })
   .meta({ id: 'StatementAdvice' })
 
+const HISTORY_COUNT = z.int().min(0).nullable()
+const HISTORY_DAY = z
+  .string()
+  .regex(/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/)
+  .meta({ description: 'A UTC day.' })
+
+/** The state of a history sampler (performance.md §7). */
+export const HistorySamplingSchema = z
+  .object({
+    state: z.enum(['active', 'not_sampled_yet', 'not_permitted', 'failing', 'stopped']).meta({
+      description:
+        'not_permitted: the observer role cannot read the statistics of other roles (pg_read_all_stats); failing: the latest attempt failed; stopped: no attempt for three periods.',
+    }),
+    intervalSeconds: z.int().min(60),
+    lastSampleAt: TimestampSchema.nullable(),
+    lastErrorCode: z
+      .string()
+      .regex(/^[A-Z][A-Z0-9_]{1,63}$/)
+      .nullable(),
+  })
+  .meta({ id: 'HistorySampling' })
+
+export const ACTIVITY_HISTORY_RANGES = ['24h', '7d', '30d', '90d'] as const
+
+/** Connections and locks over time (performance.md §7.1). REST only. */
+export const ActivityHistorySchema = z
+  .object({
+    targetId: TargetIdSchema,
+    range: z.enum(ACTIVITY_HISTORY_RANGES),
+    window: z.object({ from: TimestampSchema, to: TimestampSchema }),
+    bucketSeconds: z.int().min(60),
+    points: z
+      .array(
+        z.object({
+          from: TimestampSchema,
+          to: TimestampSchema,
+          state: z.enum(['measured', 'no_sample']).meta({
+            description: 'no_sample: no successful sample in the interval; it is not a zero.',
+          }),
+          samples: z.int().min(0),
+          failedSamples: z.int().min(0),
+          connectionsAverage: z.number().min(0).nullable(),
+          connectionsMax: HISTORY_COUNT,
+          activeMax: HISTORY_COUNT,
+          idleInTransactionMax: HISTORY_COUNT,
+          lockWaitsMax: HISTORY_COUNT,
+          samplesWithLockWaits: HISTORY_COUNT,
+          longestLockWaitMs: HISTORY_COUNT,
+          longestTransactionMs: HISTORY_COUNT,
+          serverConnectionsMax: HISTORY_COUNT.meta({
+            description: 'Client connections of the whole server, all databases together.',
+          }),
+          maxConnections: HISTORY_COUNT,
+          deadlocks: HISTORY_COUNT.meta({
+            description:
+              'Counted by PostgreSQL since the sample before; null when the statistics started again in between or there is no sample before.',
+          }),
+        }),
+      )
+      .max(130)
+      .meta({
+        description:
+          'A sample sees one instant every five minutes: what begins and ends between two samples is not in it.',
+      }),
+    applications: z
+      .array(
+        z.object({
+          application: name(128, 'application_name as the client set it; empty when it set none.'),
+          role: name(63, 'Role name.'),
+          connectionsMax: z.int().min(0),
+          idleInTransactionMax: z.int().min(0),
+          lockWaitsMax: z.int().min(0),
+          connections: z.array(HISTORY_COUNT).max(130).meta({
+            description:
+              'The most connections in each interval of `points`; null when it is not known.',
+          }),
+        }),
+      )
+      .max(10)
+      .meta({ description: 'By connections over the range, the most first.' }),
+    applicationsTruncated: z.boolean(),
+    sampling: HistorySamplingSchema,
+    source: ObservationSourceSchema,
+    observedAt: TimestampSchema,
+  })
+  .meta({ id: 'ActivityHistory' })
+
+export const STORAGE_HISTORY_RANGES = ['30d', '90d', '1y'] as const
+const COUNTED = HISTORY_COUNT.meta({
+  description:
+    'Counted between the measured days of the same relation with the same start of the statistics; null when there is no such pair.',
+})
+
+const STILL_MEASURED = z.boolean().meta({
+  description:
+    'The latest sample measured it; false: it was dropped or is no longer among the largest.',
+})
+
+/** Growth of a database, its tables and its indexes (performance.md §7.2). REST only. */
+export const StorageHistorySchema = z
+  .object({
+    targetId: TargetIdSchema,
+    range: z.enum(STORAGE_HISTORY_RANGES),
+    window: z.object({ from: HISTORY_DAY, to: HISTORY_DAY }),
+    points: z
+      .array(
+        z.object({
+          day: HISTORY_DAY,
+          state: z.enum(['measured', 'no_sample']),
+          databaseBytes: HISTORY_COUNT,
+        }),
+      )
+      .max(366),
+    tables: z
+      .array(
+        z.object({
+          schema: name(63, 'Schema name.'),
+          table: name(63, 'Table name.'),
+          current: STILL_MEASURED,
+          firstDay: HISTORY_DAY,
+          lastDay: HISTORY_DAY,
+          firstBytes: z.int().min(0).meta({ description: 'Table and indexes on the first day.' }),
+          lastBytes: z.int().min(0).meta({ description: 'Table and indexes on the last day.' }),
+          sizeBytes: z.int().min(0),
+          indexBytes: z.int().min(0),
+          liveRows: z.int().min(0).meta({ description: "PostgreSQL's estimate." }),
+          deadRows: z.int().min(0).meta({ description: "PostgreSQL's estimate." }),
+          lastVacuumAt: TimestampSchema.nullable(),
+          vacuums: COUNTED,
+          autovacuums: COUNTED,
+          autoanalyzes: COUNTED,
+          sequentialScans: COUNTED,
+          indexScans: COUNTED,
+        }),
+      )
+      .max(50)
+      .meta({ description: 'By the change of their size over the range, the most first.' }),
+    tablesTruncated: z.boolean(),
+    indexes: z
+      .array(
+        z.object({
+          schema: name(63, 'Schema name.'),
+          table: name(63, 'Table name.'),
+          index: name(63, 'Index name.'),
+          enforces: z.boolean().meta({
+            description:
+              'The index enforces a rule (primary key, unique, exclusion): it is needed even when no query reads it.',
+          }),
+          current: STILL_MEASURED,
+          firstDay: HISTORY_DAY,
+          lastDay: HISTORY_DAY,
+          firstBytes: z.int().min(0),
+          sizeBytes: z.int().min(0),
+          use: z.enum(['read', 'unread', 'not_known']).meta({
+            description:
+              'read: scanned since the measured day before the last; unread: see unusedSince; not_known: nothing to compare with, because the index is new, was created again, or its counter began again. Scans on a standby are not counted here.',
+          }),
+          unusedSince: HISTORY_DAY.nullable().meta({
+            description:
+              'The first measured day since which the scan counter of this server did not move, without a break until the last one, followed back for up to a year whatever the range; null unless `use` is unread.',
+          }),
+        }),
+      )
+      .max(50)
+      .meta({
+        description: 'Those of `unusedIndexes` first, then by size; those no longer measured last.',
+      }),
+    indexesTruncated: z.boolean(),
+    unusedIndexes: z
+      .object({ afterDays: z.int().min(1), count: HISTORY_COUNT, bytes: HISTORY_COUNT })
+      .meta({
+        description:
+          'The indexes of the latest sample that nobody read for `afterDays` days and that enforce nothing, also those the list leaves out, whatever the range; null without a sample in the range, or while no index was counted for that long.',
+      }),
+    measuredTruncated: z.boolean().meta({
+      description: 'The target has more tables or indexes than the 200 and 400 that are measured.',
+    }),
+    sampling: HistorySamplingSchema,
+    source: ObservationSourceSchema,
+    observedAt: TimestampSchema,
+  })
+  .meta({ id: 'StorageHistory' })
+
+/** One table and its indexes, day by day (performance.md §7.2). REST only. */
+export const TableHistorySchema = z
+  .object({
+    targetId: TargetIdSchema,
+    schema: name(63, 'Schema name.'),
+    table: name(63, 'Table name.'),
+    range: z.enum(STORAGE_HISTORY_RANGES),
+    window: z.object({ from: HISTORY_DAY, to: HISTORY_DAY }),
+    points: z
+      .array(
+        z.object({
+          day: HISTORY_DAY,
+          state: z.enum(['measured', 'no_sample']),
+          sizeBytes: HISTORY_COUNT,
+          indexBytes: HISTORY_COUNT,
+          liveRows: HISTORY_COUNT,
+          deadRows: HISTORY_COUNT,
+          vacuums: COUNTED,
+          autovacuums: COUNTED,
+          autoanalyzes: COUNTED,
+          sequentialScans: COUNTED,
+          indexScans: COUNTED,
+          lastVacuumAt: TimestampSchema.nullable(),
+        }),
+      )
+      .max(366),
+    indexes: z
+      .array(
+        z.object({
+          index: name(63, 'Index name.'),
+          enforces: z.boolean(),
+          sizes: z
+            .array(HISTORY_COUNT)
+            .max(366)
+            .meta({ description: 'Bytes on each day of `points`; null when it was not measured.' }),
+        }),
+      )
+      .max(30),
+    indexesTruncated: z.boolean(),
+    sampling: HistorySamplingSchema,
+    source: ObservationSourceSchema,
+    observedAt: TimestampSchema,
+  })
+  .meta({ id: 'TableHistory' })
+
 export const TableStatsSchema = z
   .object({
     targetId: TargetIdSchema,

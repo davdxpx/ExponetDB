@@ -170,6 +170,8 @@ describe('served routes (Wave 2 and 4 to 9)', () => {
       'getServerRetirement',
       'getStatementAdvice',
       'getStatementHistory',
+      'getStorageHistory',
+      'getTableHistory',
       'getTableStats',
       'listBackupRepositories',
       'listBackupRuns',

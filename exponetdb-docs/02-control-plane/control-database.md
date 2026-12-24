@@ -51,7 +51,7 @@ grouped by owning package; each package owns its tables and migrations
 | policy | `policy_settings` (scoped configuration), `maintenance_windows` |
 | operations | `plans`, `plan_bodies` (canonical JSON, compressed), `operations`, `operation_events`, `operation_locks`, `approvals`, `break_glass_grants`, `idempotency_keys`, `jobs`, `job_events` |
 | migrations | `migration_bundles` (content-addressed bytes), `migration_bundle_revisions` (verify revisions), `ledger_mirror`, `verification_mirror`, `evidence_records`, `legacy_import_reports`, `schema_documents` (canonical documents by fingerprint) |
-| diagnostics | `health_samples` (partitioned by day), `statement_stats_samples` (partitioned), `findings`, `target_status` (latest state per target) |
+| diagnostics | `health_samples` (partitioned by day), `statement_stats_samples` (partitioned), `activity_samples` (partitioned by day), `storage_samples` and `relation_daily` (partitioned by month), `findings`, `target_status` (latest state per target) |
 | nodes | `node_heartbeats_latest`, `node_state_transitions`, `node_capability_reports`, `agent_ca` (CA certificate chain, wrapped keys) |
 | backups | `backup_repositories`, `backup_policies`, `backups`, `backup_verifications`, `restores`, `restore_drills` |
 | audit | `audit_events` (append-only, hash chain), `audit_chain_checkpoints` |

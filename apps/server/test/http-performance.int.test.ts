@@ -145,6 +145,47 @@ describe('statement statistics, table statistics, advisors and findings', () => 
     expect(r.body.tables.map((x: { name: string }) => x.name)).toContain('accounts')
   })
 
+  it('serves the history of connections and growth from the samples', async () => {
+    await w.observation.sampleActivity()
+    await w.observation.sampleStorage()
+    const at = `/api/v1/targets/${t()}`
+    const activity = await w.owner.browser.call('GET', `${at}/activity-history?range=7d`)
+    expect(activity.status, activity.text).toBe(200)
+    expect(activity.body).toMatchObject({
+      targetId: t(),
+      bucketSeconds: 7200,
+      source: 'sampled',
+      sampling: { state: 'active', intervalSeconds: 300 },
+    })
+    expect(activity.body.points).toHaveLength(84)
+    expect(activity.body.points.at(-1)).toMatchObject({ state: 'measured', samples: 1 })
+    const storage = await w.owner.browser.call('GET', `${at}/storage-history`)
+    expect(storage.status, storage.text).toBe(200)
+    expect(storage.body.points.at(-1).databaseBytes).toBeGreaterThan(0)
+    expect(storage.body.tables.map((x: { table: string }) => x.table)).toContain('accounts')
+    const table = `${at}/storage-history/table`
+    const accounts = await w.owner.browser.call(
+      'GET',
+      `${table}?schema=public&table=accounts&range=1y`,
+    )
+    expect(accounts.status, accounts.text).toBe(200)
+    expect(accounts.body.points).toHaveLength(365)
+    const none = await w.owner.browser.call('GET', `${table}?schema=public&table=nothing`)
+    expect([none.status, none.body.code]).toEqual([404, 'NOT_FOUND'])
+    for (const path of [
+      `${table}?schema=public`,
+      `${table}?schema=public&table=a%00b`,
+      `${at}/activity-history?range=1y`,
+    ]) {
+      const refused = await w.owner.browser.call('GET', path)
+      expect([refused.status, refused.body.code], path).toEqual([422, 'VALIDATION_FAILED'])
+    }
+    const token = await w.apiToken(['targets.read'], ['nonprod'])
+    for (const path of ['activity-history', 'storage-history']) {
+      expect((await w.rest(token, 'GET', `${at}/${path}`)).status, path).toBe(403)
+    }
+  })
+
   it('runs advisors, records their findings and lists them across kinds', async () => {
     const run = await w.owner.browser.call('POST', `/api/v1/targets/${t()}/advisor-runs`, {
       categories: ['performance'],

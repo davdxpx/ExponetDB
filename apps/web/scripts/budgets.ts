@@ -67,8 +67,8 @@ export const BUDGETS: Budgets = {
     'catalog-ops': 9_000, // what several pages say about backups, advisors, clusters: 7.4 kB
     // The Performance pages of a target, 2.5 kB. Part of `catalog-ops` until 2026-12-23, when the
     // history of one statement and other new copy took that chunk past its ceiling. 2.9 kB with
-    // the proposals for a statement.
-    'catalog-performance': 4_000,
+    // the proposals for a statement, 4.2 kB with the history of connections, locks and growth.
+    'catalog-performance': 5_000,
     // The Backups page of a target: part of `catalog-ops` until 2026-12-23.
     'catalog-backups': 7_000, // 5.8 kB
     'catalog-admin': 20_000, // access, settings, audit: 17.0 kB

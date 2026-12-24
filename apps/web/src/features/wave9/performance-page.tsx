@@ -35,6 +35,7 @@ import { DiagnosticsFrame } from '../connections/page-frame.tsx'
 import { nounPhrase } from '../target/phrases.ts'
 import { useTargetScope } from '../target/scope.tsx'
 import { useTargetHref } from '../target-ops/links.ts'
+import { PerformanceLinks } from './history-parts.tsx'
 import { queryStatsQuery, STATS_POLL_MS, tableStatsQuery } from './keys.ts'
 import {
   formatBytes,
@@ -84,7 +85,10 @@ const ORDER_LABELS = {
 export function PerformancePage(): ReactNode {
   return (
     <DiagnosticsFrame section="performance" description={t('wave9.performance.description')}>
-      <PerformanceBody />
+      <div className="flex flex-col gap-4">
+        <PerformanceLinks current="statements" />
+        <PerformanceBody />
+      </div>
     </DiagnosticsFrame>
   )
 }

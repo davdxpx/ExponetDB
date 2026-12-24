@@ -416,6 +416,11 @@ export async function legacyRequest<T>(run: () => Promise<T>): Promise<T> {
   }
 }
 
+function storageRange(call: Parameters<Handler>[1]): '30d' | '90d' | '1y' | undefined {
+  const range = field(call.query, 'range')
+  return range === '30d' || range === '90d' || range === '1y' ? range : undefined
+}
+
 export const HANDLERS: Readonly<Record<string, Handler>> = {
   // ----- /auth: sign-in and enrollment (public ceremonies) -----
   loginPasskeyOptions: async (app, call) => outcome(await app.loginPasskeyOptions(call.meta)),
@@ -2262,6 +2267,26 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
       await app.performance.statementAdvice(caller(call), target(call), {
         queryId: String(field(call.params, 'pgQueryId')),
         role: optionalText(call.query, 'role'),
+      }),
+    ),
+  getActivityHistory: async (app, call) => {
+    const range = field(call.query, 'range')
+    return value(
+      await app.performance.activityHistory(
+        caller(call),
+        target(call),
+        range === '24h' || range === '7d' || range === '30d' || range === '90d' ? range : undefined,
+      ),
+    )
+  },
+  getStorageHistory: async (app, call) =>
+    value(await app.performance.storageHistory(caller(call), target(call), storageRange(call))),
+  getTableHistory: async (app, call) =>
+    value(
+      await app.performance.tableHistory(caller(call), target(call), {
+        schema: String(field(call.query, 'schema')),
+        table: String(field(call.query, 'table')),
+        range: storageRange(call),
       }),
     ),
   getTableStats: async (app, call) => {

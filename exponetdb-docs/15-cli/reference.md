@@ -157,6 +157,9 @@ exit codes are in [`README.md`](./README.md).
 | [`diagnose query-stats`](#diagnose-query-stats) | remote | read | Normalized statements of a target with calls, time, rows and I/O over a window (pg_stat_statements). |
 | [`diagnose query-history`](#diagnose-query-history) | remote | read | One statement over time: calls and mean time per interval, and the migrations of the same time. |
 | [`diagnose query-advice`](#diagnose-query-advice) | remote | read | Proposals for one statement with their evidence, price and way back, or why there is none. |
+| [`diagnose activity-history`](#diagnose-activity-history) | remote | read | Connections, lock waits and long transactions over time, and who holds the connections. |
+| [`diagnose storage-history`](#diagnose-storage-history) | remote | read | Growth of the database and its tables, vacuum runs, and the indexes nobody used. |
+| [`diagnose table-history`](#diagnose-table-history) | remote | read | One table day by day: size, rows, scans and vacuum runs. |
 | [`diagnose table-stats`](#diagnose-table-stats) | remote | read | Table and index sizes, scans, vacuum state, estimated bloat and transaction id age of a target. |
 | [`diagnose advisors`](#diagnose-advisors) | remote | read | Run the live advisors of a target (read-only): security, performance, operations, change safety. |
 | [`session list`](#session-list) | remote | read | Sessions of a target with redacted statements (the pid and start times the session actions take). |
@@ -2852,6 +2855,59 @@ Runs: against the server; effect: read; action: `query_stats.list`; scopes: `dia
 | `target` (required) | A target id or path. |
 | `query-id` (required) | The query id of pg_stat_statements. |
 | `--role <name>` | Only the calls of this database role. |
+
+### diagnose activity-history
+
+Connections, lock waits and long transactions over time, and who holds the connections.
+
+One sample every five minutes sees one instant: what begins and ends between two samples is not here. A dash is a value nobody measured, never a zero. `session list` shows what is there now.
+
+```text
+exponetdb diagnose activity-history <target> [flags]
+```
+
+Runs: against the server; effect: read; action: `session.list`; scopes: `diagnostics.read`; output: `ActivityHistory`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `target` (required) | A target id or path. |
+| `--range <24h\|7d\|30d\|90d>` | How far back (default 24h). |
+
+### diagnose storage-history
+
+Growth of the database and its tables, vacuum runs, and the indexes nobody used.
+
+Measured every six hours; the last measurement of each UTC day is kept. An index that enforces a rule (primary key, unique, exclusion) is needed even when no query reads it. Scans on a standby are not counted.
+
+```text
+exponetdb diagnose storage-history <target> [flags]
+```
+
+Runs: against the server; effect: read; action: `table_stats.list`; scopes: `diagnostics.read`; output: `StorageHistory`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `target` (required) | A target id or path. |
+| `--range <30d\|90d\|1y>` | How far back (default 30d). |
+
+### diagnose table-history
+
+One table day by day: size, rows, scans and vacuum runs.
+
+A day without a measurement is a dash, never a zero. Vacuums and scans are counted since the measured day before; a restart of the statistics in between leaves a dash.
+
+```text
+exponetdb diagnose table-history <target> <schema> <table> [flags]
+```
+
+Runs: against the server; effect: read; action: `table_stats.list`; scopes: `diagnostics.read`; output: `TableHistory`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `target` (required) | A target id or path. |
+| `schema` (required) | The schema of the table. |
+| `table` (required) | The name of the table. |
+| `--range <30d\|90d\|1y>` | How far back (default 30d). |
 
 ### diagnose table-stats
 
