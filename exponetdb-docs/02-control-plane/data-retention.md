@@ -20,7 +20,9 @@ dropping partitions (cheap, no bloat).
 | Health samples, raw (every 15 s per target; node metrics with every heartbeat, every 15 s) | 14 days | Incident investigations look at hours to days; two weeks allow "same time last week" comparisons | 3-60 days |
 | Health rollups (5-minute min/avg/max) | 400 days | Capacity planning and yearly comparisons with a margin | 90 days-5 years |
 | Statement statistics samples (deltas of `pg_stat_statements` every 5 min, top 200 by total time) | 30 days | Regressions after deploys surface within weeks | 7-90 days |
-| Statement statistics daily aggregates | 400 days | Trend per query fingerprint | 90 days-5 years |
+| Statement statistics daily aggregates | 400 days, removed every 6 hours in steps of 2,000 rows, at most 100,000 a run **[OBSERVED]** ([`performance.md` §2](../10-observability/performance.md)) | Trend per query fingerprint | 90 days-5 years |
+| Activity samples (connections, locks, every 5 min) | 90 days, dropped as daily partitions **[OBSERVED]** ([`performance.md` §7.3](../10-observability/performance.md#73-what-it-costs)) | Compare this week with the last quarter | 7-400 days |
+| Storage samples and sizes per table, index and day | 400 days, dropped as monthly partitions (up to a month later) **[OBSERVED]** | Yearly growth with a margin; indexes used once a quarter | 90-800 days |
 | Node heartbeats | latest only; state transitions 400 days | Only changes are interesting historically | |
 | Findings | open: until resolved; resolved: 400 days | Recurrence analysis | |
 | Plans: denied, expired, withdrawn, invalidated | 90 days | Explaining recent refusals to humans and agents | 30-400 days |
@@ -62,7 +64,9 @@ dropping partitions (cheap, no bloat).
 - Audit partitions are dropped only after a covering checkpoint was exported
   ([`audit.md` §4.6](./audit.md#46-retention-purge)).
 - Every retention run writes a summary event (`retention.pruned` with class,
-  range and counts) to the audit log.
+  range and counts) to the audit log. **[OBSERVED]** (2026-12-23) Only the
+  purge of the audit log itself does so today; the other classes are removed
+  without an event. **[PLANNED]** for them.
 
 **[DECIDED]** (Wave 2) Audit retention is the setting `retention.audit` in
 `control.settings`: the JSON string `"permanent"` (the default when the

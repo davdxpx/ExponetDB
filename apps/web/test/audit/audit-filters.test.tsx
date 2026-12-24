@@ -279,7 +279,7 @@ describe('the target of the audit search', () => {
     world.on('GET', '/api/v1/targets', () => problem(500, 'INTERNAL', 'The server failed.'))
     const { router, container } = mountApp('/audit', world)
     const form = await filters()
-    expect(await within(form).findByText(/Could not read Target list/)).toBeInTheDocument()
+    expect(await within(form).findByText(/Could not read target list/)).toBeInTheDocument()
     expect(within(form).queryByText(/The read succeeded/)).toBeNull()
     expect(within(form).getByLabelText('Target')).toBeDisabled()
     expect(await axeViolations(container)).toEqual([])
@@ -300,7 +300,7 @@ describe('the target of the audit search', () => {
     const form = await filters()
     expect(
       await within(form).findByText(
-        /You do not have access to Target list\. It needs the permission targets\.read/,
+        /You do not have access to target list\. It needs the permission targets\.read/,
       ),
     ).toBeInTheDocument()
     expect(within(form).queryByRole('button', { name: 'Try again' })).toBeNull()
@@ -317,7 +317,7 @@ describe('the target of the audit search', () => {
     const empty = auditWorld({ items: [], nextCursor: null })
     mountApp('/audit', empty)
     expect(
-      await within(await filters()).findByText(/The read succeeded and Target list is empty/),
+      await within(await filters()).findByText(/The read succeeded and the target list is empty/),
     ).toBeInTheDocument()
   })
 })
@@ -346,7 +346,7 @@ describe('a search that finds nothing', () => {
     const world = auditWorld()
     world.on('GET', '/api/v1/audit-events', () => problem(500, 'INTERNAL', 'The server failed.'))
     mountApp('/audit?result=denied', world)
-    expect(await screen.findByText('Could not read Audit events')).toBeInTheDocument()
+    expect(await screen.findByText('Could not read audit events')).toBeInTheDocument()
     expect(screen.queryByText('No match')).toBeNull()
   })
 })
@@ -519,7 +519,7 @@ describe('the person of the audit search', () => {
     world.on('GET', '/api/v1/identities', () => problem(500, 'INTERNAL', 'The server failed.'))
     const { router, container } = mountApp('/audit', world)
     const form = await filters()
-    expect(await within(form).findByText(/Could not read Person list/)).toBeInTheDocument()
+    expect(await within(form).findByText(/Could not read person list/)).toBeInTheDocument()
     expect(within(form).queryByText(/The read succeeded/)).toBeNull()
     expect(within(form).getByLabelText('Person')).toBeDisabled()
     expect(await axeViolations(container)).toEqual([])
@@ -535,7 +535,7 @@ describe('the person of the audit search', () => {
     const form = await filters()
     expect(
       await within(form).findByText(
-        /You do not have access to Person list\. It needs the permission access\.read/,
+        /You do not have access to person list\. It needs the permission access\.read/,
       ),
     ).toBeInTheDocument()
     expect(within(form).getByLabelText('Person ID')).toBeEnabled()
@@ -552,7 +552,7 @@ describe('the person of the audit search', () => {
     const empty = auditWorld(undefined, { items: [], nextCursor: null })
     mountApp('/audit', empty)
     expect(
-      await within(await filters()).findByText(/The read succeeded and Person list is empty/),
+      await within(await filters()).findByText(/The read succeeded and the person list is empty/),
     ).toBeInTheDocument()
   })
 })

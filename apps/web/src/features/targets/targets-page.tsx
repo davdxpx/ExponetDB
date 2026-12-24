@@ -39,8 +39,8 @@ import { type MessageKey, t } from '../../lib/i18n/i18n.ts'
 import { readTargetsPreferences, writeTargetsPreferences } from '../../lib/preferences/targets.ts'
 import { toReadable } from '../../lib/query/readable.ts'
 import { useMe } from '../../lib/session/guard.tsx'
+import { holdsForAll } from '../../lib/session/holds-at.ts'
 import { TOOLBAR_CONTROL, ToolbarField } from '../../lib/ui/toolbar.tsx'
-import { holds } from '../access/fields.tsx'
 import { HEALTH_STATES, HealthCell } from '../fleet/health.tsx'
 import { copyText } from './copy.tsx'
 import {
@@ -95,7 +95,7 @@ export function TargetsPage(props: {
   const { search, onSearch } = props
   // Registering targets, servers and clusters and enrolling nodes are `registry.manage` plans: a
   // person without it is not offered them (UXT-1 round 2 F-16). The server decides every request.
-  const canRegister = holds(useMe(), 'registry.manage')
+  const canRegister = holdsForAll(useMe(), 'registry.manage')
   const list = useQuery(
     targetListQuery(client, { product: search.product, project: search.project }),
   )

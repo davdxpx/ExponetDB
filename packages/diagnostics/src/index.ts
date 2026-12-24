@@ -55,13 +55,18 @@ export {
   terminateClass,
 } from './connections.ts'
 export type {
+  ActivityHistory,
   AdvisorRun,
   ConnectionCancelRequest,
   ConnectionTerminateRequest,
   FindingSummary,
+  ObservationCost,
   QueryStats,
+  RoleLimits,
   StatementAdvice,
   StatementHistory,
+  StorageHistory,
+  TableHistory,
   TableStats,
 } from './contract-types.ts'
 export { executeDataRead, matchesColumn } from './data-read/executor.ts'
@@ -183,6 +188,7 @@ export {
   fleetTargetCounts,
 } from './fleet.ts'
 export {
+  type HealthCompanions,
   type HealthDeps,
   type HealthObservation,
   healthSummary,
@@ -217,6 +223,30 @@ export {
   type StateCounts,
   worstState,
 } from './health-history.ts'
+export {
+  ACTIVITY_RANGES,
+  type ActivityRange,
+  type ActivityRead,
+  activityHistory,
+  readActivitySample,
+  sampleActivity,
+} from './history/activity.ts'
+export {
+  ACTIVITY_SAMPLE_INTERVAL_SECONDS,
+  ensureHistoryPartitions,
+  type HistoryDeps,
+  maintainHistoryPartitions,
+  STORAGE_SAMPLE_INTERVAL_SECONDS,
+} from './history/sampling.ts'
+export {
+  readStorageSample,
+  STORAGE_RANGES,
+  type StorageRange,
+  type StorageRead,
+  sampleStorage,
+  storageHistory,
+  tableHistory,
+} from './history/storage.ts'
 export { checkIdentity, mismatchField, requireIdentity } from './identity.ts'
 export {
   type AuditParty,
@@ -238,6 +268,7 @@ export {
 } from './live.ts'
 export { type MigrationBaselineOutcome, MigrationBaselineStore } from './migration-baselines.ts'
 export { classesOfKind, displayIdent, objectKind, objectLabel, objectRef } from './objects.ts'
+export { observationCost } from './observation-cost.ts'
 export { type ChangeOrigin, type Deviation, originsOf, originText } from './origin.ts'
 export {
   ACTIVITY_SCAN,
@@ -260,6 +291,7 @@ export {
   type Thresholds,
 } from './reducer.ts'
 export { RegistrationSnapshotStore } from './registration.ts'
+export { roleLimits } from './role-limits.ts'
 export {
   type CurrentSchema,
   currentSchema,
@@ -329,6 +361,7 @@ export {
 export {
   evaluateRegressions,
   maintainStatementPartitions,
+  pruneStatementDaily,
   QUERY_STATS_DEFAULT_WINDOW_MS,
   QUERY_STATS_MAX_LIMIT,
   QUERY_STATS_MAX_WINDOW_MS,

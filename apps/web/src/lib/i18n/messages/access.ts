@@ -16,7 +16,8 @@ export const accessMessages = {
   'choice.stale': 'Showing an earlier read of {what}.',
   'choice.refresh': 'Refresh',
   'choice.partial': 'Only the first {count} are listed. Enter the ID of any other one.',
-  'choice.empty': 'The read succeeded and {what} is empty. You can enter an ID if you know one.',
+  'choice.empty':
+    'The read succeeded and the {what} is empty. You can enter an ID if you know one.',
   'choice.what.products': 'Product list',
   'choice.what.projects': 'Project list',
   'choice.what.environments': 'Environment list',

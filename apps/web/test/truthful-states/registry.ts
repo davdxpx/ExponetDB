@@ -162,6 +162,10 @@ export const COVERAGE: Record<string, Coverage> = {
     tests: ['target-pages/findings.test.tsx', TARGET_PAGES],
   },
   'src/features/wave9/performance-page.tsx': { tests: ['wave9/performance.test.tsx'] },
+  'src/features/wave9/activity-page.tsx': { tests: ['wave9/activity.test.tsx'] },
+  'src/features/wave9/growth-page.tsx': { tests: ['wave9/growth.test.tsx'] },
+  'src/features/wave9/observing-page.tsx': { tests: ['wave9/observing.test.tsx'] },
+  'src/features/wave9/role-limits-page.tsx': { tests: ['wave9/role-limits.test.tsx'] },
   'src/features/wave9/statement-page.tsx': { tests: ['wave9/statement.test.tsx'] },
   'src/features/wave9/statement-advice.tsx': {
     tests: ['wave9/statement-advice.test.tsx'],
@@ -225,6 +229,9 @@ export const COVERAGE: Record<string, Coverage> = {
   'src/features/infrastructure/node-detail.tsx': { tests: NODES },
   'src/features/infrastructure/nodes-page.tsx': { tests: NODES },
   'src/features/infrastructure/retirement.tsx': { tests: ['infrastructure/retirement.test.tsx'] },
+  'src/features/infrastructure/server-answer.tsx': {
+    tests: ['infrastructure/server-answer.test.tsx'],
+  },
   'src/features/infrastructure/server-detail.tsx': { tests: SERVERS },
   'src/features/infrastructure/servers-page.tsx': { tests: SERVERS },
   'src/features/migrations/bundle-sheet.tsx': {
@@ -276,6 +283,12 @@ export const COVERAGE: Record<string, Coverage> = {
     ],
   },
   'src/features/target-overview/activity-blocks.tsx': { tests: OVERVIEW },
+  'src/features/target-overview/answer.tsx': {
+    tests: ['target-overview/answer.test.ts', 'target-overview/hero.test.tsx'],
+  },
+  'src/features/target-overview/hero.tsx': {
+    tests: ['target-overview/answer.test.ts', 'target-overview/hero.test.tsx'],
+  },
   'src/features/target-overview/capacity-row.tsx': {
     tests: ['target-overview/capacity.test.tsx'],
     exempt: {

@@ -130,6 +130,10 @@ function readyWorld(): World {
   return world
 }
 
+async function openFingerprint(): Promise<void> {
+  await userEvent.click(await screen.findByRole('button', { name: 'Fingerprint and details' }))
+}
+
 async function status() {
   return waitFor(() => {
     const found = document.querySelector('[data-block="schema-status"]')
@@ -158,6 +162,9 @@ describe('the schema page: fingerprint, drift and the way to a change', () => {
       if (el === null) throw new Error('no fingerprint yet')
       return el as HTMLElement
     })
+    // The objects come first: the fingerprint opens on request.
+    expect(fingerprint.textContent).not.toContain('sha256:fp1:')
+    await openFingerprint()
     expect(fingerprint.textContent).toContain(`sha256:fp1:${'ab'.repeat(32)}`)
     expect(fingerprint.textContent).toContain('fp1')
     expect(within(fingerprint).getByText('Live')).toBeInTheDocument()
@@ -203,6 +210,7 @@ describe('the schema page: fingerprint, drift and the way to a change', () => {
     expect(await screen.findByText(/Findings store down\./)).toBeInTheDocument()
     expect(screen.queryByText('No drift finding is open.')).toBeNull()
     // The fingerprint still shows.
+    await openFingerprint()
     expect(await screen.findByText(`sha256:fp1:${'ab'.repeat(32)}`)).toBeInTheDocument()
   })
 
@@ -215,6 +223,7 @@ describe('the schema page: fingerprint, drift and the way to a change', () => {
     })
     mountApp(SCHEMA, world)
     expect(await screen.findByText(/Snapshot store down\./)).toBeInTheDocument()
+    expect(screen.getByText(/A change starts as a draft/)).toBeInTheDocument()
     expect(document.body.textContent).not.toContain('sha256:fp1:')
     cleanup()
     const partial = readyWorld()
@@ -227,6 +236,11 @@ describe('the schema page: fingerprint, drift and the way to a change', () => {
     expect(
       await screen.findByText(/3 attributes and 1 schemas were not visible/),
     ).toBeInTheDocument()
+    // The gaps are said while the facts are still folded away.
+    expect(screen.getByRole('button', { name: 'Fingerprint and details' })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    )
   })
 
   it('says Production on a production target', async () => {
@@ -562,9 +576,8 @@ describe('the object lists', () => {
     const user = await search('ord')
     const table = await screen.findByRole('table', { name: 'Schema objects' })
     await user.click(within(table).getByRole('button', { name: 'orders' }))
-    expect(
-      await screen.findByText(/This does not mean there is no object details/),
-    ).toBeInTheDocument()
+    expect(await screen.findByText('Could not read object details')).toBeInTheDocument()
+    expect(screen.getByText(/This does not mean that nothing is there/)).toBeInTheDocument()
   })
 
   it('flags a SECURITY DEFINER function without search_path and shows the body bounded', async () => {
@@ -690,7 +703,28 @@ describe('the object lists', () => {
     mountApp(`${SCHEMA}/tables`, readyWorld())
     const table = await screen.findByRole('table', { name: 'Schema objects' })
     expect(table.querySelector('tbody[data-group]')).toBeNull()
-    expect(within(table).getByRole('columnheader', { name: 'Belongs to' })).toBeInTheDocument()
+    // One kind, and tables belong to nothing: no column repeats that on every row.
+    expect(
+      within(table)
+        .getAllByRole('columnheader')
+        .map((header) => header.textContent),
+    ).toEqual(['Name', 'Schema'])
+  })
+
+  it('names what an object belongs to where it belongs to something, and the kind where kinds mix', async () => {
+    const world = readyWorld()
+    world.refs = [
+      ref({ kind: 'index', name: 'orders_pkey', parent: 'orders', key: ['public', 'orders_pkey'] }),
+    ]
+    mountApp(`${SCHEMA}/indexes`, world)
+    const headers = async (): Promise<(string | null)[]> =>
+      within(await screen.findByRole('table', { name: 'Schema objects' }))
+        .getAllByRole('columnheader')
+        .map((header) => header.textContent)
+    expect(await headers()).toEqual(['Name', 'Schema', 'Belongs to'])
+    cleanup()
+    mountApp(`${SCHEMA}/privileges`, readyWorld())
+    expect(await headers()).toContain('Kind')
   })
 
   it('shows roles as a named state that is not supported, not as an empty list', async () => {
@@ -916,6 +950,8 @@ describe('accessibility', () => {
   it('has no axe violations on the schema page', async () => {
     mountApp(SCHEMA, readyWorld())
     await screen.findByRole('table', { name: /Schemas with the number of objects/ })
+    expect(await axeViolations(document.body)).toEqual([])
+    await openFingerprint()
     await screen.findByText(`sha256:fp1:${'ab'.repeat(32)}`)
     expect(await axeViolations(document.body)).toEqual([])
   })

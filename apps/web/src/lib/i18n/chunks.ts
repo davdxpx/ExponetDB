@@ -15,10 +15,12 @@ export const CHUNK_NAMES = [
   'app',
   'changes',
   'data',
+  'overview',
   'ops',
   'admin',
   'break-glass',
   'performance',
+  'backups',
 ] as const
 export type ChunkName = (typeof CHUNK_NAMES)[number]
 
@@ -55,12 +57,12 @@ export const CHUNK_PARTS: Readonly<Record<ChunkName, readonly string[]>> = {
     'planLineage',
     'operationFailure',
   ],
-  // A database's own pages: schema, SQL, overview, connections, migrations.
+  // The first page of a database and its history, which share the words of health and its gaps.
+  overview: ['targetOverview', 'timeline'],
+  // A database's own pages: schema, SQL, connections, migrations.
   data: [
     'schema',
     'sql',
-    'targetOverview',
-    'timeline',
     'connections',
     'draftExecution',
     'migrationRecovery',
@@ -68,8 +70,8 @@ export const CHUNK_PARTS: Readonly<Record<ChunkName, readonly string[]>> = {
     'rollbackDraft',
     'bundleDiscard',
   ],
-  // Backups, restores, advisors and the infrastructure administration plans.
-  ops: ['wave9', 'backupPrerequisites', 'nodeEnrollment', 'clusterAdmin', 'repositoryLifecycle'],
+  // What several pages say about backups and restores, advisors, the infrastructure plans.
+  ops: ['wave9', 'backupPrerequisites', 'nodeEnrollment', 'clusterAdmin'],
   // Access, settings and audit.
   admin: [
     'access',
@@ -84,6 +86,8 @@ export const CHUNK_PARTS: Readonly<Record<ChunkName, readonly string[]>> = {
   'break-glass': ['breakGlass'],
   // The Performance pages of a target: statements, tables and indexes, one statement's history.
   performance: ['performance'],
+  // The Backups page of a target; what other pages also say about backups is in `ops`.
+  backups: ['targetBackups', 'repositoryLifecycle'],
 }
 
 type ChunkModule = { readonly messages: Readonly<Record<string, string>> }
@@ -94,10 +98,12 @@ export const CHUNK_LOADERS: Readonly<Record<ChunkName, () => Promise<ChunkModule
   app: () => import('./chunks/catalog-app.ts'),
   changes: () => import('./chunks/catalog-changes.ts'),
   data: () => import('./chunks/catalog-data.ts'),
+  overview: () => import('./chunks/catalog-overview.ts'),
   ops: () => import('./chunks/catalog-ops.ts'),
   admin: () => import('./chunks/catalog-admin.ts'),
   'break-glass': () => import('./chunks/catalog-break-glass.ts'),
   performance: () => import('./chunks/catalog-performance.ts'),
+  backups: () => import('./chunks/catalog-backups.ts'),
 }
 
 /** The pages that work without a session: no shell, only the sign-in and enrollment words. */
@@ -109,11 +115,20 @@ const HANDOFF = ['/oauth/consent', '/oauth/device', '/credentials', '/step-up']
 /** A target's Performance page and the pages below it. */
 const PERFORMANCE = /^\/t\/[^/]+\/[^/]+\/[^/]+\/performance(?:\/|$)/
 
+/** A target's Backups page. */
+const BACKUPS = /^\/t\/[^/]+\/[^/]+\/[^/]+\/backups(?:\/|$)/
+
 const under = (path: string, prefix: string): boolean =>
   path === prefix || path.startsWith(`${prefix}/`)
 
 const anyUnder = (path: string, prefixes: readonly string[]): boolean =>
   prefixes.some((prefix) => under(path, prefix))
+
+/**
+ * A target's overview and its Activity page; with them the pages that share the overview's page
+ * module (`features/target/section-page.tsx`): the schema browser, the data and the SQL editor.
+ */
+const OVERVIEW = /^\/t\/[^/]+\/[^/]+\/[^/]+(?:\/(?:activity|data|sql|schema(?:\/[^/]+)?))?$/
 
 /**
  * The chunks a path needs: `auth` always; for a page with a session the shell's `app`; for a
@@ -130,6 +145,7 @@ export function chunksForPath(pathname: string): readonly ChunkName[] {
   if (anyUnder(path, HANDOFF)) return ['auth', 'app']
   const chunks = new Set<ChunkName>(['auth', 'app', 'changes'])
   if (anyUnder(path, ['/t', '/p', '/changes', '/backups'])) chunks.add('data')
+  if (OVERVIEW.test(path)) chunks.add('overview')
   if (path === '/' || anyUnder(path, ['/t', '/p', '/changes', '/backups', '/infrastructure'])) {
     chunks.add('ops')
   }
@@ -149,6 +165,7 @@ export function chunksForPath(pathname: string): readonly ChunkName[] {
     chunks.add('break-glass')
   }
   if (PERFORMANCE.test(path)) chunks.add('performance')
+  if (BACKUPS.test(path)) chunks.add('backups')
   return [...chunks]
 }
 

@@ -279,6 +279,107 @@ describe('a list read page by page', () => {
   })
 })
 
+describe('the first WAL segment of each backup in the protection facts', () => {
+  /** A further repository of the same cluster, at its own place. */
+  async function secondRepository(w: World): Promise<World> {
+    const repositoryId = newId('bkr', Date.now())
+    await worker.query(
+      'test.repository.second',
+      `INSERT INTO backups.repositories (repository_id, cluster_id, layer, engine, provider, endpoint_host, region, bucket,
+         prefix, stanza, repo_index, priority, purpose, ownership, secret_source, lock_mode, lock_capability, cipher,
+         state, revision, created_by_operation_id)
+       VALUES ($1, $2, 'l1_physical', 'pgbackrest', 's3_compatible', 'objects.example.test', 'eu-central', 'backups-test',
+         'second/', 'main', 2, 2, 'secondary', 'adopted_observed', 'host_config', 'unknown', 'unknown', 'unknown',
+         'observing', 1, $3)`,
+      [repositoryId, w.clusterId, await systemOperation('backup.repository.adopt')],
+    )
+    return { ...w, repositoryId }
+  }
+
+  /** Puts a list in place that no reconciliation would write, past the store's guards. */
+  async function observe(w: World, observed: object | null): Promise<void> {
+    await db.asSuperuser(async (c) => {
+      await c.query('BEGIN')
+      await c.query('SET LOCAL session_replication_role = replica')
+      await c.query('UPDATE backups.repositories SET observed = $2 WHERE repository_id = $1', [
+        w.repositoryId,
+        observed === null ? null : JSON.stringify(observed),
+      ])
+      await c.query('COMMIT')
+    })
+  }
+
+  async function starts(w: World): Promise<(string | null)[]> {
+    const facts = await protectionFacts(serve, w.clusterId, Date.now())
+    return facts.backups
+      .filter((b) => b.repositoryId === w.repositoryId)
+      .map((b) => b.walStart ?? null)
+  }
+
+  const FULL = '20261020-010000F'
+  const INCREMENTAL = '20261020-010000F_20261021-010000I'
+  const NEXT = '000000010000000000000005'
+
+  it('comes from the list of its own repository, also when two repositories share a label', async () => {
+    const first = await world()
+    const second = await secondRepository(first)
+    await reconcile(first, listing(first), null)
+    const other = '000000010000000000000007'
+    await reconcile(
+      second,
+      listing(second, {
+        backups: listing(second).backups.map((b) => ({ ...b, walStart: other })),
+      }),
+      null,
+    )
+    expect(await starts(first)).toEqual([NEXT, WAL_START])
+    expect(await starts(second)).toEqual([other, other])
+  })
+
+  it('is unknown for a backup the list does not name, and a listed stranger adds no backup', async () => {
+    const w = await world()
+    await reconcile(w, listing(w), null)
+    await observe(w, {
+      backups: [
+        { label: 'not-in-the-catalog', walStart: '000000010000000000000009' },
+        { walStart: '00000001000000000000000A' },
+        { label: FULL, walStart: WAL_START },
+      ],
+    })
+    expect(await starts(w)).toEqual([null, WAL_START])
+  })
+
+  it('takes the first of two entries with one label and counts the backup once', async () => {
+    const w = await world()
+    await reconcile(w, listing(w), null)
+    await observe(w, {
+      backups: [
+        { label: INCREMENTAL, walStart: NEXT },
+        { label: FULL, walStart: WAL_START },
+        { label: FULL, walStart: '000000010000000000000001' },
+      ],
+    })
+    expect(await starts(w)).toEqual([NEXT, WAL_START])
+  })
+
+  it.each([
+    ['an empty list', { backups: [] }],
+    ['no list in what was observed', {}],
+    ['nothing observed yet', null],
+  ])('is unknown for every backup, none of which is lost, with %s', async (_, observed) => {
+    const w = await world()
+    await reconcile(w, listing(w), null)
+    await observe(w, observed)
+    expect(await starts(w)).toEqual([null, null])
+  })
+
+  it('does not fail for a repository with a list and an empty catalog', async () => {
+    const w = await world()
+    await observe(w, { backups: [{ label: FULL, walStart: WAL_START }] })
+    expect(await starts(w)).toEqual([])
+  })
+})
+
 describe('why a list is incomplete or was not read', () => {
   const read = async (w: World) => {
     const r = await getRepository(serve, w.repositoryId)

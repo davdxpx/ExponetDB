@@ -129,6 +129,24 @@ describe('the projects page', () => {
     expect(world.reads('/api/v1/products')).toHaveLength(0)
   })
 
+  it('offers the changes of the product somebody manages, and not those of another', async () => {
+    const world = projectsWorld()
+    world.scopes = [{ kind: 'product', productId: PRODUCT }]
+    world.on('GET', '/api/v1/projects', {
+      items: [
+        project(),
+        project({ id: BILLING, productId: OTHER_PRODUCT, slug: 'billing', path: 'bank/billing' }),
+      ],
+      nextCursor: null,
+    })
+    mountApp('/settings/projects', world)
+    expect(await screen.findByRole('button', { name: 'New project' })).toBeVisible()
+    await waitFor(() => expect(document.querySelectorAll('.project-list > li')).toHaveLength(2))
+    const [own, other] = [...document.querySelectorAll<HTMLElement>('.project-list > li')]
+    expect(within(own as HTMLElement).queryByRole('button', { name: 'Edit project' })).toBeVisible()
+    expect(within(other as HTMLElement).queryByRole('button', { name: 'Edit project' })).toBeNull()
+  })
+
   it('shows loading, a failed read and a partial list truthfully, and never a failed read as empty', async () => {
     const world = projectsWorld()
     const hold = deferred()
@@ -137,10 +155,10 @@ describe('the projects page', () => {
       return problem(503, 'CONTROL_PLANE_DEGRADED', 'Down.')
     })
     mountApp('/settings/projects', world)
-    expect(await screen.findByText('Loading Project list')).toBeInTheDocument()
+    expect(await screen.findByText('Loading project list')).toBeInTheDocument()
     hold.resolve()
     expect(
-      await screen.findByText('Could not read Project list', {}, { timeout: 10_000 }),
+      await screen.findByText('Could not read project list', {}, { timeout: 10_000 }),
     ).toBeInTheDocument()
     expect(screen.queryByText('No projects yet')).toBeNull()
     cleanup()
@@ -148,7 +166,7 @@ describe('the projects page', () => {
     const partial = projectsWorld()
     partial.on('GET', '/api/v1/projects', { items: [project()], nextCursor: 'more' })
     mountApp('/settings/projects', partial)
-    expect(await screen.findByText('Showing part of Project list')).toBeInTheDocument()
+    expect(await screen.findByText('Showing part of project list')).toBeInTheDocument()
     expect(screen.queryByText('No projects yet')).toBeNull()
   })
 
@@ -200,7 +218,7 @@ describe('the projects page', () => {
     await act(async () => {
       await queryClient.refetchQueries({ queryKey: ['settings', 'projects'] })
     })
-    expect(await screen.findByText(/Showing an earlier read of Project list/i)).toBeInTheDocument()
+    expect(await screen.findByText(/Showing an earlier read of project list/i)).toBeInTheDocument()
     expect(screen.getAllByRole('button', { name: 'Refresh' }).length).toBeGreaterThan(0)
     expect(await row(PLATFORM)).toBeInTheDocument()
   })
@@ -375,7 +393,7 @@ describe('creating a project', () => {
     mountApp('/settings/projects', world)
     await row(PLATFORM)
     const form = await openCreate()
-    expect(await within(form).findByText(/Could not read Product list/)).toBeInTheDocument()
+    expect(await within(form).findByText(/Could not read product list/)).toBeInTheDocument()
     expect(within(form).queryByText(/No product is registered/)).toBeNull()
     expect(within(form).queryByLabelText('Product')).toBeNull()
   })

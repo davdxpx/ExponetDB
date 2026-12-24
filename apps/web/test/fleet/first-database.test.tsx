@@ -77,7 +77,7 @@ describe('the overview without a database', () => {
 
   it('tells a person who may not register anything whom to ask', async () => {
     const world = emptyWorld()
-    world.permissions = []
+    world.permissions = ['targets.read']
     mountApp('/', world)
     await screen.findByText('No database is visible to you')
     expect(screen.queryByText(TITLE)).toBeNull()

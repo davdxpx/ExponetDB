@@ -54,7 +54,12 @@ natively (Studio's shell is not on the ADR-0030 allowlist):
   target's pages its product, project and environment (each a switcher, the
   environment with its tier and health), then at the end the target's
   Connect, the search and the account menu. The addresses do not change; the
-  path is only drawn.
+  path is only drawn. On every other page the path names the section, the page
+  and, on a detail page, its id (`ExponetDB / Changes / Plans / pln_…`), and
+  each step above the page is a link to it. On a phone the last two steps are
+  drawn: the page and the one above it; an id does not fit a narrow header and stands
+  whole in a line above the page. An address the grammar refuses is never
+  shown: the path ends at the page above it.
 - **A fleet section with several pages** (for example Changes: plans,
   operations, approvals) shows its pages in a 256 px column beside the rail on
   a wide screen, headed by the section's name; on a phone they are listed
@@ -224,14 +229,14 @@ distinct states (§6); a failed read is never an empty list.
 | `/infrastructure/nodes`, `/nodes/$nodeId` | `features/infrastructure/` | Node agents, capabilities, jobs (never the job envelope), enrollment with a reveal-once token |
 | `/infrastructure/certificates` | `features/infrastructure/certificates-page.tsx` | Certificate authorities of the agent PKI and the PostgreSQL CA with expiry |
 | `/backups` | `features/wave9/` | **[OBSERVED]** (Wave 9 Part B) protection counts per state from `getBackupOverview`, each a link to the filtered list (`?state=`, contract values only), and a paged cluster list; **[OBSERVED]** (UXT-2 F3) a short "How a cluster gets backups" with a link to the servers for enrollment and the note that a repository is adopted, not created |
-| `/t/<product>/<project>/<environment>` | `features/target-overview/` | Target overview: health in incident order, health history, migration head against the other environments, recent operations, open findings; each block reads and fails on its own |
-| `…/schema`, `…/schema/$kind` | `features/schema/` | Schema browser (status, fingerprint, object lists by kind from `GET /targets/{id}/schema/objects` with an optional name filter, detail, a read-only row browser, visualizer with a table alternative; §2.4) |
+| `/t/<product>/<project>/<environment>` | `features/target-overview/` | Target overview: whether the database is all right in one sentence, health in incident order, open findings, the newest five changes, migrations against the other environments, health history, facts; each block reads and fails on its own |
+| `…/schema`, `…/schema/$kind` | `features/schema/` | Schema browser (drift and the fingerprint in a short block, the fingerprint opens on request and gaps in it are always said; the kinds as one row of tabs; object lists by kind from `GET /targets/{id}/schema/objects` with an optional name filter, detail, a read-only row browser, visualizer with a table alternative; §2.4) |
 | `…/migrations` | `features/migrations/` | Ledger from the target, timeline across environments, plans, drift summary, legacy import; no "run now" |
 | `…/sql` | `features/sql/` | SQL workspace (§4) |
 | `…/drift`, `…/findings` | `features/drift/`, `features/findings/` | Drift: the last recorded check (`GET /targets/{id}/drift-checks`: who or the schedule, status, counts, fingerprints), stored findings, then the result of a check run from the page (expected and actual side by side); "Accept drift" only creates a plan. Findings: filters from the address, keyset "load more" |
 | `…/compare?to=<environment>` | `features/compare/` | Two environments of the project compared by schema (`POST /schema-diffs`), read-only, with named states for a fingerprint mismatch, a stale sample and environments that cannot be compared (§2.4) |
 | `/findings` | `features/global-findings/` | Findings across every target the person may see (`GET /findings`), keyset paging, validated filters; under Overview (§2.4) |
-| `…/performance`, `…/advisors`, `…/backups` | `features/wave9/` | **[OBSERVED]** (Wave 9 Part B) performance: sampled statement statistics (window, order, limit; regressions with a time coincidence, never a cause; resets and gaps; "Show history" opens `…/performance/<queryId>?range&role`, one statement over time with the migrations, restarts and resets beside it, a missing value drawn as a gap with its reason, and "What could make it faster": proposals with evidence, price and way back that open as a draft of the SQL page, or the reason why there is none) and live table and index statistics; advisors: a run per chosen category, skipped rules listed as not a pass, open advisor findings; backups: protection (RPO with basis and uncertainty, RTO only from a passed drill, PITR window, WAL coverage), repositories (lock green only when proven), policy, paged backups, drills (offline ones labeled attestations), restores, runs and cluster findings, and the actions refresh and verify (inline), run, drill, recovery, discard and policy (plans), the runbook download checked against its sha256 and the offline drill record; a refused activation stays disabled with the server's reason. **[DECIDED, maturation WEB-1]** Each live repository row has "Allow runs" (adopted_observed only, with the acknowledgement that the host configuration stays), "Attest offline key" (not for an unencrypted one; a key-like statement is refused before the request) and "Retire" (two acknowledgements, optional reason), each a plan that opens its review page; retired records are hidden by default and listed with `?repositories=all`, without actions **[OBSERVED]** (UXT-2 F3) Above the actions, "Before a backup can run" lists each prerequisite as in place, missing or not known (a word before the line, no badge or box), read now: a node agent serving the cluster's server (link to the server for enrollment, or to the node), its capabilities `backup.run@1`, `run.status@1`, `backup.list@1`, a repository that allows runs (the same `runnableRepositories` rule as "Plan a backup run"; an observed-only one points to "Allow runs", REV-WEB1 R2-2), a repository to restore from (observed), and the server's `EXPONETDB_BACKUP_EXECUTION`, which the Web App cannot read and so never shows as in place; it ends with what the Web App cannot do yet (create a repository, install the agent or engine). A failed read is "not known", never "missing". |
+| `…/performance`, `…/advisors`, `…/backups` | `features/wave9/` | **[OBSERVED]** (Wave 9 Part B) performance: sampled statement statistics (window, order, limit; regressions with a time coincidence, never a cause; resets and gaps; "Show history" opens `…/performance/<queryId>?range&role`, one statement over time with the migrations, restarts and resets beside it, a missing value drawn as a gap with its reason, and "What could make it faster": proposals with evidence, price and way back that open as a draft of the SQL page, or the reason why there is none) and live table and index statistics; `…/performance/activity?range` (connections, lock waits and applications over time, with links to what is there now) and `…/performance/growth?range&schema&table` (size per day, tables that changed most, indexes by use, one table day by day) and `…/performance/roles` (the connection limit and stored time limits of each role next to what it used, proposals, and a form that reads the roles through the node and opens the plan; without a node agent the SQL for an administrator) and `…/performance/observing` (what observing costs the database: the verdict, statements and connections, every sampler's time), all reached from links on the Performance page, no navigation entries of their own; advisors: a run per chosen category, skipped rules listed as not a pass, open advisor findings; backups: protection (RPO with basis and uncertainty, RTO only from a passed drill, PITR window, WAL coverage), repositories (lock green only when proven), policy, paged backups, drills (offline ones labeled attestations), restores, runs and cluster findings, and the actions refresh and verify (inline), run, drill, recovery, discard and policy (plans), the runbook download checked against its sha256 and the offline drill record; a refused activation stays disabled with the server's reason. **[DECIDED, maturation WEB-1]** Each live repository row has "Allow runs" (adopted_observed only, with the acknowledgement that the host configuration stays), "Attest offline key" (not for an unencrypted one; a key-like statement is refused before the request) and "Retire" (two acknowledgements, optional reason), each a plan that opens its review page; retired records are hidden by default and listed with `?repositories=all`, without actions **[OBSERVED]** (UXT-2 F3) Above the actions, "Before a backup can run" lists each prerequisite as in place, missing or not known (a word before the line, no badge or box), read now: a node agent serving the cluster's server (link to the server for enrollment, or to the node), its capabilities `backup.run@1`, `run.status@1`, `backup.list@1`, a repository that allows runs (the same `runnableRepositories` rule as "Plan a backup run"; an observed-only one points to "Allow runs", REV-WEB1 R2-2), a repository to restore from (observed), and the server's `EXPONETDB_BACKUP_EXECUTION`, which the Web App cannot read and so never shows as in place; it ends with what the Web App cannot do yet (create a repository, install the agent or engine). A failed read is "not known", never "missing". |
 | `…/connections`, `…/locks` | `features/connections/` | Sessions grouped by role and application, blockers, endpoints with probe results; the lock graph as tree and table; cancel query (inline, bound to backend and query start) and terminate session (a plan with a condition) for a chosen pid, disabled for sessions of an ExponetDB operation and without `connections.operate` (Wave 9 Part B); the raw statement view is human only and re-authenticated |
 | `…/configuration` | `features/configuration/` | Registry facts with copy actions, the data-read policy that applies, the PostgreSQL settings and the cluster's roles read live as the observer (source and time shown, secrets withheld, filterable; maturation DBX), ExponetDB's own credentials on the cluster; for registry administrators a Connect panel without secrets and the target's lifecycle (suspend, resume, decommission) as plans (§2.4) |
 | `…/activity` | `features/activity/` | **[OBSERVED]** The history of the database: one timeline by UTC day of its changes, problems and times of bad health, `?show=changes` or `?show=problems` for one part (§3.2), then the audit events of the target (`audit.read`) |
@@ -288,7 +293,7 @@ immutable, so URLs are stable; ids are used for API calls).
 
 | Section | Route suffix | Content |
 |---|---|---|
-| **Overview** | `` | health in incident order (path, answers, stuck; [`../10-observability/health.md`](../10-observability/health.md)), version, size, placement, migration head vs other environments, recent operations, open findings |
+| **Overview** | `` | whether the database is all right in one sentence, version, placement, health in incident order (path, answers, stuck; [`../10-observability/health.md`](../10-observability/health.md)), open findings, recent changes, migrations vs other environments, health history |
 | **Data** | `/data` | the rows of a table or materialized view, read-only: the list of tables, the first 100 rows of the chosen one, filters, sort, cancel (§2.4 "Data") |
 | **Schema** | `/schema/...` | schemas, tables, views, materialized views, functions, triggers, types, sequences, extensions, indexes, policies, privileges, visualizer; fingerprint and drift status |
 | **Migrations** | `/migrations` | ledger (applied, verified, by whom, checksum), pending bundles, plans, evidence from the evidence environment, drift findings, legacy import status |
@@ -314,7 +319,25 @@ Logs are part of Connections and Performance (redacted PostgreSQL log lines via
 the node capability), not a separate section, because they are only useful in
 context.
 
-### 2.3 Cluster and node level
+### 2.3 Server, cluster and node level
+
+`/infrastructure/servers/<id>`: first how the server is doing, in one
+sentence with its causes, and under it the load, the memory and the fullest
+disk its agent watches, with the time of the report. **[DECIDED]** The answer is
+good only when the agent was read now, is active and reported a disk below
+80 %, and the clusters registered on the server were read in full; from 80 % it asks for a look, from 90 % for help (`disk_high`,
+[`health.md` §3](../10-observability/health.md#3-named-conditions)). A silent
+agent is a problem and leaves the server's state unknown: its values stay as the
+last ones, without a color. A server without an agent, a read that failed or
+does not hold every node, and a value that was not reported (the node read
+answers 0) are said as such, never as fine. The good sentence speaks
+of the agent and the disks it watches only: whether PostgreSQL runs is not in
+the report, and the page says so. A registered cluster managed through the agent
+that did not answer when it last connected, a limited agent, a clock off by more than
+30 s and a certificate that missed its renewal ask for a look. Then come the
+clusters and nodes on the server, its facts, enrollment and removal.
+"Register cluster on this server" and the enrollment of a node appear only with
+`registry.manage` for the whole installation, on a server that is not retired.
 
 `/infrastructure/clusters/<id>`: placements (which targets live here), PostgreSQL
 version and settings, roles (cluster-wide desired state), extensions available,
@@ -355,9 +378,12 @@ else on this page still holds.
   pages have a database switcher in the context bar (grouped by product and
   project with tier chips, keeping the section) and the last five targets per
   person as "Recent" (`exdb.recent.targets.<identityId>`, removed at sign-out
-  and when a session ends, like the SQL drafts). The shell draws breadcrumbs
-  from the matched route for plan, operation, server, cluster, node and
-  schema-kind pages, from validated ids only. The target header carries a
+  and when a session ends, like the SQL drafts). The shell draws the trail
+  of a detail page from the matched route, from validated ids only: in the
+  header, and for a schema kind of a database in a row above the page. The
+  pages of a database have `D` sequences (`D` then `S` schema, `D` then `B`
+  backups; `TARGET_SHORTCUTS` in `navigation.ts`), listed by `?` and in the
+  tooltips of the target's rail. The target header carries a
   health chip (state, source and age; "not read", "out of date" and "no
   sample" are never green) and the Findings tab an open-findings badge after
   a successful read. Rail tooltips show their shortcut keys; navigating to
@@ -495,6 +521,9 @@ else on this page still holds.
     its protection.
   - Two settings are needed for "all right": the size of ExponetDB's own volume
     (`EXPONETDB_CONTROL_STORE_VOLUME_BYTES`) and a second place for the audit log.
+  - Somebody who holds no permission at all, usually right after the invitation,
+    sees one sentence, whom to ask and "Check again" in place of everything
+    below it; nothing else is read.
   - While no database is connected the first steps take the place of the answer;
     areas with a problem or something worth a look are listed below them.
   - Below it, unless the counts say there is none: the changes that stopped
@@ -524,11 +553,35 @@ else on this page still holds.
   (`planExecutionRoleBindings`, `planExecutionRoleException`,
   `planExecutionRoleExceptionRevocation`) and open its review page; they need
   `registry.manage` (the server checks the environment's tier).
-- **Target overview** opens with the target's path, tier and lifecycle, the
+- **Target overview** opens with the target's path, its lifecycle unless it is
+  active (the tier stands in the header, production also beside the page title, not a third time), one
+  sentence that says whether the database is all right (`answer.tsx`): good only
+  for a healthy sample and findings that were both read in full and at most a minute old,
+  with no health question that has a problem and no open finding above "info".
+  A critical finding is a problem beside a healthy or a limited sample; a read that failed, is old or unknown, and a
+  database that was never sampled, say so. When the sample names causes, the two
+  worst stand below it. The backups are not part of the sentence: unless their
+  protection was read and is `protected`, a line below says so (at risk, not
+  protected, not proven, not known, none set up, not shown to the person), weighs what the
+  start page gives the same state and leads to the backups. Then the
   first facts (PostgreSQL version, migrations applied and the last one, open
-  findings, backups not observed yet) and a card drawing the recorded
+  findings, the cluster's backup protection) and a card drawing the recorded
   placement (server, cluster with its management mode, this database) that
-  is a link to the cluster.
+  is a link to the cluster; below the large width the card is one line with the
+  names of the cluster and the server. The count of open findings comes from the same read as the
+  sentence while that read holds them all. The page says "database" and
+  "migration" where a person reads and keeps "target", "bundle", "ledger" and
+  "head" for the pages that need the difference. The generations of the database
+  and of its placement are folded under "Numbers for support".
+- **Target health** asks three questions in incident order. One without a
+  problem is a line that opens to its probes; what the sample notes beside it
+  stays in sight. A question with a problem, not observed or of an unknown
+  sample is always open. The changes below are the rows of the history (kind in
+  words, who, applied and verified apart), newest five, with a link to all.
+- **History** keeps in sight where the read ended, the entries it held back and
+  health that was not sampled from the start of the 14 days; how the list is made
+  (steps, short pauses, what is listed elsewhere or not shown to the person) is
+  folded behind one line, open at first under an empty list.
 - **Connect** (`?connect=<mode>` on target pages, `&environment=` on a
   project's home): a wide right sheet with five modes (direct connection,
   application templates for `.env`, node-postgres, psycopg and pgx, the
@@ -653,11 +706,20 @@ else on this page still holds.
   can use: a fleet page whose `permission:` requirements the person holds at
   no scope (`Me.effectivePermissions`) is left out of the section menu, the
   phone sheet and the command menu, and a section without such a page is left
-  out of the rail (Infrastructure needs `nodes.read`; Audit needs `audit.read`; the Access pages other than the
-  person's own clients and "Connect a client" need `access.read`; Policies
+  out of the rail (Projects, Databases and the settings of products, projects and environments need
+  `targets.read`; Findings `diagnostics.read`; Promotion `migrations.read`; Approvals
+  `plans.approve`; Backups `backups.read`; Infrastructure needs `nodes.read`; Audit needs `audit.read`; the Access pages other than
+  "Connect a client" need `access.read`, also Connected apps, which lists the
+  clients of everybody, while a person's own are on the account page; Policies
   `access.read`; Notifications `policy.manage`; Break-glass `policy.manage` or
   `breakglass.activate`, since it also lists the person's own grants). A
-  section whose first page is left out goes to its first page that is not. It
+  section whose first page is left out goes to its first page that is not.
+  `access.read`, `nodes.read` and `policy.manage` count here only when they are
+  held for the whole installation, because people, servers and policies belong
+  to it (the page Installation goes with `nodes.read`); `audit.read` and the others count at any scope. Buttons follow the
+  same line: a new product, server, cluster or person needs the permission for
+  the installation, a project or an environment for its product, the state of
+  a database for that database (`apps/web/src/lib/session/holds-at.ts`). It
   is a reading aid: a page reached by its address still shows the server's
   refusal. On the SQL page a person without `data.read` for the target gets
   Run and Explain disabled with a note naming the permission and the tier, and
@@ -679,7 +741,7 @@ else on this page still holds.
   links to add servers, register clusters or enroll nodes (which are small
   outline buttons for those who may). Without `nodes.read` the overview says
   in one quiet line that the Control Plane's health is for people who may
-  read the infrastructure, and reads nothing; without `backups.read` the
+  read the servers of the whole installation, and reads nothing; without `backups.read` the
   target overview's Backups fact says it is not shown to the person, never
   "Could not read (PERMISSION_DENIED)".
 
@@ -703,7 +765,12 @@ to the environment named `production`, `staging` or `development` (`P` falls
 back to the single `prod`-tier sibling). A production target shows the
 tier chip in the header's path and in each page title; since 2026-10-21 no
 frame surrounds its pages (the reserved frame marks plans, design-system.md
-§4). `ContentWrapper` renders the first
+§4). The health chip in the header shows the health the page itself reads
+while it reads it (the chip listens and asks for nothing), so the header and the
+overview give one answer; on every other page it shows the newer sample of the
+target read and of the last health read. A sample older than a minute is out of date
+there, which the chip tells apart from a read that failed.
+`ContentWrapper` renders the first
 state that holds: the target read loading or failed; a suspended or
 decommissioned target for pages that show live target data (pages of stored
 data stay readable under a notice); OD-21 pages "not available
@@ -1079,7 +1146,7 @@ the server added on `feat/maturation-migration-authoring`
 ## 6. States every page must render
 
 Loading (skeleton matching the final layout), **failed read** ("could not read
-X: reason; this does not mean there is no X"), empty (only after a successful
+X: reason; this does not mean that nothing is there"), empty (only after a successful
 read), stale (age shown, refresh), partial (with what is missing and why),
 not supported (PostgreSQL version or missing capability), not permitted (which
 permission or scope is missing). Render tests assert that a failed read never

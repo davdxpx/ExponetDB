@@ -131,7 +131,7 @@ describe('the break-glass grants list', () => {
     w.on('GET', LIST, () => problem(503, 'CONTROL_PLANE_DEGRADED', 'Down.'))
     mountApp('/settings/break-glass', w)
     expect(
-      await screen.findByText('Could not read Break-glass grants', {}, { timeout: 10_000 }),
+      await screen.findByText('Could not read break-glass grants', {}, { timeout: 10_000 }),
     ).toBeInTheDocument()
     expect(screen.queryByText('No break-glass grants')).toBeNull()
     cleanup()

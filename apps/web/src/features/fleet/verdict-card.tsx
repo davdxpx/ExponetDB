@@ -20,14 +20,13 @@ import { useApi } from '../../lib/api/context.tsx'
 import { type MessageKey, t } from '../../lib/i18n/i18n.ts'
 import { toReadable } from '../../lib/query/readable.ts'
 import { useMe } from '../../lib/session/guard.tsx'
-import { holdsAt } from '../../lib/session/holds-at.ts'
-import { holds } from '../access/fields.tsx'
+import { holdsAt, holdsForAll } from '../../lib/session/holds-at.ts'
 import { overviewCountsQuery } from '../wave9/keys.ts'
 import { controlPlaneQuery, fleetQuery } from './keys.ts'
 import { useSettled } from './settled.ts'
 import { type Area, type Check, checks, type Level, verdictOf } from './verdict.ts'
 
-const LEVEL_ICON: Readonly<Record<Level, LucideIcon>> = {
+export const LEVEL_ICON: Readonly<Record<Level, LucideIcon>> = {
   problem: CircleAlert,
   attention: AlertTriangle,
   unknown: CircleHelp,
@@ -44,7 +43,7 @@ const LEVEL_WORD: Readonly<Record<Level, MessageKey>> = {
   ok: 'verdict.level.ok',
 }
 
-const INK: Readonly<Record<Level, string>> = {
+export const INK: Readonly<Record<Level, string>> = {
   problem: 'text-destructive',
   attention: 'text-warning-600',
   unknown: 'text-foreground-light',
@@ -52,7 +51,7 @@ const INK: Readonly<Record<Level, string>> = {
   ok: 'text-success-600',
 }
 
-const SEAL: Readonly<Record<Level, string>> = {
+export const SEAL: Readonly<Record<Level, string>> = {
   problem: 'bg-state-unhealthy text-state-unhealthy-foreground',
   attention: 'bg-state-degraded text-state-degraded-foreground',
   unknown: 'bg-state-unknown text-state-unknown-foreground',
@@ -98,7 +97,7 @@ const CHANGE_READS = [
 function useAreas(): readonly Check[] {
   const { client } = useApi()
   const me = useMe()
-  const mayReadHealth = holds(me, 'nodes.read')
+  const mayReadHealth = holdsForAll(me, 'nodes.read')
   const now = useResolvedNow()
   const fleet = useSettled(useQuery(fleetQuery(client)))
   const backups = useSettled(useQuery(overviewCountsQuery(client)))

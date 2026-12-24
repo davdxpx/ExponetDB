@@ -53,6 +53,32 @@ afterAll(async () => {
 const t = () => w.ids.stagingTarget
 
 describe('statement statistics, table statistics, advisors and findings', () => {
+  it('removes an expired day also while the partitions cannot be maintained', async () => {
+    const expired = () =>
+      w.db.asSuperuser(async (c) => {
+        const { rows } = await c.query(
+          "SELECT count(*)::int AS n FROM observation.statement_daily WHERE day = '2020-01-01'",
+        )
+        return rows[0]?.['n']
+      })
+    await w.db.asSuperuser(async (c) => {
+      await c.query(
+        `INSERT INTO observation.statement_daily
+         VALUES ($1, '2020-01-01', 'sha256:' || repeat('a', 64), '1', 'select $1', false, 1, 1, 0, 1)`,
+        [t()],
+      )
+      // The lock of the partition functions, held by another session.
+      await c.query('BEGIN')
+      await c.query('SELECT pg_advisory_xact_lock(1163412546, 1537273330)')
+      await expect(w.observation.statementPartitions()).rejects.toMatchObject({
+        reason: 'statement_retention_unmaintained',
+      })
+      await c.query('ROLLBACK')
+    })
+    expect(await expired()).toBe(0)
+    expect(await w.observation.statementPartitions()).toBeUndefined()
+  })
+
   it('serves the sampled statement statistics with the sampler state', async () => {
     const work = (n: number) =>
       withSuperuser(pg17, w.ids.stagingDatabase, async (c) => {
@@ -143,6 +169,47 @@ describe('statement statistics, table statistics, advisors and findings', () => 
     expect(r.status, r.text).toBe(200)
     expect(r.body).toMatchObject({ source: 'live', estimateMethod: 'heuristic_page_estimate' })
     expect(r.body.tables.map((x: { name: string }) => x.name)).toContain('accounts')
+  })
+
+  it('serves the history of connections and growth from the samples', async () => {
+    await w.observation.sampleActivity()
+    await w.observation.sampleStorage()
+    const at = `/api/v1/targets/${t()}`
+    const activity = await w.owner.browser.call('GET', `${at}/activity-history?range=7d`)
+    expect(activity.status, activity.text).toBe(200)
+    expect(activity.body).toMatchObject({
+      targetId: t(),
+      bucketSeconds: 7200,
+      source: 'sampled',
+      sampling: { state: 'active', intervalSeconds: 300 },
+    })
+    expect(activity.body.points).toHaveLength(84)
+    expect(activity.body.points.at(-1)).toMatchObject({ state: 'measured', samples: 1 })
+    const storage = await w.owner.browser.call('GET', `${at}/storage-history`)
+    expect(storage.status, storage.text).toBe(200)
+    expect(storage.body.points.at(-1).databaseBytes).toBeGreaterThan(0)
+    expect(storage.body.tables.map((x: { table: string }) => x.table)).toContain('accounts')
+    const table = `${at}/storage-history/table`
+    const accounts = await w.owner.browser.call(
+      'GET',
+      `${table}?schema=public&table=accounts&range=1y`,
+    )
+    expect(accounts.status, accounts.text).toBe(200)
+    expect(accounts.body.points).toHaveLength(365)
+    const none = await w.owner.browser.call('GET', `${table}?schema=public&table=nothing`)
+    expect([none.status, none.body.code]).toEqual([404, 'NOT_FOUND'])
+    for (const path of [
+      `${table}?schema=public`,
+      `${table}?schema=public&table=a%00b`,
+      `${at}/activity-history?range=1y`,
+    ]) {
+      const refused = await w.owner.browser.call('GET', path)
+      expect([refused.status, refused.body.code], path).toEqual([422, 'VALIDATION_FAILED'])
+    }
+    const token = await w.apiToken(['targets.read'], ['nonprod'])
+    for (const path of ['activity-history', 'storage-history']) {
+      expect((await w.rest(token, 'GET', `${at}/${path}`)).status, path).toBe(403)
+    }
   })
 
   it('runs advisors, records their findings and lists them across kinds', async () => {

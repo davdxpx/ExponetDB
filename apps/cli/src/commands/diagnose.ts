@@ -55,6 +55,41 @@ function pgQueryId(input: CommandInput): string {
 /** A short form of a sha256 digest for a table (the JSON output keeps it whole). */
 const shortDigest = (d: string) => `${d.slice(0, 'sha256:'.length + 12)}…`
 
+const ABSENT = {
+  not_placed: 'unknown (not recorded where the database runs)',
+  external: 'none (external cluster)',
+  no_node: 'none (no agent enrolled)',
+  no_repository: 'unknown (no repository registered)',
+  not_permitted: 'not shown to you',
+  read_failed: 'unknown (could not be read)',
+} as const
+
+/** Why a part of the health answer is missing; without a reason (an older server) it is unknown. */
+const absent = (why: string | undefined): string | null =>
+  why !== undefined && Object.hasOwn(ABSENT, why) ? ABSENT[why as keyof typeof ABSENT] : null
+
+/** A value of a history that was not measured, or cannot be told, is a dash and never a zero. */
+const known = (v: number | null) => (v === null ? '-' : String(v))
+const grown = (from: number, to: number) =>
+  to === from ? 'unchanged' : `${to > from ? '+' : '-'}${bytes(Math.abs(to - from))}`
+const samplingRow = (
+  s: {
+    readonly state: string
+    readonly lastSampleAt: string | null
+    readonly lastErrorCode: string | null
+  },
+  now: number,
+): [string, string] => [
+  'Sampling',
+  `${s.state.replaceAll('_', ' ')}, last ${ago(s.lastSampleAt, now)}${s.lastErrorCode === null ? '' : ` (${s.lastErrorCode})`}`,
+]
+const STORAGE_RANGE: FlagSpec = {
+  name: 'range',
+  type: 'enum',
+  values: ['30d', '90d', '1y'],
+  description: 'How far back (default 30d).',
+}
+
 const ms = (v: number) => (v >= 100 ? v.toFixed(0) : v.toFixed(2))
 
 export const diagnoseCommands: readonly CommandSpec[] = [
@@ -83,12 +118,14 @@ export const diagnoseCommands: readonly CommandSpec[] = [
           [
             'Node',
             h.node === null
-              ? null
+              ? absent(h.missing?.node)
               : `${h.node.state} (${h.node.nodeId}, ${ago(h.node.observedAt, now)})`,
           ],
           [
             'Backups',
-            h.backups === null ? null : `${h.backups.state} (${ago(h.backups.observedAt, now)})`,
+            h.backups === null
+              ? absent(h.missing?.backups)
+              : `${h.backups.state} (${h.missing?.backups === 'no_repository' ? 'no repository registered, ' : ''}${ago(h.backups.observedAt, now)})`,
           ],
         ],
       },
@@ -867,6 +904,392 @@ export const diagnoseCommands: readonly CommandSpec[] = [
               ],
             },
           ]),
+    ],
+  }),
+  showCommand({
+    path: ['diagnose', 'activity-history'],
+    summary:
+      'Connections, lock waits and long transactions over time, and who holds the connections.',
+    description:
+      'One sample every five minutes sees one instant: what begins and ends between two samples is not here. A dash is a value nobody measured, never a zero. `session list` shows what is there now.',
+    group: 'diagnose',
+    args: [TARGET_ARG],
+    flags: [
+      {
+        name: 'range',
+        type: 'enum',
+        values: ['24h', '7d', '30d', '90d'],
+        description: 'How far back (default 24h).',
+      },
+    ],
+    action: 'session.list',
+    scopes: DIAG,
+    output: 'ActivityHistory',
+    title: 'activity history',
+    operation: 'getActivityHistory',
+    params: (i) => ({ target: arg(i, 'target') }),
+    query: (i) => (i.flags['range'] === undefined ? {} : { range: i.flags['range'] }),
+    view: (h, now) => [
+      {
+        kind: 'fields',
+        rows: [['Window', `${h.window.from} to ${h.window.to}`], samplingRow(h.sampling, now)],
+      },
+      {
+        kind: 'table',
+        columns: [
+          { title: 'APPLICATION', flexible: true },
+          { title: 'ROLE' },
+          { title: 'MOST CONNECTIONS', align: 'right' },
+          { title: 'IDLE IN TRANSACTION', align: 'right' },
+          { title: 'LOCK WAITS', align: 'right' },
+        ],
+        rows: h.applications.map((a) => [
+          a.application === '' ? '(no name)' : a.application,
+          a.role,
+          String(a.connectionsMax),
+          String(a.idleInTransactionMax),
+          String(a.lockWaitsMax),
+        ]),
+        empty: 'No application was connected in a sample.',
+      },
+      ...(h.applicationsTruncated
+        ? [{ kind: 'text' as const, lines: ['More applications were connected.'] }]
+        : []),
+      {
+        kind: 'table',
+        columns: [
+          { title: 'FROM' },
+          { title: 'CONNECTIONS', align: 'right' },
+          { title: 'ACTIVE', align: 'right' },
+          { title: 'IDLE IN TX', align: 'right' },
+          { title: 'LOCK WAITS', align: 'right' },
+          { title: 'LONGEST TX MS', align: 'right' },
+          { title: 'DEADLOCKS', align: 'right' },
+          { title: 'STATE' },
+        ],
+        rows: h.points.map((p) => [
+          p.from,
+          known(p.connectionsMax),
+          known(p.activeMax),
+          known(p.idleInTransactionMax),
+          known(p.lockWaitsMax),
+          known(p.longestTransactionMs),
+          known(p.deadlocks),
+          p.state === 'measured'
+            ? 'measured'
+            : p.failedSamples > 0
+              ? 'no sample (failed)'
+              : 'no sample',
+        ]),
+        empty: 'No intervals.',
+      },
+    ],
+  }),
+  showCommand({
+    path: ['diagnose', 'role-limits'],
+    summary: 'The connection limit and the time limits of each role, what it used, and proposals.',
+    description:
+      'NOW counts every database of the server, MOST SEEN the samples of this database from the last 28 days. A proposal is never applied by itself: plan it with `node postgres role-limits`, or give the SQL to the administrator of a server without a node agent.',
+    group: 'diagnose',
+    args: [TARGET_ARG],
+    flags: [],
+    action: 'pg_role.list',
+    scopes: DIAG,
+    output: 'RoleLimits',
+    title: 'role limits',
+    operation: 'getRoleLimits',
+    params: (i) => ({ target: arg(i, 'target') }),
+    view: (l, now) => [
+      {
+        kind: 'fields',
+        rows: [
+          ['Cluster', l.clusterId],
+          [
+            'Server',
+            `${l.server.connectionsNow} of ${l.server.usableConnections} usable connections (max_connections ${l.server.maxConnections})`,
+          ],
+          ['Samples', `${l.history.samples} since ${l.history.from ?? 'never'}`],
+          samplingRow(l.history.sampling, now),
+        ],
+      },
+      {
+        kind: 'table',
+        columns: [
+          { title: 'ROLE', flexible: true },
+          { title: 'LIMIT', align: 'right' },
+          { title: 'NOW', align: 'right' },
+          { title: 'MOST SEEN', align: 'right' },
+          { title: 'TIME LIMITS', flexible: true },
+          { title: 'VERDICT' },
+        ],
+        rows: l.roles.map((r) => [
+          r.name,
+          r.connectionLimit === -1 ? 'none' : String(r.connectionLimit),
+          String(r.connectionsNow),
+          known(r.peak?.connections ?? null),
+          r.timeouts.map((x) => `${x.name}=${x.value}`).join(' ') || 'none stored',
+          r.verdict,
+        ]),
+        empty: 'No role can log in.',
+      },
+      ...(l.truncated ? [{ kind: 'text' as const, lines: ['More roles can log in.'] }] : []),
+      ...l.roles.flatMap((r) => {
+        const changes = [r.connectionLimitProposal, r.idleTransactionProposal].filter(
+          (c) => c !== null,
+        )
+        return changes.length === 0
+          ? []
+          : [
+              {
+                kind: 'text' as const,
+                lines: [
+                  `Proposal for ${r.name}:`,
+                  ...changes.map((c) => `  ${c.sql}`),
+                  'Way back:',
+                  ...changes.map((c) => `  ${c.rollbackSql}`),
+                ],
+              },
+            ]
+      }),
+    ],
+  }),
+  showCommand({
+    path: ['diagnose', 'observation-cost'],
+    summary: 'What ExponetDB’s own reading costs the database, and whether that is light.',
+    description:
+      'DATABASE is what PostgreSQL counted for the observer role (pg_stat_statements), statements only. The table is measured by ExponetDB over the last 24 hours, so the network is in it.',
+    group: 'diagnose',
+    args: [TARGET_ARG],
+    flags: [],
+    action: 'query_stats.list',
+    scopes: DIAG,
+    output: 'ObservationCost',
+    title: 'observation cost',
+    operation: 'getObservationCost',
+    params: (i) => ({ target: arg(i, 'target') }),
+    view: (c) => {
+      const share = (part: number, of: number) =>
+        `${((of === 0 ? 0 : part / of) * 100).toFixed(3)} percent`
+      const d = c.database
+      return [
+        {
+          kind: 'fields',
+          rows: [
+            ['Verdict', [c.verdict, ...c.reasons].map((w) => w.replaceAll('_', ' ')).join(', ')],
+            [
+              'Database',
+              d.state === 'measured'
+                ? `${d.atLeast ? 'at least ' : ''}${ms(d.executionMs)} ms in ${d.calls} calls since ${d.since}`
+                : d.state.replaceAll('_', ' '),
+            ],
+            ...(d.state === 'measured'
+              ? ([
+                  ['One processor', share(d.executionMs, d.elapsedMs)],
+                  ['All statements', share(d.executionMs, d.allExecutionMs)],
+                  ['Blocks', `${d.blocksRead} read from disk, ${d.blocksHit} from memory`],
+                ] as const)
+              : []),
+            ['Connecting', `about ${ms(c.connectionMs)} ms in 24 hours (estimate)`],
+            [
+              'Last 24 hours',
+              c.recent === null
+                ? 'not known: samples cover less than an hour'
+                : `at least ${ms(c.recent.executionMs)} ms, ${share(c.recent.executionMs, c.recent.coveredMs)} of one processor, samples cover ${(c.recent.coveredMs / 3_600_000).toFixed(1)} hours`,
+            ],
+          ],
+        },
+        {
+          kind: 'table',
+          columns: [
+            { title: 'READ', flexible: true },
+            { title: 'RUNS', align: 'right' },
+            { title: 'CONNECTIONS', align: 'right' },
+            { title: 'TYPICAL MS', align: 'right' },
+            { title: 'LONGEST MS', align: 'right' },
+            { title: 'TOTAL MS', align: 'right' },
+            { title: 'SLOW' },
+          ],
+          rows: c.samplers.map((s) => [
+            s.name,
+            String(s.runs),
+            String(s.connections),
+            known(s.typicalMs),
+            known(s.longestMs),
+            known(s.typicalMs === null ? null : s.totalMs),
+            s.slow ? 'yes' : 'no',
+          ]),
+          empty: 'Nothing was read in the last 24 hours.',
+        },
+      ]
+    },
+  }),
+  showCommand({
+    path: ['diagnose', 'storage-history'],
+    summary: 'Growth of the database and its tables, vacuum runs, and the indexes nobody used.',
+    description:
+      'Measured every six hours; the last measurement of each UTC day is kept. An index that enforces a rule (primary key, unique, exclusion) is needed even when no query reads it. Scans on a standby are not counted.',
+    group: 'diagnose',
+    args: [TARGET_ARG],
+    flags: [STORAGE_RANGE],
+    action: 'table_stats.list',
+    scopes: DIAG,
+    output: 'StorageHistory',
+    title: 'storage history',
+    operation: 'getStorageHistory',
+    params: (i) => ({ target: arg(i, 'target') }),
+    query: (i) => (i.flags['range'] === undefined ? {} : { range: i.flags['range'] }),
+    view: (h, now) => {
+      const measured = h.points.filter((p) => p.databaseBytes !== null)
+      const first = measured[0]
+      const last = measured.at(-1)
+      return [
+        {
+          kind: 'fields',
+          rows: [
+            ['Window', `${h.window.from} to ${h.window.to}`],
+            ['Days measured', `${measured.length} of ${h.points.length}`],
+            [
+              'Database',
+              first === undefined || last === undefined
+                ? 'not measured'
+                : `${bytes(last.databaseBytes)}, ${grown(first.databaseBytes ?? 0, last.databaseBytes ?? 0)} since ${first.day}`,
+            ],
+            [
+              'Indexes not read',
+              h.unusedIndexes.count === null
+                ? `not known yet, not counted for ${h.unusedIndexes.afterDays} days`
+                : `${h.unusedIndexes.count} for ${h.unusedIndexes.afterDays} days, ${bytes(h.unusedIndexes.bytes)}`,
+            ],
+            samplingRow(h.sampling, now),
+            ...(h.measuredTruncated
+              ? [
+                  ['Note', 'only the largest 200 tables and 400 indexes are measured'] as [
+                    string,
+                    string,
+                  ],
+                ]
+              : []),
+          ],
+        },
+        {
+          kind: 'table',
+          columns: [
+            { title: 'TABLE', flexible: true },
+            { title: 'CHANGE', align: 'right' },
+            { title: 'SINCE' },
+            { title: 'UNTIL' },
+            { title: 'SIZE', align: 'right' },
+            { title: 'INDEXES', align: 'right' },
+            { title: 'LIVE', align: 'right' },
+            { title: 'DEAD', align: 'right' },
+            { title: 'AUTOVACUUMS', align: 'right' },
+            { title: 'LAST VACUUM' },
+          ],
+          rows: h.tables.map((t) => [
+            `${t.schema}.${t.table}`,
+            grown(t.firstBytes, t.lastBytes),
+            t.firstDay,
+            t.current ? 'now' : t.lastDay,
+            bytes(t.sizeBytes),
+            bytes(t.indexBytes),
+            String(t.liveRows),
+            String(t.deadRows),
+            known(t.autovacuums),
+            ago(t.lastVacuumAt, now),
+          ]),
+          empty: 'No table was measured.',
+        },
+        ...(h.tablesTruncated
+          ? [{ kind: 'text' as const, lines: ['More tables were measured.'] }]
+          : []),
+        {
+          kind: 'table',
+          columns: [
+            { title: 'INDEX', flexible: true },
+            { title: 'TABLE', flexible: true },
+            { title: 'SIZE', align: 'right' },
+            { title: 'LAST SCAN' },
+            { title: 'ENFORCES A RULE' },
+          ],
+          rows: h.indexes.map((x) => [
+            x.index,
+            `${x.schema}.${x.table}`,
+            bytes(x.sizeBytes),
+            !x.current
+              ? `last measured ${x.lastDay}`
+              : x.unusedSince !== null
+                ? `none since ${x.unusedSince}`
+                : x.use === 'read'
+                  ? 'since the measurement before'
+                  : 'not known yet',
+            x.enforces ? 'yes' : 'no',
+          ]),
+          empty: 'No index was measured.',
+        },
+        ...(h.indexesTruncated
+          ? [{ kind: 'text' as const, lines: ['More indexes were measured.'] }]
+          : []),
+      ]
+    },
+  }),
+  showCommand({
+    path: ['diagnose', 'table-history'],
+    summary: 'One table day by day: size, rows, scans and vacuum runs.',
+    description:
+      'A day without a measurement is a dash, never a zero. Vacuums and scans are counted since the measured day before; a restart of the statistics in between leaves a dash.',
+    group: 'diagnose',
+    args: [
+      TARGET_ARG,
+      { name: 'schema', description: 'The schema of the table.', required: true },
+      { name: 'table', description: 'The name of the table.', required: true },
+    ],
+    flags: [STORAGE_RANGE],
+    action: 'table_stats.list',
+    scopes: DIAG,
+    output: 'TableHistory',
+    title: 'table history',
+    operation: 'getTableHistory',
+    params: (i) => ({ target: arg(i, 'target') }),
+    query: (i) => ({
+      schema: arg(i, 'schema'),
+      table: arg(i, 'table'),
+      ...(i.flags['range'] === undefined ? {} : { range: i.flags['range'] }),
+    }),
+    view: (h, now) => [
+      {
+        kind: 'fields',
+        rows: [
+          ['Table', `${h.schema}.${h.table}`],
+          ['Window', `${h.window.from} to ${h.window.to}`],
+          samplingRow(h.sampling, now),
+        ],
+      },
+      {
+        kind: 'table',
+        columns: [
+          { title: 'DAY' },
+          { title: 'SIZE', align: 'right' },
+          { title: 'INDEXES', align: 'right' },
+          { title: 'LIVE', align: 'right' },
+          { title: 'DEAD', align: 'right' },
+          { title: 'VACUUMS', align: 'right' },
+          { title: 'AUTOVACUUMS', align: 'right' },
+          { title: 'SEQ SCANS', align: 'right' },
+          { title: 'IDX SCANS', align: 'right' },
+        ],
+        rows: h.points.map((p) => [
+          p.day,
+          p.sizeBytes === null ? '-' : bytes(p.sizeBytes),
+          p.indexBytes === null ? '-' : bytes(p.indexBytes),
+          known(p.liveRows),
+          known(p.deadRows),
+          known(p.vacuums),
+          known(p.autovacuums),
+          known(p.sequentialScans),
+          known(p.indexScans),
+        ]),
+        empty: 'No days.',
+      },
     ],
   }),
   showCommand({

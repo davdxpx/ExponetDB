@@ -669,6 +669,8 @@ describe('Wave 8 completion: the parity additions', () => {
     expect(MCP_TOOL_LIST.find((t) => t.name === 'target_health')?.output).toBe(TargetHealthSchema)
     expect(names(TargetHealthSchema).has('capacity')).toBe(false)
     expect(names(TargetHealthViewSchema).has('capacity')).toBe(true)
+    expect(names(TargetHealthSchema).has('missing')).toBe(false)
+    expect(names(TargetHealthViewSchema).has('missing')).toBe(true)
     expect(inputNames('schema_search')).toEqual(['cursor', 'kinds', 'limit', 'q', 'target'])
     expect(inputNames('audit_search')).not.toContain('identity')
     expect(Object.keys(route('searchAuditEvents')?.query?.shape ?? {})).toContain('identity')

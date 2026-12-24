@@ -40,7 +40,7 @@ describe('the access lists', () => {
     const world = new AccessWorld()
     world.failures.set('GET /api/v1/service-accounts', BOOM)
     mountAccess('/access/service-accounts', world)
-    expect(await screen.findByText(/Could not read Service account list/)).toBeInTheDocument()
+    expect(await screen.findByText(/Could not read service account list/)).toBeInTheDocument()
     expect(screen.queryByText(en['access.services.empty.title'])).toBeNull()
   })
 
@@ -79,7 +79,7 @@ describe('the access lists', () => {
     })
     await waitFor(() =>
       expect(
-        screen.getByText('Showing an earlier read of Service account list'),
+        screen.getByText('Showing an earlier read of service account list'),
       ).toBeInTheDocument(),
     )
     expect(screen.getByRole('button', { name: 'Refresh' })).toBeInTheDocument()

@@ -135,6 +135,14 @@ describe('the catalog chunks', () => {
     }
   })
 
+  it('load the words of the Backups page of a target with that page only', () => {
+    const target = '/t/demo/app/staging'
+    expect(chunksForPath(`${target}/backups`)).toContain('backups')
+    for (const path of [target, `${target}/performance`, '/backups', '/t/backups/app/staging']) {
+      expect(chunksForPath(path), path).not.toContain('backups')
+    }
+  })
+
   it('choose the same chunks whatever the case of the address (REV-WEB-CATALOG-SPLIT F-1)', () => {
     const mixed = (path: string) =>
       path.replace(/[a-z]/g, (c, i: number) => (i % 2 === 0 ? c.toUpperCase() : c))
@@ -151,6 +159,17 @@ describe('the catalog chunks', () => {
         chunksForPath(catalogPathOf(['__root__', routeId], mixed(route.samplePath))),
         `${route.id} as ${routeId}`,
       ).toEqual(expected)
+    }
+  })
+
+  it('load the words of the overview and the history with the pages that can show them', () => {
+    const target = '/t/shop/app/staging'
+    // The schema browser, the data and the SQL editor share the overview's page module.
+    const own = ['', '/', '/activity', '/Activity', '/schema', '/schema/tables', '/data', '/sql']
+    for (const page of own) expect(chunksForPath(`${target}${page}`), page).toContain('overview')
+    const others = ['/migrations', '/connections', '/backups', '/performance', '/activity/more']
+    for (const path of [...others.map((page) => `${target}${page}`), '/p/shop/app', '/changes']) {
+      expect(chunksForPath(path), path).not.toContain('overview')
     }
   })
 

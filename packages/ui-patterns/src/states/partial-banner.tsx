@@ -4,6 +4,7 @@ import type { ReactNode } from 'react'
 import { sourcePhrase } from '../badges/source-label.tsx'
 import type { ReadSource } from '../readable.ts'
 import type { NowInput } from './format.ts'
+import { inSentence } from './in-sentence.ts'
 import { keyedStrings } from './keyed.ts'
 import { ObservedTime } from './observed-time.tsx'
 
@@ -35,7 +36,7 @@ export function PartialBanner({
   const items = keyedStrings(missing)
   return (
     <Alert variant="warning" data-state="partial" className={className}>
-      <AlertTitle>{`Showing part of ${what}`}</AlertTitle>
+      <AlertTitle>{`Showing part of ${inSentence(what)}`}</AlertTitle>
       <AlertDescription>
         <p>
           {`Source: ${sourcePhrase(source)}. Observed `}

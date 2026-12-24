@@ -51,7 +51,7 @@ grouped by owning package; each package owns its tables and migrations
 | policy | `policy_settings` (scoped configuration), `maintenance_windows` |
 | operations | `plans`, `plan_bodies` (canonical JSON, compressed), `operations`, `operation_events`, `operation_locks`, `approvals`, `break_glass_grants`, `idempotency_keys`, `jobs`, `job_events` |
 | migrations | `migration_bundles` (content-addressed bytes), `migration_bundle_revisions` (verify revisions), `ledger_mirror`, `verification_mirror`, `evidence_records`, `legacy_import_reports`, `schema_documents` (canonical documents by fingerprint) |
-| diagnostics | `health_samples` (partitioned by day), `statement_stats_samples` (partitioned), `findings`, `target_status` (latest state per target) |
+| diagnostics | `health_samples` (partitioned by day), `statement_stats_samples` (partitioned), `activity_samples` (partitioned by day), `storage_samples` and `relation_daily` (partitioned by month), `findings`, `target_status` (latest state per target) |
 | nodes | `node_heartbeats_latest`, `node_state_transitions`, `node_capability_reports`, `agent_ca` (CA certificate chain, wrapped keys) |
 | backups | `backup_repositories`, `backup_policies`, `backups`, `backup_verifications`, `restores`, `restore_drills` |
 | audit | `audit_events` (append-only, hash chain), `audit_chain_checkpoints` |
@@ -786,6 +786,19 @@ unattested and an attestation is never taken back (`EXB01`). The other
 declared facts stay fixed. Tests: `packages/backups/test/backups.int.test.ts`
 (the guard as `exdb_worker`), `apps/server/test/http-backups.int.test.ts`
 (plan, approval, step-up, worker, audit).
+
+**[DECIDED]** (2026-12-23; bundle
+`01MAJ3TYD9GFZKNSK19TWDBXCJ_backup-repository-checks`, additive, transactional,
+not frozen) The checks a person makes by hand
+([ADR-0036 §2 and §5](../01-architecture/adr/0036-backup-repositories-and-providers.md)):
+`backups.repository_checks`, one row for each `backup.repository.record_check`
+operation with the subject (`deletion_lock`, `encryption_subkeys`), the
+outcome, what was seen, the time of the check, who recorded it and when.
+Append-only; `exdb_worker` inserts, `exdb_serve` reads. A guard takes a row
+only from its own unfinished operation, for a repository that is not retired
+and with a time that has passed (`EXB01`). The newest `checked_at` of a
+subject counts. Tests: `packages/backups/test/backups.int.test.ts`,
+`apps/server/test/http-backups.int.test.ts`.
 
 **[DECIDED]** (2026-12-05, maturation STB-02; bundle
 `01M93WHEXTQ6JKYEVVJ236EH20_operation-expired-lease-cancel`, depending on

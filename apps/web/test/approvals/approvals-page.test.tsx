@@ -201,7 +201,7 @@ describe('the approvals queue', () => {
     })
     await waitFor(() =>
       expect(document.querySelector('[data-state="stale"]')?.textContent).toMatch(
-        /Showing an earlier read of Approvals queue.*Observed/,
+        /Showing an earlier read of approvals queue.*Observed/,
       ),
     )
     expect(screen.getByRole('button', { name: 'Refresh' })).toBeInTheDocument()

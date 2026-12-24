@@ -39,6 +39,11 @@ export type BackupConflictReason =
   | 'backup_before_timeline_change'
   | 'repository_engine_below_floor'
   | 'repository_unencrypted'
+  | 'check_not_applicable'
+  | 'check_in_future'
+  | 'check_before_advisory'
+  | 'check_before_adoption'
+  | 'repository_engine_unknown'
 
 /** The refusal of a time no copy can be proven to reach, with the times that can be. */
 export function outsideWindow(window: { from: string; to: string } | null): BackupError {

@@ -114,6 +114,7 @@ import {
   BackupPolicyBodySchema,
   BackupPolicyViewSchema,
   BackupRepositoryAdoptRequestSchema,
+  BackupRepositoryCheckRequestSchema,
   BackupRepositoryListSchema,
   BackupRepositoryOfflineKeyAttestRequestSchema,
   BackupRepositoryOwnershipRequestSchema,
@@ -224,6 +225,8 @@ import {
   TargetStateChangeRequestSchema,
 } from './registry.ts'
 import {
+  ACTIVITY_HISTORY_RANGES,
+  ActivityHistorySchema,
   AdvisorRunRequestSchema,
   AdvisorRunSchema,
   AuditChainSchema,
@@ -255,6 +258,7 @@ import {
   MigrationStreamSchema,
   NodeSchema,
   NodeStatusSchema,
+  ObservationCostSchema,
   OperationReadSchema,
   OperationSchema,
   OperationStateSchema,
@@ -273,6 +277,7 @@ import {
   QueryStatsSchema,
   RawStatementQuerySchema,
   RawStatementSchema,
+  RoleLimitsSchema,
   SavedQueryCreateRequestSchema,
   SavedQueryDeletedSchema,
   SavedQueryListQuerySchema,
@@ -293,8 +298,11 @@ import {
   SqlClassificationRequestSchema,
   SqlClassificationSchema,
   STATEMENT_HISTORY_RANGES,
+  STORAGE_HISTORY_RANGES,
   StatementAdviceSchema,
   StatementHistorySchema,
+  StorageHistorySchema,
+  TableHistorySchema,
   TableStatsSchema,
   TargetHealthHistoryQuerySchema,
   TargetHealthHistorySchema,
@@ -307,6 +315,14 @@ import {
 /** Base path of the REST API, major version in the path (versioning.md). */
 export const REST_API_BASE_PATH = '/api/v1'
 export const REST_API_VERSION = 'v1'
+
+/** A name as PostgreSQL can hold it. */
+const RELATION_NAME = z
+  .string()
+  .min(1)
+  .max(63)
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: the pattern excludes NUL on purpose
+  .regex(/^[^\u0000]+$/)
 
 export type HttpMethod = 'get' | 'post' | 'put' | 'delete'
 
@@ -1089,6 +1105,67 @@ export const ROUTES = [
     }),
     response: { status: 200, schema: TableStatsSchema },
     errors: LIVE_TARGET_ERRORS,
+  },
+  {
+    operationId: 'getActivityHistory',
+    method: 'get',
+    path: '/targets/{target}/activity-history',
+    summary:
+      'Connections, lock waits and long transactions over time, and the connections per application (sampled, nothing is read from the target).',
+    action: 'session.list',
+    pathParams: targetParams,
+    query: z.strictObject({ range: z.enum(ACTIVITY_HISTORY_RANGES).optional() }),
+    response: { status: 200, schema: ActivityHistorySchema },
+    errors: ['TARGET_NOT_FOUND'],
+  },
+  {
+    operationId: 'getRoleLimits',
+    method: 'get',
+    path: '/targets/{target}/role-limits',
+    summary:
+      'The connection limit and the time limits of every role that can log in, what it used, and proposals with their evidence.',
+    action: 'pg_role.list',
+    pathParams: targetParams,
+    response: { status: 200, schema: RoleLimitsSchema },
+    errors: [...LIVE_TARGET_ERRORS, 'CAPABILITY_UNAVAILABLE'],
+  },
+  {
+    operationId: 'getObservationCost',
+    method: 'get',
+    path: '/targets/{target}/observation-cost',
+    summary:
+      "What ExponetDB's own reading costs the database: the time of every sampler, and what PostgreSQL counted for the observer role.",
+    action: 'query_stats.list',
+    pathParams: targetParams,
+    response: { status: 200, schema: ObservationCostSchema },
+    errors: LIVE_TARGET_ERRORS,
+  },
+  {
+    operationId: 'getStorageHistory',
+    method: 'get',
+    path: '/targets/{target}/storage-history',
+    summary:
+      'Growth of the database and its tables per day, vacuum runs, and the indexes nobody used (sampled, nothing is read from the target).',
+    action: 'table_stats.list',
+    pathParams: targetParams,
+    query: z.strictObject({ range: z.enum(STORAGE_HISTORY_RANGES).optional() }),
+    response: { status: 200, schema: StorageHistorySchema },
+    errors: ['TARGET_NOT_FOUND'],
+  },
+  {
+    operationId: 'getTableHistory',
+    method: 'get',
+    path: '/targets/{target}/storage-history/table',
+    summary: 'One table and its indexes day by day: size, rows, scans and vacuum runs (sampled).',
+    action: 'table_stats.list',
+    pathParams: targetParams,
+    query: z.strictObject({
+      schema: RELATION_NAME,
+      table: RELATION_NAME,
+      range: z.enum(STORAGE_HISTORY_RANGES).optional(),
+    }),
+    response: { status: 200, schema: TableHistorySchema },
+    errors: ['TARGET_NOT_FOUND', 'NOT_FOUND'],
   },
   {
     operationId: 'runAdvisors',
@@ -3286,6 +3363,18 @@ const BACKUP_ROUTES: readonly RouteContract[] = [
     action: 'backup.repository.attest_offline_key.plan',
     pathParams: repositoryParams,
     body: BackupRepositoryOfflineKeyAttestRequestSchema,
+    response: planned,
+    errors: BACKUP_PLAN_ERRORS,
+  },
+  {
+    operationId: 'planBackupRepositoryCheck',
+    method: 'post',
+    path: '/backup-repositories/{repositoryId}/checks',
+    summary:
+      'Plan the record of a check a person made by hand: the deletion lock or the encryption sub-keys, with when and what was seen (high, human, re-authentication; an approval on production).',
+    action: 'backup.repository.record_check.plan',
+    pathParams: repositoryParams,
+    body: BackupRepositoryCheckRequestSchema,
     response: planned,
     errors: BACKUP_PLAN_ERRORS,
   },

@@ -1,0 +1,19 @@
+schema: exponetdb.migration/v1
+id: 01MAJ3TYD9GFZKNSK19TWDBXCJ
+name: backup-repository-checks
+description: |
+  ADR-0036 §2 and §5: two facts about a backup repository are checked by a
+  person, on the host or at the provider, because ExponetDB reads no key and
+  runs no deletion experiment: the deletion lock and the encryption sub-keys.
+  Until now nothing could record them, so their warnings never ended. Each
+  record keeps who recorded it, when it was checked and what was seen.
+  Additive: one append-only table; the earlier bundles stay true.
+dependsOn:
+  - 01M969TV2ZSQF76DTK1NA6PF2X
+execution:
+  transactional: true
+compatibility:
+  declared: additive
+verification:
+  expectations: auto
+  runtimeChecks: verify.sql

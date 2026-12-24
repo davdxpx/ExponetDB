@@ -154,6 +154,8 @@ describe('Wave 4 registry contracts', () => {
       'backup.repository.attest_offline_key.plan',
       'backup.repository.ownership',
       'backup.repository.ownership.plan',
+      'backup.repository.record_check',
+      'backup.repository.record_check.plan',
       'backup.repository.retire',
       'backup.repository.retire.plan',
       'cluster.bootstrap_sql.get',

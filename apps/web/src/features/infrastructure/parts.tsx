@@ -90,7 +90,7 @@ export function InfraSection({
   readonly children: ReactNode
 }): ReactNode {
   return (
-    <PageSection id={id} aria-labelledby={`${id}-title`}>
+    <PageSection id={id} aria-labelledby={`${id}-title`} className="pt-2 last:pb-6">
       <PageSectionMeta>
         <PageSectionSummary>
           <PageSectionTitle id={`${id}-title`}>{title}</PageSectionTitle>

@@ -14,7 +14,7 @@ import type { Queryable } from './store.ts'
  *   leaves a default ACL away.
  * - Expressions are read in PostgreSQL's reduced form, without needless
  *   parentheses: an export parses them again, which nests them differently.
- * - The periodic partitions (`…_y2026m12`, `…_d20261205`) depend on the day,
+ * - The periodic partitions (`…_y2026m12`, `…_m202612`, `…_d20261205`) depend on the day,
  *   so their period and bounds are written as `<period>`: the shape of every
  *   partition is compared, their number is not. Of their grants only those are
  *   written that their parent does not have: a bundle's `GRANT … ON ALL TABLES`
@@ -198,7 +198,7 @@ const QUERIES: readonly string[] = [
       AND ${NOT_OF_EXTENSION('pg_type', 't.oid')}`,
 ]
 
-const PERIOD = /_(?:y\d{4}m\d{2}|d\d{8})(?!\d)/g
+const PERIOD = /_(?:y\d{4}m\d{2}|m\d{6}|d\d{8})(?!\d)/g
 const BOUNDS = /FOR VALUES FROM \('[^']*'\) TO \('[^']*'\)/g
 
 /** The facts of the connected database, sorted, each once. Needs a superuser and an empty search path. */
