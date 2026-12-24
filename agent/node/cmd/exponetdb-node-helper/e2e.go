@@ -50,19 +50,25 @@ func init() {
 // for the host scenarios (apps/server/test/host/): the file names
 // "<op> <point> crash" or "<op> <point> hold". A crash removes the file (so
 // it happens once) and kills the process with SIGKILL, as a host failure
-// would; a hold waits while the file says so, then goes on.
+// would; a hold waits while the file says so, then goes on. More lines are
+// further failures: a crash removes its line, and the next one is due.
 func fault(path, op, point string) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return
 	}
-	f := strings.Fields(string(data))
+	due, next, _ := strings.Cut(string(data), "\n")
+	f := strings.Fields(due)
 	if len(f) != 3 || f[0] != op || f[1] != point {
 		return
 	}
 	switch f[2] {
 	case "crash":
-		if os.Remove(path) == nil {
+		taken := os.Remove(path)
+		if taken == nil && strings.TrimSpace(next) != "" {
+			taken = os.WriteFile(path, []byte(next), 0o600)
+		}
+		if taken == nil {
 			_ = syscall.Kill(os.Getpid(), syscall.SIGKILL)
 			select {}
 		}

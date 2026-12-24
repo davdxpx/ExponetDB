@@ -326,7 +326,9 @@ directory belong to root and no one else can write them.
    that PostgreSQL never loaded. If a change of `pg_hba.conf` is cut off after 20 s,
    it gets 3 s more to put the previous file back and have PostgreSQL load it, so
    that the file and the rules in effect stay alike; if that fails too, the error
-   says so.
+   says so. The agent also puts the file back when the answer of its helper to the
+   write is lost. The statement lists each `restore` and `reload` that is proven, so
+   the outcome follows from it ([`control-plane.md` §9.6](./control-plane.md#96-verification-by-kind)).
    Whether the root helper has done its part does not matter, a begun effect step
    counts as begun. Then the agent tries once,
    for at most 5 s, to deliver the statement; if that fails, the next start
