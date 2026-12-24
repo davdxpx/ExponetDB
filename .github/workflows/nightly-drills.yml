@@ -53,6 +53,7 @@ jobs:
         drill:
           - connection
           - operators
+          - requests
           - restored-store
           - servers
           - worker
