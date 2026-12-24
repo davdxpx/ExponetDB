@@ -135,6 +135,14 @@ describe('the catalog chunks', () => {
     }
   })
 
+  it('load the words of the Backups page of a target with that page only', () => {
+    const target = '/t/demo/app/staging'
+    expect(chunksForPath(`${target}/backups`)).toContain('backups')
+    for (const path of [target, `${target}/performance`, '/backups', '/t/backups/app/staging']) {
+      expect(chunksForPath(path), path).not.toContain('backups')
+    }
+  })
+
   it('choose the same chunks whatever the case of the address (REV-WEB-CATALOG-SPLIT F-1)', () => {
     const mixed = (path: string) =>
       path.replace(/[a-z]/g, (c, i: number) => (i % 2 === 0 ? c.toUpperCase() : c))

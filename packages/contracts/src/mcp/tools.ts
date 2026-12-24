@@ -28,6 +28,7 @@ import {
   MigrationValidationSchema,
   PlanExplanationSchema,
 } from '../rest/agent.ts'
+import { BackupProtectionSchema, ProtectionReasonSchema } from '../rest/backups.ts'
 import {
   BundleIngestResultSchema,
   MIGRATION_REQUEST_LIMITS,
@@ -290,9 +291,29 @@ export const McpVerificationResultsSchema = z
  */
 const McpOperationApprovalSchema = OperationApprovalSchema.omit({ decisions: true })
 
-/** The catalog without the check that waits or runs: the served list is close to its size limit. */
+/** Protection reasons the served list does not name; the answer still carries them (an open list). */
+const UNNAMED_REASONS = new Set(['subkey_check_missing', 'subkeys_weak', 'lock_ineffective'])
+const PROTECTION_REASONS = (ProtectionReasonSchema.meta()?.['x-extensible-enum'] ??
+  []) as readonly string[]
+
+/**
+ * The catalog without the check that waits or runs, and with fewer reasons named: the served list
+ * is close to its size limit.
+ */
 const McpBackupCatalogSchema = BackupCatalogSchema.extend({
   backups: z.array(BackupSchema.omit({ latestCheck: true })),
+  protection: BackupProtectionSchema.extend({
+    reasons: z
+      .array(
+        ProtectionReasonSchema.meta({
+          'x-extensible-enum': PROTECTION_REASONS.filter((r) => !UNNAMED_REASONS.has(r)),
+        }),
+      )
+      .max(32)
+      .meta({ description: 'Empty only when protected.' }),
+  }).meta({
+    description: BackupCatalogSchema.shape.protection.description,
+  }),
 })
 
 const McpOperationSchema = OperationSchema.omit({ verifications: true })

@@ -629,6 +629,7 @@ const POSTS: readonly (readonly [RegExp, number, string, 'plan' | 'operation'])[
     'backup.repository.attest_offline_key',
     'plan',
   ],
+  [/\/backup-repositories\/[^/]+\/checks$/, 201, 'backup.repository.record_check', 'plan'],
   [/\/backup-policy$/, 201, 'backup.policy.set', 'plan'],
   [/\/sessions\/\d+\/terminate$/, 201, 'connections.terminate', 'plan'],
   [/\/backups\/refresh$/, 202, 'backup.catalog.refresh', 'operation'],

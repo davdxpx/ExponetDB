@@ -50,6 +50,7 @@ import { settingsMessages } from './messages/settings.ts'
 import { sqlMessages } from './messages/sql.ts'
 import { sqlstateMessages } from './messages/sqlstate.ts'
 import { targetMessages } from './messages/target.ts'
+import { targetBackupsMessages } from './messages/target-backups.ts'
 import { targetOverviewMessages } from './messages/target-overview.ts'
 import { targetPageMessages } from './messages/target-pages.ts'
 import { timelineMessages } from './messages/timeline.ts'
@@ -82,6 +83,7 @@ export const CATALOG_PARTS = {
   connections: connectionsMessages,
   connectSheet: connectSheetMessages,
   wave9: wave9Messages,
+  targetBackups: targetBackupsMessages,
   performance: performanceMessages,
   infrastructure: infrastructureMessages,
   accessAdmin: accessAdminMessages,
@@ -134,6 +136,7 @@ export const en = {
   ...connectionsMessages,
   ...connectSheetMessages,
   ...wave9Messages,
+  ...targetBackupsMessages,
   ...performanceMessages,
   ...infrastructureMessages,
   ...accessAdminMessages,
