@@ -9,6 +9,7 @@ import {
   configRuns,
   excerptCause,
   fragmentHolds,
+  hbaLeftAsItWas,
   hbaLockOut,
   hbaRuleShows,
   helperRefusal,
@@ -23,6 +24,7 @@ import {
   rolesShow,
   scramVerifier,
   settingExpectations,
+  stepFollowed,
   tlsProofValid,
 } from '../src/index.ts'
 
@@ -649,6 +651,31 @@ describe('the reload proof of a configuration change (ADR-0025)', () => {
     expect(
       reloadProven(failed(['write_file:succeeded', 'reload:succeeded']), 'postgres.hba.apply@2'),
     ).toBe(false)
+  })
+
+  it('of access rules is the reload step after the written file, in a failed statement', () => {
+    const proves = (steps: string[]) => stepFollowed(failed(steps), 'write_file', 'reload')
+    expect(proves(['write_file:succeeded', 'check_rules:succeeded', 'reload:succeeded'])).toBe(true)
+    expect(proves(['write_file:running'])).toBe(false)
+    expect(proves(['write_file:succeeded', 'check_rules:succeeded'])).toBe(false)
+    expect(proves(['reload:succeeded', 'write_file:succeeded'])).toBe(false)
+    expect(stepFollowed(undefined, 'write_file', 'reload')).toBe(false)
+    expect(stepFollowed({ end: 'expired', jobId: 'j' }, 'write_file', 'reload')).toBe(false)
+  })
+
+  it('knows when access rules were not written, or were put back', () => {
+    const refused = (helperCode: string) =>
+      hbaLeftAsItWas({ ...failed(['check:succeeded', 'write_file:running']), helperCode })
+    expect(refused('precondition_failed')).toBe(true)
+    expect(refused('failed')).toBe(false)
+    expect(refused('outcome_unknown')).toBe(false)
+    expect(refused('replayed')).toBe(false)
+    const left = (steps: string[]) => hbaLeftAsItWas(failed(steps))
+    expect(left(['write_file:succeeded', 'restore:succeeded'])).toBe(true)
+    expect(left(['write_file:succeeded', 'reload:succeeded', 'restore:succeeded'])).toBe(false)
+    expect(left(['write_file:succeeded'])).toBe(false)
+    expect(left(['write_file:running'])).toBe(false)
+    expect(hbaLeftAsItWas(undefined)).toBe(false)
   })
 
   it('lets a recovered statement verify a change the host shows as loaded', () => {
