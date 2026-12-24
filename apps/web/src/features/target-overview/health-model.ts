@@ -91,6 +91,8 @@ const KNOWN_CONDITIONS: ReadonlySet<string> = new Set([
  */
 export type ConditionDetail =
   | { readonly kind: 'slots'; readonly used: number; readonly usable: number }
+  /** The same two numbers for the database's own connection limit, not the server's slots. */
+  | { readonly kind: 'databaseSlots'; readonly used: number; readonly usable: number }
   | { readonly kind: 'oldest'; readonly seconds: number }
   | { readonly kind: 'xidAge'; readonly age: number }
 
@@ -103,7 +105,10 @@ export function conditionDetails(condition: HealthCondition): readonly Condition
   const details: ConditionDetail[] = []
   const used = finite(condition, 'clientBackends')
   const usable = finite(condition, 'usableSlots')
-  if (used !== undefined && usable !== undefined) details.push({ kind: 'slots', used, usable })
+  if (used !== undefined && usable !== undefined) {
+    const kind = ofDatabaseLimit(condition) ? 'databaseSlots' : 'slots'
+    details.push({ kind, used, usable })
+  }
   const oldest = finite(condition, 'oldestSeconds')
   if (oldest !== undefined) details.push({ kind: 'oldest', seconds: oldest })
   const age = finite(condition, 'xidAge')
@@ -111,9 +116,14 @@ export function conditionDetails(condition: HealthCondition): readonly Condition
   return details
 }
 
-export function conditionKey(condition: string): MessageKey | undefined {
-  return isKnownCondition(condition)
-    ? (`overview.health.condition.${condition}` as MessageKey)
+/** Its numbers are the database's own connection limit, not the slots of the server. */
+const ofDatabaseLimit = (condition: HealthCondition): boolean =>
+  condition.values?.['databaseLimit'] === true
+
+export function conditionKey(condition: HealthCondition): MessageKey | undefined {
+  if (ofDatabaseLimit(condition)) return 'overview.health.condition.databaseLimit'
+  return isKnownCondition(condition.condition)
+    ? (`overview.health.condition.${condition.condition}` as MessageKey)
     : undefined
 }
 
@@ -159,13 +169,15 @@ export function incidentGroups(health: TargetHealth): readonly IncidentGroup[] {
  * What is wrong in a sample, worst first and each cause once: the server names a condition per
  * endpoint. Another database behind the address comes first, for it explains the others.
  */
-export function seriousConditions(health: TargetHealth): readonly string[] {
+export function seriousConditions(health: TargetHealth): readonly HealthCondition[] {
   const rank = (condition: HealthCondition) =>
     condition.condition === 'identity_mismatch' ? -1 : SEVERITY_ORDER[condition.severity]
   const serious = health.conditions
     .filter((condition) => condition.severity !== 'info')
     .sort((a, b) => rank(a) - rank(b))
-  return [...new Set(serious.map((condition) => condition.condition))]
+  return serious.filter(
+    (one, index) => serious.findIndex((other) => other.condition === one.condition) === index,
+  )
 }
 
 function verdictOf(

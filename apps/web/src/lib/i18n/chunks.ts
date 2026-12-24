@@ -21,6 +21,7 @@ export const CHUNK_NAMES = [
   'break-glass',
   'performance',
   'backups',
+  'infrastructure',
 ] as const
 export type ChunkName = (typeof CHUNK_NAMES)[number]
 
@@ -37,7 +38,7 @@ export const CHUNK_PARTS: Readonly<Record<ChunkName, readonly string[]>> = {
     'fleet',
     'fleetAnswer',
     'search',
-    'infrastructure',
+    'infrastructureShared',
     'refusals',
     'target',
     'targetPages',
@@ -89,6 +90,8 @@ export const CHUNK_PARTS: Readonly<Record<ChunkName, readonly string[]>> = {
   performance: ['performance'],
   // The Backups page of a target; what other pages also say about backups is in `ops`.
   backups: ['targetBackups', 'repositoryLifecycle'],
+  // The pages of servers, clusters, nodes and certificates; what others show too is in `app`.
+  infrastructure: ['infrastructure'],
 }
 
 type ChunkModule = { readonly messages: Readonly<Record<string, string>> }
@@ -105,6 +108,7 @@ export const CHUNK_LOADERS: Readonly<Record<ChunkName, () => Promise<ChunkModule
   'break-glass': () => import('./chunks/catalog-break-glass.ts'),
   performance: () => import('./chunks/catalog-performance.ts'),
   backups: () => import('./chunks/catalog-backups.ts'),
+  infrastructure: () => import('./chunks/catalog-infrastructure.ts'),
 }
 
 /** The pages that work without a session: no shell, only the sign-in and enrollment words. */
@@ -167,6 +171,7 @@ export function chunksForPath(pathname: string): readonly ChunkName[] {
   }
   if (PERFORMANCE.test(path)) chunks.add('performance')
   if (BACKUPS.test(path)) chunks.add('backups')
+  if (under(path, '/infrastructure')) chunks.add('infrastructure')
   return [...chunks]
 }
 

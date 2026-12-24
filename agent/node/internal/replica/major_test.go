@@ -3,9 +3,13 @@ package replica
 import (
 	"context"
 	"errors"
+	"math/rand"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -258,4 +262,211 @@ func TestDamagedPhaseIsRefused(t *testing.T) {
 			t.Errorf("%q was accepted", damaged)
 		}
 	}
+}
+
+// orders are the steps of a copy that can still be on their way when it is removed.
+func orders(u *Major, epoch int64) map[string]func(context.Context) error {
+	old, up := u.OldCopy(), Upstream{Host: "127.0.0.1", Port: 5432, User: "exponetdb_replica", ApplicationName: "exponetdb_x", Slot: "exponetdb_x", SSLMode: "disable"}
+	return map[string]func(context.Context) error{
+		"Place":         func(ctx context.Context) error { return u.PlaceCopy(ctx, Source{}, up) },
+		"DiscardCopies": func(ctx context.Context) error { return old.DiscardCopies(ctx, epoch) },
+		"Follow":        func(ctx context.Context) error { return old.Follow(ctx, epoch, up, Promotion{Timeline: 1}) },
+		"Hold":          func(ctx context.Context) error { _, err := old.Hold(ctx, epoch); return err },
+		"DropSlot":      func(ctx context.Context) error { return old.DropSlot(ctx, epoch, up.Slot) },
+		"Promote": func(ctx context.Context) error {
+			_, err := old.Promote(ctx, epoch, Position{Timeline: 1}, NoFollower)
+			return err
+		},
+	}
+}
+
+func files(t *testing.T, u *Major) []string {
+	entries, err := os.ReadDir(filepath.Dir(u.New.EpochFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, e := range entries {
+		if e.Name() != "epoch.lock" && e.Name() != "epoch"+copiesSuffix {
+			out = append(out, e.Name())
+		}
+	}
+	return out
+}
+
+// An order can arrive after its copy was removed. It does nothing and leaves
+// nothing: nobody would remove it again.
+func TestLateOrdersForARemovedCopy(t *testing.T) {
+	for name := range orders(fakeMajor(t), 3) {
+		u, ctx := fakeMajor(t), context.Background()
+		if err := os.Mkdir(u.work(), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := u.OldCopy().enter(3, actionPromote); err != nil {
+			t.Fatal(err)
+		}
+		if err := u.Discard(ctx, 3); err != nil {
+			t.Fatal(err)
+		}
+		// A late base backup makes the directory again, and is no step that could be refused.
+		if err := os.Mkdir(u.work(), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := orders(u, 3)[name](ctx); !errors.Is(err, ErrNoCopy) {
+			t.Errorf("a late %s: %v", name, err)
+		}
+		if err := os.Remove(u.work()); err != nil {
+			t.Fatal(err)
+		}
+		if left := files(t, u); len(left) != 0 {
+			t.Errorf("a late %s left %v", name, left)
+		}
+	}
+}
+
+// The order was already waiting for the copy when the copy was removed.
+func TestAnOrderThatWaitedForARemovedCopy(t *testing.T) {
+	for name := range orders(fakeMajor(t), 3) {
+		u := fakeMajor(t)
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		if err := os.Mkdir(u.work(), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		unlock, err := u.OldCopy().lock(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ended := make(chan error, 1)
+		go func() { ended <- orders(u, 3)[name](ctx) }()
+		time.Sleep(3 * pollEvery)
+		if err := errors.Join(u.New.close(copiesSuffix, u.Copy), os.Remove(u.work())); err != nil {
+			t.Fatal(err)
+		}
+		unlock()
+		if err := <-ended; !errors.Is(err, ErrNoCopy) {
+			t.Errorf("%s: %v", name, err)
+		}
+		if left := files(t, u); len(left) != 0 {
+			t.Errorf("%s left %v", name, left)
+		}
+	}
+}
+
+// The directories go first. A removal that ended there is repeated, and takes the records.
+func TestDiscardGoesOnAfterTheDirectories(t *testing.T) {
+	u, ctx := fakeMajor(t), context.Background()
+	old := u.OldCopy()
+	for _, f := range []string{old.EpochFile, old.EpochFile + slotsSuffix, old.lockPath(), u.New.EpochFile + "-major-2"} {
+		if err := os.WriteFile(f, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 2 {
+		if err := u.Discard(ctx, 3); err != nil {
+			t.Fatal(err)
+		}
+		if left := files(t, u); len(left) != 0 {
+			t.Fatalf("left %v", left)
+		}
+	}
+}
+
+// Nothing says so but Discard itself when the new instance has not begun yet.
+func TestALatePrepareForARemovedCopy(t *testing.T) {
+	u, ctx := fakeMajor(t), context.Background()
+	limits := Limits{"max_connections": 30, "max_locks_per_transaction": 64, "max_prepared_transactions": 0, "max_wal_senders": 5, "max_worker_processes": 8}
+	if err := u.Discard(ctx, 3); err != nil {
+		t.Fatal(err)
+	}
+	for copied, late := range map[int64]bool{1: true, 2: true, 3: false} {
+		again := *u
+		again.Copy = copied
+		if err := again.Prepare(ctx, limits); errors.Is(err, ErrSuperseded) != late {
+			t.Errorf("copy %d: %v", copied, err)
+		}
+		if there, err := isThere(again.work()); err != nil || late && there {
+			t.Errorf("copy %d: it is there again: %v", copied, err)
+		}
+	}
+}
+
+// Orders and removals of one copy meet at random: one at a time, and nothing stays.
+func TestOneStepAtATimeWhileACopyIsRemoved(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	u := fakeMajor(t)
+	for copied := range 20 {
+		u.Copy = int64(copied) + 1
+		if err := os.MkdirAll(u.work(), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		var inside atomic.Int32
+		var all sync.WaitGroup
+		for i := range 12 {
+			all.Go(func() {
+				time.Sleep(time.Duration(rand.Intn(5)) * time.Millisecond)
+				if i%4 == 0 {
+					if err := u.Discard(ctx, 30); err != nil {
+						t.Errorf("Discard: %v", err)
+					}
+					return
+				}
+				unlock, err := u.OldCopy().lock(ctx)
+				if errors.Is(err, ErrNoCopy) {
+					return
+				}
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				if inside.Add(1) != 1 {
+					t.Error("two steps at once")
+				}
+				time.Sleep(time.Millisecond)
+				inside.Add(-1)
+				unlock()
+			})
+		}
+		all.Wait()
+		if left := files(t, u); len(left) != 0 {
+			t.Fatalf("left %v", left)
+		}
+	}
+}
+
+// Whoever waited for a lock file that was removed takes the one that is there now.
+func TestTheLockIsTheFileAtThePath(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	m := fakeMajor(t).New
+	first, err := m.lock(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waited := make(chan func(), 1)
+	go func() {
+		unlock, err := m.lock(ctx)
+		if err != nil {
+			t.Error(err)
+			unlock = func() {}
+		}
+		waited <- unlock
+	}()
+	time.Sleep(3 * pollEvery)
+	if err := os.Remove(m.lockPath()); err != nil {
+		t.Fatal(err)
+	}
+	second, err := m.lock(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first()
+	select {
+	case <-waited:
+		t.Fatal("two hold the lock")
+	case <-time.After(5 * pollEvery):
+	}
+	second()
+	(<-waited)()
 }

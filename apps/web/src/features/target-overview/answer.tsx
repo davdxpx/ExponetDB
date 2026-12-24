@@ -164,9 +164,13 @@ function Causes({ health }: { readonly health: TargetHealth }): ReactNode {
       {causes.slice(0, SHOWN_CAUSES).map((condition) => {
         const key = conditionKey(condition)
         return (
-          <li key={condition}>
+          <li key={condition.condition}>
             {key === undefined ? (
-              <UntrustedName name={condition} mono label={t('overview.health.conditions')} />
+              <UntrustedName
+                name={condition.condition}
+                mono
+                label={t('overview.health.conditions')}
+              />
             ) : (
               t(key)
             )}

@@ -162,23 +162,79 @@ func (m *Member) enterOn(epoch int64, a action, timeline int64) error {
 
 // lock lets one step run at a time on a member, across processes: the lock file
 // lies beside the epoch file. It waits no longer than the context.
+//
+// The files of a copy end with it (Major.Discard). An order that arrives later
+// does nothing and leaves nothing: neither a lock file nor, because it ends here, a
+// record. The second look is for a copy that was removed while the order waited.
 func (m *Member) lock(ctx context.Context) (func(), error) {
-	f, err := os.OpenFile(m.EpochFile+".lock", os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0o600)
+	if gone, err := m.gone(); err != nil {
+		return nil, err
+	} else if gone {
+		return nil, ErrNoCopy
+	}
+	unlock, err := m.lockFile(ctx)
 	if err != nil {
 		return nil, err
 	}
+	gone, err := m.gone()
+	if err == nil && !gone {
+		return unlock, nil
+	}
+	defer unlock()
+	if err != nil {
+		return nil, err
+	}
+	if err := os.Remove(m.lockPath()); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	return nil, ErrNoCopy
+}
+
+func (m *Member) gone() (bool, error) {
+	if m.removed == nil {
+		return false, nil
+	}
+	return m.removed()
+}
+
+func (m *Member) lockPath() string { return m.EpochFile + ".lock" }
+
+// lockFile holds the file that is at the path: whoever waited can get the lock of
+// one that was removed meanwhile, and the next order would not see it.
+func (m *Member) lockFile(ctx context.Context) (func(), error) {
 	for {
-		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
-		if err == nil {
-			return func() { _ = f.Close() }, nil
+		f, err := os.OpenFile(m.lockPath(), os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0o600)
+		if err != nil {
+			return nil, err
 		}
-		if !errors.Is(err, syscall.EWOULDBLOCK) {
+		if err := waitForLock(ctx, f); err != nil {
 			_ = f.Close()
 			return nil, err
 		}
-		if err := pause(ctx); err != nil {
+		held, err := f.Stat()
+		if err != nil {
 			_ = f.Close()
-			return nil, fmt.Errorf("replica: another step still runs here: %w", err)
+			return nil, err
+		}
+		there, err := os.Lstat(m.lockPath())
+		if err == nil && os.SameFile(held, there) {
+			return func() { _ = f.Close() }, nil
+		}
+		_ = f.Close()
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+	}
+}
+
+func waitForLock(ctx context.Context, f *os.File) error {
+	for {
+		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if !errors.Is(err, syscall.EWOULDBLOCK) {
+			return err
+		}
+		if err := pause(ctx); err != nil {
+			return fmt.Errorf("replica: another step still runs here: %w", err)
 		}
 	}
 }

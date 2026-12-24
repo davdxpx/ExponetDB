@@ -50,6 +50,9 @@ The production column is marked with the production chip. An environment's `evid
 the column order reads as a promotion path. Production needs the same checksum applied and verified on its evidence environment. The cell of a bundle
 that fails this on the evidence environment shows it before a plan for production is made.
 
+"Checked by baseline" is an applied bundle whose check ran with the baseline that covers it; it is not evidence for production. "Discarded" replaces
+"Not applied" only: a discarded bundle that was applied, failed or reverted on an environment keeps that state there.
+
 ## Truthful states
 
 <Demo id="ui-data/migration-timeline/failed" />
@@ -62,7 +65,7 @@ the evidence) on focus or hover. The details are also available to a screen read
 ## Accessibility
 
 - A table with a caption, column headers for the environments and row headers for the bundles.
-- The markers are not color alone. The legend lists the eight states and their meaning.
+- The markers are not color alone. The legend lists the ten states and their meaning.
 - Names (bundle slugs, environment names) are untrusted text.
 
 ## Copy

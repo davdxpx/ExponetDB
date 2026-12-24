@@ -21,10 +21,12 @@ export const MIGRATION_MARKER_STATES = [
   'not_applied',
   'pending',
   'applied',
+  'covered',
   'verified',
   'failed',
   'drifted',
   'reverted',
+  'discarded',
   'unknown',
 ] as const
 
@@ -33,7 +35,8 @@ export type MigrationMarkerState = (typeof MIGRATION_MARKER_STATES)[number]
 /**
  * The marker for a state string of the migration stream (`MigrationStreamState`). The contract's
  * enum is open: a state this build does not know becomes `unknown`, never a guess. `divergent`
- * (the target's ledger differs from the mirror) is shown as `drifted`.
+ * (the target's ledger differs from the mirror) is shown as `drifted`. `covered` and `discarded`
+ * are not states of the enum: the caller reads them from the additive fields beside it.
  */
 export function markerStateFromStream(state: string): MigrationMarkerState {
   switch (state) {
@@ -43,6 +46,8 @@ export function markerStateFromStream(state: string): MigrationMarkerState {
     case 'failed':
     case 'reverted':
     case 'pending':
+    case 'covered':
+    case 'discarded':
       return state
     case 'divergent':
     case 'drifted':
