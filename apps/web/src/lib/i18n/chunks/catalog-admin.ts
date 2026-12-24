@@ -3,7 +3,6 @@ import { accessAdminMessages } from '../messages/access-admin.ts'
 import { accessDetailMessages } from '../messages/access-detail.ts'
 import { accessLifecycleMessages } from '../messages/access-lifecycle.ts'
 import { auditMessages } from '../messages/audit.ts'
-import { projectRolesMessages } from '../messages/project-roles.ts'
 import { resourceFormMessages } from '../messages/resource-forms.ts'
 import { settingsMessages } from '../messages/settings.ts'
 
@@ -13,7 +12,6 @@ export const messages = {
   ...accessAdminMessages,
   ...accessDetailMessages,
   ...accessLifecycleMessages,
-  ...projectRolesMessages,
   ...settingsMessages,
   ...resourceFormMessages,
   ...auditMessages,

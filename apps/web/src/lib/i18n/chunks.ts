@@ -18,6 +18,7 @@ export const CHUNK_NAMES = [
   'overview',
   'ops',
   'admin',
+  'project-roles',
   'break-glass',
   'performance',
 ] as const
@@ -77,11 +78,12 @@ export const CHUNK_PARTS: Readonly<Record<ChunkName, readonly string[]>> = {
     'accessAdmin',
     'accessDetail',
     'accessLifecycle',
-    'projectRoles',
     'settings',
     'resourceForms',
     'audit',
   ],
+  // The roles in one product or project: its own page only.
+  'project-roles': ['projectRoles'],
   // The slot for the break-glass copy: its workstream adds its messages part here.
   'break-glass': ['breakGlass'],
   // The Performance pages of a target: statements, tables and indexes, one statement's history.
@@ -99,6 +101,7 @@ export const CHUNK_LOADERS: Readonly<Record<ChunkName, () => Promise<ChunkModule
   overview: () => import('./chunks/catalog-overview.ts'),
   ops: () => import('./chunks/catalog-ops.ts'),
   admin: () => import('./chunks/catalog-admin.ts'),
+  'project-roles': () => import('./chunks/catalog-project-roles.ts'),
   'break-glass': () => import('./chunks/catalog-break-glass.ts'),
   performance: () => import('./chunks/catalog-performance.ts'),
 }
@@ -159,6 +162,7 @@ export function chunksForPath(pathname: string): readonly ChunkName[] {
     chunks.add('break-glass')
   }
   if (PERFORMANCE.test(path)) chunks.add('performance')
+  if (under(path, '/access/project-roles')) chunks.add('project-roles')
   return [...chunks]
 }
 

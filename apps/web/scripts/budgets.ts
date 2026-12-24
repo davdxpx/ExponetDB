@@ -69,6 +69,8 @@ export const BUDGETS: Budgets = {
     // history of one statement and other new copy took that chunk past its ceiling.
     'catalog-performance': 3_000,
     'catalog-admin': 20_000, // access, settings, audit: 17.0 kB
+    // The roles in one product or project, 1.2 kB. Part of `catalog-admin` until 2026-12-24.
+    'catalog-project-roles': 2_000,
     // The break-glass pages: grants, activation, review, the inbox (BG-UI's page-only copy,
     // `breakGlass`): 4.2 kB on 2026-12-06. Its banner copy is in `catalog-app`.
     'catalog-break-glass': 5_000,
