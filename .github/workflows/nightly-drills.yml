@@ -134,10 +134,7 @@ jobs:
 
       - name: PostgreSQL 17 from PGDG and pgBackRest
         run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q postgresql-common
-          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
-          sudo apt-get install -y -q postgresql-17 pgbackrest
+          sudo bash ../../tooling/ci/download.sh "90 300" bash ../../tooling/ci/install-postgresql.sh postgresql-17 pgbackrest
           pgbackrest version
 
       - name: Backup storage
@@ -170,11 +167,7 @@ jobs:
           cache: false
 
       - name: PostgreSQL 17 from PGDG
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q postgresql-common
-          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
-          sudo apt-get install -y -q postgresql-17
+        run: sudo bash tooling/ci/download.sh "90 300" bash tooling/ci/install-postgresql.sh postgresql-17
 
       - name: Disposable cluster
         run: |

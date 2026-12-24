@@ -125,10 +125,13 @@ runners (unchanged), plus:
   alone took 11 to 13 minutes, but the median over the day was 19, because
   jobs waited for a runner, up to 27 minutes. A short suite therefore shares
   a runner with others, and only what decides the end of a run is split.
-- **Downloads**: installs in `ci.yml` go through `tooling/ci/download.sh`: a
-  short time limit, and one more try after a try ran out of time (a slow
-  mirror); a command that fails is not repeated, and a test never is. Actions,
-  tools and test servers have a step limit of five minutes.
+- **Downloads**: installs in `ci.yml`, and every workflow step that installs
+  Ubuntu packages on the runner, go through `tooling/ci/download.sh`: a short time limit, and one
+  more try after a try ran out of time (a slow mirror); a command that fails is
+  not repeated, and a test never is. The second try asks the first mirror in the
+  runner's list last: when that one takes no connection, `apt` stands still
+  instead of going on with the next. Actions, tools and test servers have a step
+  limit of five minutes.
 - **Container images** are fetched by `tooling/ci/pull-images.sh` before
   anything uses them: up to four tries with pauses, 200 seconds at most, by
   digest. A registry that is away for a moment turns no run red; one that stays
