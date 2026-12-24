@@ -151,6 +151,7 @@ export function chunksForPath(pathname: string): readonly ChunkName[] {
   ) {
     chunks.add('admin')
   }
+  if (under(path, '/access/project-roles')) chunks.add('project-roles')
   if (
     anyUnder(path, [
       '/settings/break-glass',
@@ -162,7 +163,6 @@ export function chunksForPath(pathname: string): readonly ChunkName[] {
     chunks.add('break-glass')
   }
   if (PERFORMANCE.test(path)) chunks.add('performance')
-  if (under(path, '/access/project-roles')) chunks.add('project-roles')
   return [...chunks]
 }
 
