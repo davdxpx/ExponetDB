@@ -104,6 +104,7 @@ Code or a migration comes in under a known name.
 | A package comes from elsewhere or with other content | only exact registry versions with their hash | `tooling/test/supply-chain.test.ts` "are versions of the npm registry with their hash" |
 | A script installs past the lockfile or runs a download unseen | refused in review by this test | `tooling/test/supply-chain.test.ts` "come from the lockfile or are one exact content" |
 | The manifest of an agent release is changed after it was signed, or signed by another key | the signature check refuses it | `agent/node/internal/agentrelease/agentrelease_test.go` "TestGoldenAgentRelease" |
+| A release tag is set on a commit beside `main`, or moved after the build | the package is neither signed nor attached | `tooling/test/release-agent-package.test.ts` "refuses a commit that is not on main, and a tag that moved, before any write" |
 | A migration names a dependency that does not exist | refused | `packages/migrations/test/graph.test.ts` "refuses a missing dependency" |
 | Other content arrives under the id of an applied migration | refused | `packages/migrations-engine/test/ledger-integrity.int.test.ts` "refuses other bytes under an applied id although the mirror does not hold its row yet" |
 | A dependency was exchanged in the target's ledger | plans stop and name the row | `packages/migrations-engine/test/failures.int.test.ts` "E22: a dependency whose ledger checksum changed blocks plans with the row named" |

@@ -484,7 +484,7 @@ and attaches it.
   the commit of `main` whose workflow ran.
 
 **The node agent's package [DECIDED]** (2026-12-22). Every published
-`node-agent` release carries these files, built from its tag:
+`node-agent` release on `main` carries these files, built from its commit:
 
 | File | Content |
 |---|---|
@@ -503,7 +503,13 @@ and attaches it.
   tag never moves, so one that cannot be built would keep every later run red.
   The way out for a broken release is the next one. Releases up to 0.8.0 were
   published before the package existed.
-- **Separation.** `agent-package` runs the tag's code with read access only.
+- **Only from `main`.** **[DECIDED]** (2026-12-24) A release whose tag names a
+  commit that is not part of `main` is reported and ignored: it gets no package,
+  and the newest release on `main` still gets its own. `agent-package` checks
+  out that commit, not the tag. Before `agent-sign` signs and before
+  `agent-attach` attests or writes, each compares the manifest with that commit
+  and asks GitHub again that the tag names it and that it is part of `main`.
+- **Separation.** `agent-package` runs the release's code with read access only.
   `agent-sign` is the only job in the environment `agent-release` and sees the
   release key; it may only read and runs only `main`'s release tool, which signs
   the manifest after comparing it with the tag, its commit and the archives. It
@@ -524,7 +530,8 @@ and attaches it.
   ```sh
   gh attestation verify exponetdb-node-<version>-linux-amd64.tar.gz \
     --repo davdxpx/ExponetDB --predicate-type https://cyclonedx.org/bom \
-    --signer-workflow davdxpx/ExponetDB/.github/workflows/release.yml
+    --signer-workflow davdxpx/ExponetDB/.github/workflows/release.yml \
+    --source-ref refs/heads/main
   ```
 
   It names the two archives, not the small files next to them. The commit is
