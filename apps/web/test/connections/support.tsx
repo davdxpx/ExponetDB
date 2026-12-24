@@ -66,13 +66,23 @@ export function sessionList(
   }
 }
 
+/**
+ * The answer of the server for these waits. A blocking pid 0 stands for a prepared transaction,
+ * which the server names in `preparedTransactionWaits` and never among the processes.
+ */
 export function lockGraph(waits: LockGraph['waits'], over: Partial<LockGraph> = {}): LockGraph {
+  const prepared = waits.filter((w) => w.blockingPids.includes(0))
   return {
     targetId: 'tgt_00000000000000000000000001',
     source: 'live',
     observedAt: NOW_ISO(),
     truncated: false,
-    waits,
+    waits: waits
+      .map((w) => ({ ...w, blockingPids: w.blockingPids.filter((pid) => pid !== 0) }))
+      .filter((w) => w.blockingPids.length > 0),
+    ...(prepared.length === 0
+      ? {}
+      : { preparedTransactionWaits: prepared.map(({ blockingPids: _, ...w }) => w) }),
     ...over,
   }
 }

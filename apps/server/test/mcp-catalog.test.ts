@@ -103,26 +103,28 @@ const SHAPES: Record<string, { scopes: Scope[]; tiers: Tier[] }> = {
 // giveUp, migration_status at 5 names both ways out.
 // Re-pinned 2026-12-23 (a migration that was given up says so): migration_status at 6 carries
 // pending[].givenUp.
+// Re-pinned 2026-12-24: locks_list at toolVersion 4, waits behind a prepared transaction in a
+// field of their own; every list holds it.
 const PINNED: Record<string, { tools: number; digest: string }> = {
   'baseline, nonprod': {
     tools: 20,
-    digest: 'sha256:7a7534fe79c8aa9a045d1e7b70a544b6889653acac7e33b507931fc730dab518',
+    digest: 'sha256:25b82ac80e440e482c752b47ccd7dc5204d213207ba347bcd518546c408ea4df',
   },
   'every read, nonprod': {
     tools: 25,
-    digest: 'sha256:ee2bab342a3788e69857502c850e211ab2c50f39ab83331ac351141ee64ab898',
+    digest: 'sha256:eedb32087f8157d711e52943471eb6db0591f008c633534784ec18a7ba349bed',
   },
   'agent, nonprod': {
     tools: 32,
-    digest: 'sha256:417c821fcc4de1699f4ce5c38f912e1f80c0c5d0f7e17ebf04ff1188bc5971ab',
+    digest: 'sha256:b5e98305662f965c53c3c0a23d554db1452664c2d6e9d027db639135c8b845d0',
   },
   'agent, both tiers': {
     tools: 35,
-    digest: 'sha256:6c2013876d0345128d96162148099cc1052974e4a99f5cfaa374e58479913478',
+    digest: 'sha256:f12d9dd93d43eeaf23ff027b81560bc6626882ea9ad4a7efb825c53676e3163a',
   },
   'data reader, nonprod': {
     tools: 28,
-    digest: 'sha256:d63b5acca4784f5725171f9b4b8f41e3c7f992491b4b208a01754e7357faf382',
+    digest: 'sha256:9200424c57d62a97fd82e2e87ffa7bce97b6819385f86246fb2e35e5af8b3175',
   },
 }
 

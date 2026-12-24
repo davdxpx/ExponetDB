@@ -1810,19 +1810,31 @@ export const SessionListSchema = z
   })
   .meta({ id: 'SessionList' })
 
+const LOCK_WAIT = {
+  waitingPid: z.int().min(1),
+  lockMode: z.string().max(64),
+  relation: name(127, 'Relation name.').nullable(),
+  waitingSince: TimestampSchema.nullable(),
+  exponetdbOperationId: OperationIdSchema.nullable(),
+}
+
 export const LockGraphSchema = z
   .object({
     targetId: TargetIdSchema,
     waits: z.array(
       z.object({
-        waitingPid: z.int().min(1),
+        waitingPid: LOCK_WAIT.waitingPid,
         blockingPids: z.array(z.int().min(1)).min(1),
-        lockMode: z.string().max(64),
-        relation: name(127, 'Relation name.').nullable(),
-        waitingSince: TimestampSchema.nullable(),
-        exponetdbOperationId: OperationIdSchema.nullable(),
+        lockMode: LOCK_WAIT.lockMode,
+        relation: LOCK_WAIT.relation,
+        waitingSince: LOCK_WAIT.waitingSince,
+        exponetdbOperationId: LOCK_WAIT.exponetdbOperationId,
       }),
     ),
+    preparedTransactionWaits: z.array(z.object(LOCK_WAIT)).optional().meta({
+      description:
+        'Waits behind a prepared transaction, which belongs to no session; left out when there are none. A wait that sessions block too is also in waits.',
+    }),
     truncated: z.boolean(),
     source: ObservationSourceSchema,
     observedAt: TimestampSchema,

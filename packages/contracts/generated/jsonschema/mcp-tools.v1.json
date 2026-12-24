@@ -10798,7 +10798,7 @@
     {
       "_meta": {
         "cloud.exponet.db/action": "lock.list",
-        "cloud.exponet.db/toolVersion": 3
+        "cloud.exponet.db/toolVersion": 4
       },
       "annotations": {
         "destructiveHint": false,
@@ -10840,6 +10840,15 @@
             "description": "RFC 3339, UTC (Z).",
             "format": "date-time",
             "type": "string"
+          },
+          "preparedTransactionWaiters": {
+            "description": "Pids that wait for a prepared transaction.",
+            "items": {
+              "maximum": 9007199254740991,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "type": "array"
           },
           "source": {
             "description": "live, sampled, cached, agent_reported or inferred.",

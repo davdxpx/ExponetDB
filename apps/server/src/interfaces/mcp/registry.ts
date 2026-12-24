@@ -32,7 +32,12 @@ import type { CursorCodec } from './cursor.ts'
 import { preparedRestore } from './prepared-restore.ts'
 import type { RequestStateBinding, RequestStateCodec } from './request-state.ts'
 import { escapeValue, renderError, renderText, toolError } from './results.ts'
-import { blockingFindingRules, deniedPlanLines, serverLines } from './server-lines.ts'
+import {
+  agentLockGraph,
+  blockingFindingRules,
+  deniedPlanLines,
+  serverLines,
+} from './server-lines.ts'
 
 /**
  * The tools of `/mcp` (Wave 7 order §19 to §22; ADR-0027 §3). One host lists
@@ -362,7 +367,7 @@ export const BINDINGS: { readonly [N in ToolName]?: Binding<N> } = {
       application: a.application,
       limit: a.limit,
     }),
-  locks_list: (app, caller, a) => app.registry.locks(caller, a.target),
+  locks_list: async (app, caller, a) => agentLockGraph(await app.registry.locks(caller, a.target)),
   // Wave 9 Part B: the performance reads (the REST routes' use cases).
   query_stats: (app, caller, a) =>
     app.performance.queryStats(caller, a.target, {

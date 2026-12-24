@@ -2004,6 +2004,13 @@ export type LintFinding = {
 
 export type LockGraph = {
   readonly observedAt: string
+  readonly preparedTransactionWaits?: ReadonlyArray<{
+    readonly exponetdbOperationId: string | null
+    readonly lockMode: string
+    readonly relation: string | null
+    readonly waitingPid: number
+    readonly waitingSince: string | null
+  }>
   readonly source: string
   readonly targetId: string
   readonly truncated: boolean

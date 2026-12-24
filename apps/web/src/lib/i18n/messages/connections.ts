@@ -7,7 +7,7 @@ export const connectionsMessages = {
   'connections.page.description':
     'Who is connected to this database, what each session does and who holds up whom.',
   'locks.page.description':
-    'Which sessions wait for a lock and which session holds them up. Read from the target at the time shown.',
+    'Which sessions wait for a lock and what holds them up. Read from the target at the time shown.',
   // Sessions.
   'connections.sessions.title': 'Sessions',
   'connections.sessions.what': 'Sessions',
@@ -64,15 +64,22 @@ export const connectionsMessages = {
   'locks.tree.title': 'Blocking tree',
   'locks.tree.caption': 'Who blocks whom',
   'locks.tree.root': 'Process {pid} holds the lock',
+  'locks.prepared.name': 'Prepared transaction',
+  'locks.prepared.blockedBy': 'Blocked by a prepared transaction',
+  'locks.prepared.alsoBlockedBy': 'Also blocked by a prepared transaction',
+  'locks.prepared.root': 'One or more prepared transactions hold the lock',
+  'locks.prepared.noSession': 'One or more; they belong to no session.',
+  'locks.prepared.help':
+    'A prepared transaction belongs to no session, so ending a session does not release its lock. It is listed in pg_prepared_xacts. Connect to the database named there, as the owner of the transaction or a superuser, and run COMMIT PREPARED or ROLLBACK PREPARED.',
   'locks.tree.waiting': 'Process {pid} has waited {wait}',
   'locks.tree.waitingUnknown': 'Process {pid} waits',
   'locks.tree.alsoBlockedBy': 'Also blocked by process {pids}',
   'locks.tree.cycle':
     'These sessions wait for each other, and none of them holds the others up first',
   'locks.table.title': 'Lock waits',
-  'locks.table.caption': 'Sessions waiting for a lock, with the sessions that block them',
+  'locks.table.caption': 'Sessions waiting for a lock, with what blocks them',
   'locks.column.blocked': 'Blocked process',
-  'locks.column.blocking': 'Blocking process',
+  'locks.column.blocking': 'Blocked by',
   'locks.column.mode': 'Lock mode',
   'locks.column.relation': 'Relation',
   'locks.column.wait': 'Wait time',
@@ -169,10 +176,10 @@ export const connectionsMessages = {
   'connections.card.cutLocks': 'The lock graph was cut; the figure is a lower bound.',
   'connections.card.blocked': 'Blocked sessions',
   'connections.card.blocked.help':
-    'Sessions that wait for a lock held by another session, counted from the lock graph.',
+    'Sessions that wait for a lock that something else holds, counted from the lock graph.',
   'connections.card.topBlocker': 'Top blocker',
   'connections.card.topBlocker.help':
-    'The process at the root of a wait that holds up the most sessions, counting those waiting behind other waiters.',
+    'What stands at the root of a wait and holds up the most sessions, counting those waiting behind other waiters.',
   'connections.card.topBlocker.none': 'None',
   'connections.card.topBlocker.noneNote': 'No session waits for a lock.',
   'connections.card.topBlocker.holds': 'Holds up {count} in all',

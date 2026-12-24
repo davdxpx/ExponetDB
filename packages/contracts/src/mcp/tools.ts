@@ -344,6 +344,18 @@ const McpPlanReadSchema = PlanReadSchema.omit({ confirmation: true }).extend({
   approval: McpOperationApprovalSchema.optional(),
 })
 
+/**
+ * The lock graph for an agent: the waits behind a prepared transaction by their process
+ * only, because the size of the served list is bounded. REST names mode, relation and start too.
+ */
+export const McpLockGraphSchema = LockGraphSchema.omit({ preparedTransactionWaits: true }).extend({
+  preparedTransactionWaiters: z
+    .array(z.int().min(1))
+    .optional()
+    .meta({ description: 'Pids that wait for a prepared transaction.' }),
+})
+export type McpLockGraph = z.infer<typeof McpLockGraphSchema>
+
 export const MCP_TOOLS = [
   {
     name: 'targets_list',
@@ -841,7 +853,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'locks_list',
-    toolVersion: 3,
+    toolVersion: 4,
     title: 'List locks',
     description:
       'Lock graph of a target with waiting-to-blocking chains; ExponetDB lock holders are named.' +
@@ -850,7 +862,7 @@ export const MCP_TOOLS = [
     restOperationId: 'getLockGraph',
     annotations: RO_OPEN,
     input: z.strictObject({ target }),
-    output: LockGraphSchema,
+    output: McpLockGraphSchema,
     limits: { maxBytes: MCP_RESULT_BYTE_CAP },
     wave: '7',
     status: 'served',
