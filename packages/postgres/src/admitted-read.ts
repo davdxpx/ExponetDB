@@ -8,14 +8,16 @@ import type { RelationRef } from './parser/admission.ts'
  * (`admitRead`: one statement, the read classes, the function, operator,
  * cast and relation allowlists) whose target-side steps passed on that
  * same target (relation kinds: no view or foreign table; user code: no
- * cast, index expression, partition key, statistics expression or range
- * `subtype_diff` that would run code the statement does not name). Only a
+ * cast, index expression, partition key, statistics expression, range
+ * `subtype_diff` or domain constraint that would run code the statement does not name). Only a
  * reader session inside its read-only transaction runs it
  * (`TargetSession.runAdmittedRead`).
  */
 export interface AdmittedRead {
   readonly kind: 'admitted_read'
   readonly text: string
+  /** The statement alone, without what surrounds it in the text (a semicolon, comments). */
+  readonly statement: string
   readonly statementClass: 'select' | 'values' | 'table' | 'show' | 'explain'
   /** EXPLAIN ANALYZE executes the statement; the caller decides whether it may. */
   readonly analyze: boolean
@@ -33,6 +35,7 @@ export function registerAdmittedRead(spec: Omit<AdmittedRead, 'kind'>): Admitted
   const read: AdmittedRead = Object.freeze({
     kind: 'admitted_read',
     text: spec.text,
+    statement: spec.statement,
     statementClass: spec.statementClass,
     analyze: spec.analyze,
     relations: Object.freeze([...spec.relations]),
