@@ -334,7 +334,8 @@ Waves 5 and later).
 |---|---|---|---|---|
 | `registry.products`, `environments`, `projects`, `servers`, `clusters`, `endpoints`, `databases`, `targets`, `placements` | SELECT | SELECT, INSERT; UPDATE of state and revision columns only | none | none |
 | `registry.credentials` (metadata of the PostgreSQL credentials; the secret is a `pg_credential` secret version) | SELECT, INSERT (a pending submission), UPDATE (state, failure code: superseding the pending one only) | SELECT, INSERT; UPDATE (state, verification, failure code) | none | none |
-| `registry.cluster_tiers`, `registry.server_tiers` (derived tier: `prod` if any live target on it is) | SELECT | SELECT | none | none |
+| `registry.cluster_tiers`, `registry.server_tiers` (derived tier: `prod` if any live target on it is; for a server, also on a cluster it is a member of) | SELECT | SELECT | none | none |
+| `registry.cluster_members` (the servers that hold a standby of a cluster, ADR-0043 §1, bundle `cluster-members`; a removed row stays), `registry.server_clusters` (every cluster whose data a server holds, as primary or member) | SELECT | SELECT, INSERT; UPDATE of the two removal columns only | none | none |
 | `observation.schema_documents` (gzip of the canonical document by fingerprint), `schema_snapshots`, `drift_checks` (append-only) | SELECT, INSERT | SELECT, INSERT | none | none |
 | `observation.schema_baselines` (append-only) | SELECT | SELECT, INSERT | none | none |
 | `observation.findings` (open once per target and deduplication key) | SELECT, INSERT, UPDATE (occurrence, severity, resolution) | same | none | none |

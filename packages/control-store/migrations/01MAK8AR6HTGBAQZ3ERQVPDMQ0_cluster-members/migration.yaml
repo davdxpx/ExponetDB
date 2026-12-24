@@ -1,0 +1,25 @@
+schema: exponetdb.migration/v1
+id: 01MAK8AR6HTGBAQZ3ERQVPDMQ0
+name: cluster-members
+description: |
+  The servers that hold a standby of a cluster (ADR-0043 §1). The cluster's own
+  server stays its primary, so there is exactly one; registry.cluster_members
+  holds the others, each added and removed by its own operation and kept as
+  history. A server is a live member of a cluster at most once and never the
+  cluster's own server, whichever of the two changes first: both sides lock the
+  cluster's row. A member is added only to an active cluster that the node agent
+  manages, on an active server whose own live node reports the cluster's
+  system identifier exactly once. A server or cluster with a live member is not
+  retired. registry.server_clusters names every cluster whose data a server
+  holds, and registry.server_tiers now reads it: a server with a copy of a
+  production cluster is production from the moment the member is written.
+  Additive: no frozen bundle changes; the view keeps its columns.
+dependsOn:
+  - 01MAJ5H5AJDVJ7SKDFHSZ7TD8E
+execution:
+  transactional: true
+compatibility:
+  declared: additive
+verification:
+  expectations: auto
+  runtimeChecks: verify.sql
