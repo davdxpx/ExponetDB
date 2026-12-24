@@ -252,6 +252,58 @@ const fromFile = (what: string) => async (input: CommandInput, ctx: RunContext) 
   return rest
 }
 
+const IDLE_TIMEOUT = 'idle_in_transaction_session_timeout'
+
+/** The steps of `node postgres role-limits`: only what a flag names is changed. */
+function roleLimitSteps(input: CommandInput): Record<string, unknown> {
+  const limit = flag(input, 'connection-limit')
+  const idle = flag(input, 'idle-in-transaction')
+  if (limit === undefined && idle === undefined) {
+    throw new UsageError('Give --connection-limit, --idle-in-transaction or both.')
+  }
+  if (
+    limit !== undefined &&
+    limit !== 'none' &&
+    !(/^[0-9]{1,6}$/.test(limit) && Number(limit) <= 100_000)
+  ) {
+    throw new UsageError('--connection-limit takes 0 to 100000, or none for no limit.')
+  }
+  if (idle !== undefined && !/^(none|[1-9][0-9]{0,8}(ms|s|min|h|d))$/.test(idle)) {
+    throw new UsageError('--idle-in-transaction takes a duration such as 30s or 5min, or none.')
+  }
+  const nothing = {
+    role: flag(input, 'role'),
+    attributes: null,
+    verifier: null,
+    member: null,
+    admin: null,
+    inherit: null,
+    set: null,
+    database: null,
+    setting: null,
+    value: null,
+  }
+  const attributes = {
+    login: null,
+    inherit: null,
+    createdb: null,
+    createrole: null,
+    replication: null,
+    bypassrls: null,
+    connectionLimit: limit === 'none' ? -1 : Number(limit),
+  }
+  return {
+    steps: [
+      ...(limit === undefined ? [] : [{ ...nothing, op: 'alter_role', attributes }]),
+      ...(idle === undefined
+        ? []
+        : idle === 'none'
+          ? [{ ...nothing, op: 'reset_role_setting', setting: IDLE_TIMEOUT }]
+          : [{ ...nothing, op: 'set_role_setting', setting: IDLE_TIMEOUT, value: idle }]),
+    ],
+  }
+}
+
 const FILE_REQUIRED: FlagSpec = {
   name: 'file',
   type: 'string',
@@ -566,6 +618,34 @@ export const nodeCommands: readonly CommandSpec[] = [
     fromFile('role steps'),
   ),
   nodeChange(
+    ['node', 'postgres', 'role-limits'],
+    'Plan the connection limit and the idle transaction limit of one role.',
+    'postgres.roles.apply',
+    [
+      {
+        name: 'role',
+        type: 'string',
+        placeholder: 'name',
+        description: 'The role.',
+        required: true,
+      },
+      {
+        name: 'connection-limit',
+        type: 'string',
+        placeholder: 'n',
+        description: 'Connections at once over all databases of the server; none for no limit.',
+      },
+      {
+        name: 'idle-in-transaction',
+        type: 'string',
+        placeholder: 'duration',
+        description:
+          'End a session that sits idle in a transaction for longer, such as 5min; none removes what is stored for the role.',
+      },
+    ],
+    async (input) => roleLimitSteps(input),
+  ),
+  nodeChange(
     ['node', 'postgres', 'extensions'],
     'Plan extension steps (from --file).',
     'postgres.extensions.apply',
@@ -593,6 +673,19 @@ export const nodeCommands: readonly CommandSpec[] = [
     operation: 'planNodeConfigUpdate',
     params: (i) => ({ nodeId: arg(i, 'node') }),
     body: (i) => ({ addJobKeys: i.flags['add'] ?? [], retireJobKeys: i.flags['retire'] ?? [] }),
+    file: false,
+  }),
+  planCommand({
+    path: ['node', 'update-agent'],
+    summary: 'Plan updating the agent of a node to the release this Control Plane carries.',
+    description:
+      'The host switches, waits up to 15 minutes for the confirmation ExponetDB sends once the new version answers, and returns to the installed version without it. An update that returns takes longer than the default wait: use --timeout-wait 40m with --apply to see its end.',
+    group: 'node',
+    args: [{ name: 'node', description: 'The node id.', required: true }],
+    action: 'node.agent.update.plan',
+    scopes: MANAGE,
+    operation: 'planNodeAgentUpdate',
+    params: (i) => ({ nodeId: arg(i, 'node') }),
     file: false,
   }),
   ...(['revoke', 'decommission'] as const).map((verb) =>

@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { eventually, hostScenario, run } from '../support/host-world.ts'
+import { agentUpTo, eventually, hostScenario, run } from '../support/host-world.ts'
 
 /**
  * Host scenario: the node's own records broken or lost (architecture.md §2
@@ -91,23 +91,41 @@ describe('a broken or lost journal and a lost helper ledger (host scenario)', ()
     const [major = '', name = ''] = w.instance.localName.split('/')
     const reported = async () => {
       const rows = await w.sql(
-        `SELECT last_hello_at, (SELECT c ->> 'serviceState' FROM jsonb_array_elements(heartbeat -> 'clusters') c
+        `SELECT last_hello_at, last_heartbeat_at, jsonb_array_length(heartbeat -> 'clusters') AS listed, (SELECT c ->> 'serviceState' FROM jsonb_array_elements(heartbeat -> 'clusters') c
                                  WHERE c ->> 'localName' = $2) AS state
            FROM nodes.nodes WHERE node_id = $1`,
         [nodeId, w.instance.localName],
       )
-      return { state: rows[0]?.state, hello: String(rows[0]?.last_hello_at) }
+      return { state: rows[0]?.state, hello: String(rows[0]?.last_hello_at), row: rows[0] }
+    }
+    // The agents up to 0.9.0 list no instance: they claim nothing, before and after.
+    if (agentUpTo('0.9.0')) {
+      const first = await reported()
+      expect(first.row?.listed).toBe(0)
+      await run('pg_ctlcluster', [major, name, 'stop'])
+      try {
+        const next = await eventually(
+          'a heartbeat after PostgreSQL stopped',
+          reported,
+          (r) => String(r.row?.last_heartbeat_at) !== String(first.row?.last_heartbeat_at),
+          60_000,
+        )
+        expect(next.row?.listed).toBe(0)
+      } finally {
+        await run('pg_ctlcluster', [major, name, 'start'])
+      }
+      return
     }
     const said = (state: string) =>
       eventually(`a heartbeat that says ${state}`, reported, (r) => r.state === state, 60_000)
     const { hello } = await said('running')
     await run('pg_ctlcluster', [major, name, 'stop'])
     try {
-      expect(await said('stopped')).toEqual({ state: 'stopped', hello })
+      expect(await said('stopped')).toMatchObject({ state: 'stopped', hello })
     } finally {
       await run('pg_ctlcluster', [major, name, 'start'])
     }
-    expect(await said('running')).toEqual({ state: 'running', hello })
+    expect(await said('running')).toMatchObject({ state: 'running', hello })
   })
 
   it('a lost helper ledger: every effect is refused, reads stay available, the host is unchanged', async () => {
@@ -138,5 +156,9 @@ describe('a broken or lost journal and a lost helper ledger (host scenario)', ()
     )
     // Read-only operations of the helper stay available.
     await w.inspect('postgres.config.inspect@2')
+  })
+
+  it('nothing the agent or the helper logged, and no audit event, carries a secret', async () => {
+    await w.expectNoSecretLogged()
   })
 })

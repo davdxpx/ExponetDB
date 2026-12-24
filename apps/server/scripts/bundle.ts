@@ -17,6 +17,7 @@
  * packages under `dist/bundle/node_modules/`: each loads its own
  * `libpg-query.wasm` next to its module.
  */
+import { existsSync } from 'node:fs'
 import { access, cp, readFile, rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -87,6 +88,12 @@ await cp(web, join(out, 'web'), { recursive: true })
 const root = join(app, '..', '..')
 await cp(join(root, 'LICENSES'), join(out, 'LICENSES'), { recursive: true })
 await cp(join(root, 'THIRD_PARTY_NOTICES.md'), join(out, 'THIRD_PARTY_NOTICES.md'))
+// The node agent release of the image (tooling/release/image-agent-package.ts),
+// where `serve`, `worker` and `gateway` look for it (`/app/agent-package/`).
+const agent = join(root, 'agent-package')
+if (existsSync(agent)) {
+  await cp(agent, join(out, 'agent-package'), { recursive: true })
+}
 // The parser packages, resolved from the package that depends on them, go to
 // `dist/bundle/node_modules/` (`/app/node_modules/` in the image), where Node
 // resolves the bundle's imports of them.

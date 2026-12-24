@@ -63,6 +63,8 @@ export const plansMessages = {
   'plans.title.node.decommission.byId': 'Decommission node {subject}',
   'plans.title.node.inspect': 'Inspect the node on server {subject}',
   'plans.title.node.inspect.byId': 'Inspect node {subject}',
+  'plans.title.node.agent.update': 'Update the node agent on server {subject}',
+  'plans.title.node.agent.update.byId': 'Update the agent of node {subject}',
   'plans.title.node.config.update': 'Change the agent configuration on server {subject}',
   'plans.title.node.config.update.byId': 'Change the agent configuration of node {subject}',
   'plans.title.packages.apply_update': 'Apply package updates on server {subject}',
@@ -101,6 +103,8 @@ export const plansMessages = {
     'Remove a backup repository of cluster {subject} from ExponetDB',
   'plans.title.backup.repository.attest_offline_key':
     'Attest the offline key copy of a backup repository of cluster {subject}',
+  'plans.title.backup.repository.record_check':
+    'Record a check of a backup repository of cluster {subject}',
   'plans.title.backup.policy.set': 'Set the backup policy of cluster {subject}',
   'plans.title.restore.drill': 'Run a restore drill of cluster {subject} into scratch',
   'plans.title.restore.discard': 'Discard a scratch restore of cluster {subject}',
@@ -484,7 +488,7 @@ export const plansMessages = {
   'credentials.mismatch': 'The two passwords differ. Nothing was sent.',
   'credentials.short': 'The password has fewer than 16 characters. Nothing was sent.',
   'credentials.done':
-    'Submitted version {version} of the {role} password. The worker checks it every 30 seconds; the state above updates by itself.',
+    'Submitted version {version} of the {role} password. The worker checks it; the state above updates by itself.',
   'credentials.state.waiting':
     'Version {version} waits for the change on the cluster; version {active} stays active until then. Run the statement below on the cluster.',
   'credentials.cluster.open': 'Open the cluster page',
@@ -494,7 +498,7 @@ export const plansMessages = {
   'credentials.first.2':
     'Enter the same password here twice and save. ExponetDB stores it encrypted.',
   'credentials.first.3':
-    'The worker signs in as {role} within 30 seconds and the state above turns active; a wrong password fails with its reason.',
+    'The worker signs in as {role}, usually within 10 seconds, and the state above turns active; a wrong password fails with its reason.',
   'credentials.rotate.title': 'Rotate the password of this role without an outage',
   'credentials.rotate.1':
     'Enter the new password here first. The current one stays active, so nothing breaks while you continue.',

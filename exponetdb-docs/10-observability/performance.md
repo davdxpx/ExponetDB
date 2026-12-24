@@ -154,8 +154,15 @@ privileges) nor `pgstattuple`. `statsSince` is
   days and drops those older than the retention (30 days, 7 to 90);
   `statements.rollup` (daily) recomputes the daily aggregates of the last
   three finished UTC days from the deltas (idempotent upserts).
-  **[OPEN]** The 400-day retention of `statement_daily` is not enforced: the
-  bundle forbids deletes, so a pruning needs a new bundle.
+  The task every 6 h, not the sampling round, also removes the daily aggregates older than 400
+  days through `observation.prune_statement_daily`: steps of
+  2,000 rows, each a transaction of its own, at most 50 steps a run. The
+  database refuses to delete a day of the last 90 days, to move a row to
+  another day and to truncate the table; neither the worker nor serve may
+  delete from the table itself. **[OBSERVED]** (2026-12-23,
+  PostgreSQL 17 in a container, 700,000 rows with 300,000 expired) three runs
+  removed them in about 0.6 s each; writes to the same table meanwhile took
+  at most 6 ms, and a run with nothing to remove 4 ms.
 
 ### 2.1 The history of one statement
 
@@ -197,6 +204,54 @@ statement in the Web App show one statement over time. No MCP tool.
   daily aggregates and three days of deltas of the target (there is no index on
   `queryid`); with 200 statements in every sample and 400 days of aggregates
   that took about 60 ms for one role and up to 1.6 s for 200 roles.
+
+### 2.2 Proposals for one statement
+
+**[OBSERVED]** (2026-12-23, `packages/diagnostics/src/advice/`)
+`GET /targets/{id}/query-stats/{pgQueryId}/advice` (action `query_stats.list`),
+`exponetdb diagnose query-advice` and "What could make it faster" on the
+statement's page answer with proposals or with the reason why there is none.
+No MCP tool.
+
+- **From numbers to a plan.** Each proposal carries its evidence, its price
+  (disk, writes, the application), and the way back. Where the change is one
+  SQL statement, the page opens it as a draft of the SQL page; from there it is
+  a migration like any other: lint, plan, approval, apply, verify. Nothing runs
+  by itself, and there is no path that applies a proposal directly.
+- **What it reads.** The normalized text is parsed in the Control Plane with the
+  parser of the target's major version. The statement is never sent to the
+  target, not even to `EXPLAIN`. For at most 12 tables the observer reads
+  catalog and statistics views (row and page counts, columns, indexes) with the
+  limits of §6. No row is read and no size is measured on disk.
+- **The rules.**
+
+| Rule | Proposed when | Change |
+|---|---|---|
+| `missing_index` | no valid, full btree index starts with the compared columns (equality first, then the sort of a `LIMIT` query or one range; a join column where the join arrives from a table that is narrowed) | `CREATE INDEX CONCURRENTLY` |
+| `expression_index` | the condition compares `lower(column)` or `upper(column)` | the same on the expression, behind the columns compared with one value |
+| `function_on_column` | another function or cast wraps the column | change in the application |
+| `stale_statistics` | more than 20 % of the rows changed since the last analyze | an analyze scale factor of 0.02 for the table; no SQL when autovacuum is off, the table has its own value or the value is as low already |
+| `dead_rows` | more than 20 % dead rows | the same for vacuum |
+| `pattern_search`, `large_offset`, `many_rows`, `many_calls` | `LIKE`; `OFFSET`; 5,000 rows a call; 100,000 fast calls a day | advice without SQL |
+
+- **When it stays silent.** Under a minute in seven days (`little_time`), under
+  100 pages a call (`reads_little`), a table under 1 MB (`small_table`), more
+  than a tenth of the rows returned (`reads_most_rows`), an index that fits
+  already (`index_exists`) or fits but covers only some rows (`partial_index`), a value
+  cast to another type or collation than the column's (`value_converted`).
+  Every silence is a note with its reason. Under a minute the target is not
+  asked at all.
+- **The way back goes by name.** An index name carries a hash of its table and
+  key (`orders_status_created_at_desc_3f2a91bc_idx`), so two different proposals
+  never share a name and the way back of one never drops the index of another.
+- **What it cannot know, and says.** The observer reads no column statistics, so
+  how many different values a column has is unknown; a proposal is `possible`
+  instead of `likely` when a join, another index, row security, an aggregate,
+  a condition the rules cannot read, a part of a larger statement or a `LIMIT`
+  without a fitting sort decides, and its text names the gap. Row
+  security adds conditions the text does not show (`row_security`). An
+  unqualified table name counts only when one schema has it. Whether it helped
+  shows the history of the statement (§2.1), not the proposal.
 
 ## 3. EXPLAIN
 
@@ -377,5 +432,257 @@ read; the operator session of a signal gets the same limits.
   take heavy locks.
 - Expensive collections (bloat estimates, index duplication, sizes of all
   relations) run at most hourly and on demand with rate limits.
-- Every collection records its own duration; a collection that regularly takes
-  more than half its timeout raises a self-observability warning.
+- Every collection records its own duration. A collection whose whole run
+  repeatedly takes 2.5 s or longer (30 s for a schema snapshot) is marked as slow by the read of §9 and makes
+  its verdict `noticeable`. **[PLANNED]** It opens no finding by itself: the
+  kinds of `observation.subject_findings` do not include it, so that needs a new
+  bundle.
+
+## 7. The history of activity and growth
+
+**[OBSERVED]** (2026-12-23, `packages/diagnostics/src/history/`, Control Store
+bundle `database-history`) Sessions, locks, sizes and vacuum runs are live
+values: PostgreSQL forgets them. Two samplers keep them, so that "since when"
+has an answer. Both read as the observer on the path of §6 (identity marker
+first, 5 s statement and 1 s lock timeout), need `pg_read_all_stats`, and never
+read a statement text or a row of a table. An attempt that fails is recorded
+with its code, never as zeros. Nothing is changed on the target and nothing
+starts by itself from what they find.
+
+REST, CLI and Web App only; there is no MCP tool. The histories read only the
+Control Store, never the target. `sampling.state` says whether the newest value
+can be trusted: `active`, `not_sampled_yet`, `not_permitted` (the observer lacks
+`pg_read_all_stats`), `failing` (with the code) or `stopped` (no attempt for
+three periods).
+
+### 7.1 Connections and locks
+
+`GET /targets/{id}/activity-history?range` (`24h`, `7d`, `30d`, `90d`; action
+`session.list`), `exponetdb diagnose activity-history`, page
+`…/performance/activity`. The worker task `activity.sample` takes one sample
+every five minutes:
+
+- of the target's database: client connections, those running a statement, idle
+  in a transaction and waiting for a lock, the age of the longest open
+  transaction and of the longest lock wait, the deadlock counter;
+- of the whole server: client connections and `max_connections`;
+- per application name and role: the same four counts for at most the 20 largest
+  groups. ExponetDB's own connections count as the application `exponetdb`. A
+  name is what the client calls itself: untrusted text.
+
+A sample sees **one instant**. A lock wait that begins and ends between two
+samples is not in it, so "no wait seen" is not "nobody waited". Deadlocks are
+the exception: PostgreSQL counts them, and the history adds the differences of
+two samples with the same start of the statistics (§7.2); without such a pair the
+number is `null`. A point without a successful sample is `no_sample` with
+`null`, never `0`.
+
+### 7.2 Growth of tables and indexes
+
+`GET /targets/{id}/storage-history?range` and
+`GET /targets/{id}/storage-history/table?schema&table&range` (`30d`, `90d`, `1y`;
+action `table_stats.list`), `exponetdb diagnose storage-history` and
+`table-history`, page `…/performance/growth`. The worker task `storage.sample`
+measures every six hours, one row per relation and UTC day, the newest sample
+of the day:
+
+- the size of the database;
+- the 200 largest tables by the catalog's page count (as `table-stats` chooses
+  them): size, size of their indexes, estimated live and dead rows, vacuum,
+  autovacuum and autoanalyze runs, scans, the last vacuum;
+- the 400 largest indexes of those tables: size, scans, and whether the index
+  enforces a rule (unique, primary key, exclusion).
+
+`measuredTruncated` says that the database has more than is measured. Counters
+become runs per day only between two measured days with the same start of the
+statistics; else they are `null`.
+
+**Unused is a statement about this server and a time.** Per index `use` says
+`read`, `unread` or `not_known`, and `unusedSince` the first day from which the
+scan counter did not move, without a break until the last measured day; it is
+followed back for up to a year, whatever range is shown. A run
+ends where counting began again: at a reset of the statistics, a crash of the
+server (PostgreSQL empties the counters and says so only in
+`pg_stat_bgwriter.stats_reset`), or another object id behind the same name (the
+index was dropped and created again). `REINDEX CONCURRENTLY` keeps the counter
+but gives a new object id as well, which cannot be told apart, so an index
+rebuilt more often than every 28 days never counts as unused. Right after such
+an end, or after one measured day, the use is `not_known`, never "read". A clean
+restart keeps the counters.
+
+`unusedIndexes` counts those nobody read for 28 days, all of them and not only
+the 50 listed, the same for every range, and is `null` while no index was counted
+for that long; a shorter silence is shown as "not read since" without a warning,
+because a report may run once a month. A standby counts its own scans. An index
+that enforces a rule is needed without a single scan and is never counted as
+unused. A table or index that the latest sample did not measure (`current` is
+false) was dropped or is no longer among the largest: it is shown as last
+measured on its `lastDay`, not as unused. Proposals for unused indexes stay with the advisors (§4), which name
+the evidence and the way back.
+
+### 7.3 What it costs
+
+Measured on 2026-12-23 on a PostgreSQL 17 container with synthetic data; a real
+server differs.
+
+| | `activity.sample` | `storage.sample` |
+|---|---|---|
+| Period | 5 minutes | 6 hours |
+| On the target, per sample | one connection, 6 short statements of the checks, 1 of the sample (2 while a session waits for a lock) | one connection, 6 short statements of the checks, 3 of the sample |
+| Per minute on the target | 0.2 connections, 1.4 to 1.6 statements | 0.003 connections, 0.03 statements |
+| Time per sample, connecting included | about 30 ms | 70 to 100 ms with 1,000 tables |
+| Rows per target and day in the Control Store | 288 | 4, and one per measured relation: at most 600 |
+| Kept | 90 days | 400 days |
+| Control Store at full retention, per target | about 21 MB (12 applications) | about 102 MB with 600 relations |
+
+`pg_locks` is read only when a session waits for a lock. Sizes are read from the
+files of the chosen relations and take a short `ACCESS SHARE` lock; a table that
+is locked exclusively for longer than a second makes that sample fail instead of
+waiting. Every sample stores its own `duration_ms`.
+
+**Old rows end.** All three tables are partitioned (activity by day, storage by
+month). The worker task `history.partitions` creates partitions ahead and drops
+the expired ones every six hours; no row is deleted one by one. When a long read
+of the Control Store holds a drop back, that task fails with its reason and runs
+again, and sampling goes on. A monthly partition goes when
+its last day is past the retention, so storage rows live up to a month longer.
+
+Reading a history took 0.1 to 0.6 s for `24h` to `90d` of activity, and about
+1.1 s for the growth page with a full year of 600 relations, whatever the range.
+
+## 8. Limits per role
+
+**[OBSERVED]** (2026-12-23, `packages/diagnostics/src/role-limits.ts`)
+`GET /targets/{id}/role-limits` (action `pg_role.list`), `exponetdb diagnose
+role-limits`, page `…/performance/roles`. One application that opens too many
+connections can keep every other one out of the server; a limit per role
+prevents that. The read shows, for each role that can log in (at most 500):
+
+- its connection limit, and its connections now over all databases of the
+  server and to this one;
+- the most connections one sample of the last 28 days saw (§7.1), and when;
+- the five time limits as they are stored for the role, the database or all
+  roles, and where. The observer sets its own time limits when it connects, so
+  a value of the server configuration is not visible to it and is not claimed.
+  No other setting of a role is read, because it could hold a secret.
+
+**What becomes a proposal.** Every role carries a verdict; without a proposal
+it says why.
+
+| Verdict | Meaning |
+|---|---|
+| `set_limit` | no limit yet; proposed is twice the most seen, at least five more, rounded up to a multiple of five |
+| `raise_limit` | 80 percent of the limit or more is used; this needs no history |
+| `limit_nearly_used` | the same, but the server has no room for twice the use |
+| `limit_fits` | less than 80 percent of the limit was seen, with the history the next rows ask for |
+| `not_enough_samples` | the role was first seen less than 7 days ago, or the last 7 days have fewer than 1,008 samples (half) |
+| `applications_truncated` | a sample did not list every application, so the most seen could be too low |
+| `used_elsewhere` | the role is also connected to another database: PostgreSQL counts all of them, the samples only this one. Only this moment is looked at: a job that uses another database at night is not seen, and the page says so |
+| `never_seen` | not connected in any sample |
+| `close_to_server_limit` | the proposal would not be below what the server allows in all |
+| `superuser`, `own_role`, `replication`, `login_blocked` | no limit is proposed: it does not apply, belongs to ExponetDB, could stop a standby, or is 0 on purpose |
+
+A limit of five minutes for `idle_in_transaction_session_timeout` is proposed
+when at least two samples saw the role idle in a transaction that was open for
+five minutes or more, and nothing is stored that decides it. A sample keeps the
+age of the longest transaction and not whose it was, so a sample counts only
+where nobody else can be meant: no statement was running, and every session idle
+in a transaction was the role's. On a database that is never quiet such
+transactions are therefore missed; the page Connections shows them live.
+
+**A sample sees one instant every five minutes.** A short peak between two
+samples is not in the numbers. That is why the proposal leaves twice the room.
+
+**What it costs.** Above its limit PostgreSQL refuses new connections of the
+role; open ones stay. The limit does not hold for superusers. A session over the
+time limit is ended and its transaction undone; the setting holds for new
+sessions, in every database. A value stored for the role in one database wins
+over it there; the page then offers no change of it.
+
+**The way to a change.** Nothing here changes a role.
+
+- With a node agent, a proposal becomes a plan of the kind
+  `postgres.roles.apply` (`alter_role`, `set_role_setting`,
+  `reset_role_setting`), from the page or with `exponetdb node postgres
+  role-limits <node> --cluster … --role … --connection-limit …
+  --idle-in-transaction …`. The plan is bound to an inspection of the roles that
+  is at most ten minutes old, so both read the roles first. Policy and approval
+  are those of every role change.
+- Without one, ExponetDB cannot change roles
+  ([`registry.md` §4](../02-control-plane/registry.md#45-adopting-an-external-cluster-by-the-node-agent)): the answer carries the SQL and
+  the SQL that takes it back, for an administrator.
+- The way back is another change: the old limit, or removing the stored value.
+
+**What it costs to look.** Two short catalog reads on the target when somebody
+opens the page, and none by themselves. The whole answer took 0.2 s with 28 days
+of samples (measured on 2026-12-23 on a PostgreSQL 17 container).
+
+## 9. What observing costs
+
+**[OBSERVED]** (2026-12-23, `packages/diagnostics/src/observation-cost.ts`)
+`GET /targets/{id}/observation-cost` (action `query_stats.list`), `exponetdb
+diagnose observation-cost`, page `…/performance/observing`. ExponetDB says for
+each database how much work it makes there. REST, CLI and Web App only; there is
+no MCP tool.
+
+**Three numbers that do not mix.**
+
+- **Statements**, counted by PostgreSQL itself (`pg_stat_statements`) for the
+  role `exponetdb_observer` in this database: calls, execution time, blocks,
+  next to the execution time of all roles. They run since the counters were last
+  emptied, which can be long before ExponetDB came. No statement text is read.
+  The same for the last 24 hours comes from the samples of §2 (`recent`); a
+  sample holds the 200 statements with the most time, so it is "at least".
+  `coveredMs` is the time between samples that belong together: gaps, resets and
+  restarts are not in it.
+- **Connections**, which PostgreSQL does not count per role. ExponetDB counts
+  those it tried to open in the last 24 hours and estimates 12 ms of processor
+  time for each (`connectionMs`): the start of the process, TLS, the password
+  check, and planning with empty caches.
+- **Durations** of the samplers in the last 24 hours, as ExponetDB measured them:
+  health, statements, activity, storage, schema snapshots (a drift check that
+  failed counts as one) and advisor runs, with the median, the longest and the sum. The network is in them. A health check
+  records only its two test queries for each address, so the time of its other
+  reads is missing there; a test query that timed out counts with its deadline.
+
+**The verdict.**
+
+| Verdict | When |
+|---|---|
+| `noticeable`, `database_time` | statements and connections together take one percent of the time of one processor or more, since the counters began or in the last 24 hours |
+| `noticeable`, `slow_sampler` | at least two runs of a sampler, and one in twenty, took 2.5 s or longer as a whole (30 s for a schema snapshot): half of what a single statement may take. The network can be the cause as well. For health the longest test query counts, and one that timed out through a pooler can mean the pooler. Attempts that never reached the database do not count, nor do advisor runs, which are the sum of many rules |
+| `light` | PostgreSQL has counted for at least an hour, the samples of the last 24 hours cover at least an hour, and neither of the above holds |
+| `not_measured` | not enough to judge: `pg_stat_statements` is not in use or older than 1.9, the observer lacks `pg_read_all_stats`, or counters or samples cover less than an hour |
+
+`light` is a statement about the average since the counters began. A statement
+that became expensive yesterday shows in the samples only when it is among the 200
+with the most time since then; with many heavier statements it is missed.
+When PostgreSQL has dropped entries of rare statements (`atLeast`), its count is
+not complete, and the page says so next to the verdict. The estimate for
+connections is spread over the time in which health checks really ran, so a
+worker that was off for most of the day does not make the rest look light.
+
+**What it does not see.** Reads by other roles of ExponetDB (a migration, its
+verification, a read of rows), the node agent, a backup, and ExponetDB's sessions
+to other databases of the same server. They are work somebody asked for, or
+belong to the other database's own page. The connections count the samplers and
+advisor runs only: an open page of live sessions or table statistics reads as the
+observer too, so its statements are counted, its connections are not. PostgreSQL
+does not count a statement that was cancelled by its timeout; such runs show only
+in the durations.
+
+**Measured** on 2026-12-23 on a PostgreSQL 17 container with 300 empty tables, a
+target with one address and no other load; the processor time is that of the whole
+container, less what it uses when idle. A real server differs.
+
+| | Statements per run | Processor time per run | Runs per day | Processor time per day |
+|---|---|---|---|---|
+| Health check (two connections) | 2.5 ms | 24 ms | 5,760 | 139 s |
+| Statement sample | 3.3 ms | 18 ms | 288 | 5 s |
+| Activity sample | 1.3 ms | 15 ms | 288 | 4 s |
+| Storage sample | 23 ms | 42 ms | 4 | 0.2 s |
+| Schema snapshot (production: every 15 minutes) | 48 ms | 86 ms | 96 | 8 s |
+| Together | | | | about 157 s, 0.18 percent of one processor |
+
+Nine tenths of it is the health check every 15 seconds, and most of that is
+opening its connections. Looking at the page itself took 19 ms of processor time.

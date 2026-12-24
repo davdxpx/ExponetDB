@@ -11,12 +11,13 @@ import { targetRegisterProdApproval } from './registry.ts'
  * overridden by break-glass.
  */
 
-/** Changes of a cluster's backup records (repository adoption, ownership, retirement, offline key attestation, policy). */
+/** Changes of a cluster's backup records (repository adoption, ownership, retirement, offline key attestation, recorded checks, policy). */
 export const BACKUP_CHANGE_KINDS = [
   'backup.repository.adopt',
   'backup.repository.ownership',
   'backup.repository.retire',
   'backup.repository.attest_offline_key',
+  'backup.repository.record_check',
   'backup.policy.set',
 ] as const
 
@@ -39,10 +40,10 @@ function member(o: JsonObject | undefined, ...path: readonly string[]): JsonValu
 /** A production cluster's backup records change only after a human approval and a fresh re-authentication. */
 export const backupChangeProdApproval: Rule = {
   id: 'backup.change-prod-approval',
-  // Version 2: also the offline key attestation (ADR-0036 §4).
-  version: 2,
+  // Version 2: also the offline key attestation (ADR-0036 §4). Version 3: also recorded checks (§2, §5).
+  version: 3,
   description:
-    "Adopting, changing, attesting the offline key of or retiring a production cluster's backup repository, or setting its backup policy, needs a human approval and a fresh re-authentication.",
+    "Adopting, changing, attesting the offline key of, recording a check of or retiring a production cluster's backup repository, or setting its backup policy, needs a human approval and a fresh re-authentication.",
   appliesTo: BACKUP_CHANGE_KINDS,
   severity: 'require',
   overridableByBreakGlass: false,

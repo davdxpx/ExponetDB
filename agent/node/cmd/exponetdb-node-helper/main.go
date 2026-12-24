@@ -63,6 +63,7 @@ type deps struct {
 	runner         helper.Runner
 	lookupUser     func(name string) (uid, gid int, err error)
 	listen         func(path string, gid, ownerUID int) (*net.UnixListener, error)
+	compact        func(*journal.Ledger) error
 	// boundary is the e2e build's failure-injection seam (e2e.go); nil in a
 	// release build.
 	boundary func(op, point string)
@@ -83,6 +84,7 @@ func main() {
 	d := deps{
 		stdout: os.Stdout, stderr: os.Stderr, ownerUID: 0, clock: clock.System{},
 		runner: helper.ExecRunner{}, lookupUser: lookupUser, listen: listen,
+		compact: func(l *journal.Ledger) error { return l.Compact(helper.LedgerRetention) },
 		updater: hostUpdater,
 	}
 	if e2eSeams != nil {
@@ -383,7 +385,12 @@ func serve(ctx context.Context, configPath, trustPath, stateDir string, d deps) 
 	if err != nil {
 		return err
 	}
+	updater, err := d.update()
+	if err != nil {
+		return err
+	}
 	h := &helper.Helper{
+		Version: version, Update: updater,
 		Config: cfg, Schema: sv, Clock: d.clock, Ledger: ledger, Runner: d.runner,
 		TrustPath: trustPath, TrustOwner: d.ownerUID, StagingDirectory: staging, StateDirectory: stateDir,
 		DigestKey: digestKey, Boundary: d.boundary,
@@ -397,9 +404,14 @@ func serve(ctx context.Context, configPath, trustPath, stateDir string, d deps) 
 	} else if did != "" {
 		fmt.Fprintln(d.stderr, "exponetdb-node-helper:", did)
 	}
+	if err := h.ResumeUpdate(); err != nil {
+		fmt.Fprintln(d.stderr, "exponetdb-node-helper: the last update of the agent:", err)
+	}
 	if ledger.Err() == nil {
-		if err := ledger.Compact(helper.LedgerRetention); err != nil {
-			return err
+		// A ledger that could not be shortened, on a full disk for example,
+		// still works; the next attempt is a day away.
+		if err := d.compact(ledger); err != nil {
+			fmt.Fprintln(d.stderr, "exponetdb-node-helper: the ledger could not be compacted:", err)
 		}
 	}
 	l, err := d.listen(cfg.HelperSocket, gid, d.ownerUID)
@@ -414,7 +426,7 @@ func serve(ctx context.Context, configPath, trustPath, stateDir string, d deps) 
 			case <-ctx.Done():
 				return
 			case <-t.C:
-				_ = ledger.Compact(helper.LedgerRetention)
+				_ = d.compact(ledger)
 			}
 		}
 	}()

@@ -44,7 +44,13 @@ import {
   pruneIdempotencyKeys,
   WORKER_ACTOR,
 } from '@exponetdb/operations'
-import { attemptDueDeliveries, runBreakGlassLifecycle, webhookFetch } from '@exponetdb/registry'
+import {
+  attemptDueDeliveries,
+  CREDENTIAL_ROUND_MS,
+  NEW_CREDENTIAL_ROUND_MS,
+  runBreakGlassLifecycle,
+  webhookFetch,
+} from '@exponetdb/registry'
 import { type Keyring, rewrapBatch } from '@exponetdb/secrets'
 import type { AuditExportConfig } from '../config/env.ts'
 import { type OperationalCounts, operationalGauges, readOperationalCounts } from './ops-metrics.ts'
@@ -510,8 +516,15 @@ export const WORKER_TASKS: readonly TaskDefinition[] = [
   // ----- Wave 4: observation of registered targets -----
   {
     name: 'registry.credentials.verify',
-    intervalSeconds: 30,
+    intervalSeconds: CREDENTIAL_ROUND_MS / 1000,
     run: (ctx) => ctx.observation?.verifyCredentials() ?? Promise.resolve('observation_off'),
+  },
+  {
+    // A person waits for this one. The serve role may only read this table, so an entry cannot
+    // make a task due; the loop looks every 5 s anyway.
+    name: 'registry.credentials.verify_new',
+    intervalSeconds: NEW_CREDENTIAL_ROUND_MS / 1000,
+    run: (ctx) => ctx.observation?.verifyNewCredentials() ?? Promise.resolve('observation_off'),
   },
   {
     name: 'health.sample',
@@ -548,6 +561,22 @@ export const WORKER_TASKS: readonly TaskDefinition[] = [
     name: 'statements.partitions',
     intervalSeconds: 6 * HOUR,
     run: (ctx) => ctx.observation?.statementPartitions() ?? Promise.resolve('observation_off'),
+  },
+  // ----- the history of activity and growth (performance.md §7) -----
+  {
+    name: 'activity.sample',
+    intervalSeconds: 5 * MINUTE,
+    run: (ctx) => ctx.observation?.sampleActivity() ?? Promise.resolve('observation_off'),
+  },
+  {
+    name: 'storage.sample',
+    intervalSeconds: 6 * HOUR,
+    run: (ctx) => ctx.observation?.sampleStorage() ?? Promise.resolve('observation_off'),
+  },
+  {
+    name: 'history.partitions',
+    intervalSeconds: 6 * HOUR,
+    run: (ctx) => ctx.observation?.historyPartitions() ?? Promise.resolve('observation_off'),
   },
   // ----- Wave 5: the node agent's control plane (control-plane.md §6) -----
   {

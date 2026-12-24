@@ -318,6 +318,10 @@ describe('the registry', () => {
       'drill record-offline': 'restore.drill.offline.record',
       'diagnose query-stats': 'query_stats.list',
       'diagnose query-history': 'query_stats.list',
+      'diagnose query-advice': 'query_stats.list',
+      'diagnose activity-history': 'session.list',
+      'diagnose storage-history': 'table_stats.list',
+      'diagnose table-history': 'table_stats.list',
       'diagnose table-stats': 'table_stats.list',
       'diagnose advisors': 'advisor.run',
       'finding summary': 'finding.summary',
@@ -406,6 +410,35 @@ describe('backup reads', () => {
     expect(await shown({ lastVerifiedBackupAt: null })).toContain('checked: never')
   })
 
+  it('says that a check waits or runs, and that the last one gave no answer', async () => {
+    const shown = async (check: Record<string, unknown>) => {
+      on('GET', `/clusters/${CLS}/backups`, () =>
+        catalog(
+          [
+            {
+              ...backupEntry(1),
+              latestCheck: {
+                operationId: id('op', 9),
+                reason: null,
+                requestedAt: T,
+                startedAt: null,
+                finishedAt: null,
+                ...check,
+              },
+            },
+          ],
+          null,
+        ),
+      )
+      return (await cli(['backup', 'list', CLS])).stdout.replace(/\s+/g, ' ')
+    }
+    expect(await shown({ state: 'waiting' })).toContain('passed; check waits, ')
+    expect(await shown({ state: 'running', startedAt: T })).toContain('passed; being checked, ')
+    const lost = await shown({ state: 'not_finished', reason: 'repository_missing', finishedAt: T })
+    expect(lost).toContain('passed')
+    expect(lost).toContain(`last check gave no answer: ${id('op', 9)}`)
+  })
+
   it('shows the times that can be restored where nothing counts as protection', async () => {
     on('GET', `/clusters/${CLS}/backups`, (): Answer => {
       const [status, body, operation] = catalog([backupEntry(1)], null) as [number, never, string]
@@ -425,6 +458,8 @@ describe('backup reads', () => {
     })
     const text = (await cli(['backup', 'list', CLS])).stdout.replace(/\s+/g, ' ')
     expect(text).toContain('RESTORABLE FROM FIRST TIME LAST TIME')
+    // What is wrong and what nobody proved are told apart.
+    expect(text).toContain('because drill_never; not proven yet: lock_not_proven')
     expect(text).toContain(`${BKR} 2026-10-20T00:00:00Z 2026-10-26T09:00:00Z`)
     expect(text).toContain('They do not count as protection')
   })
@@ -491,6 +526,17 @@ describe('backup reads', () => {
               errorCode: null,
               reason: 'wal_gaps_over_limit',
             },
+            checks: [
+              {
+                subject: 'encryption_subkeys',
+                outcome: 'passed',
+                observed: 'The check found none.',
+                checkedAt: T,
+                recordedAt: T,
+                recordedBy: { identityId: id('idn', 1), name: 'Ada\u001b[31m' },
+                operationId: id('op', 1),
+              },
+            ],
             createdAt: T,
             retiredAt: null,
           },
@@ -504,6 +550,9 @@ describe('backup reads', () => {
     expect(repos.stdout).toContain('withheld')
     expect(repos.stdout).toContain('below_floor')
     expect(repos.stdout).toContain('(wal_gaps_over_limit)')
+    // Who recorded a check, its result and what was seen.
+    expect(repos.stdout).toMatch(/encryption subkeys\s+passed.*Ada.*The check found none/)
+    expect(repos.stdout).not.toContain('\u001b')
     on(
       'GET',
       `/clusters/${CLS}/backup-policy`,
@@ -690,6 +739,29 @@ describe('backup plans', () => {
     expect(out.code, out.stderr).toBe(0)
     expect(sent('POST', path)[0]?.body).toEqual({
       statement: 'The passphrase is in the password manager.',
+    })
+  })
+
+  it('plans the record of a check made by hand, with a time that has a zone', async () => {
+    const path = `/backup-repositories/${BKR}/checks`
+    on('POST', path, plan('planBackupRepositoryCheck', 'backup.repository.record_check'))
+    const record = (at: string) =>
+      cli([
+        ...['backup', 'record-check', BKR, '--subject', 'deletion_lock', '--outcome', 'failed'],
+        ...['--checked-at', at, '--observed', 'A WAL file could be deleted.'],
+      ])
+    for (const at of ['2026-12-01T10:00:00', '2026-02-30T10:00:00Z', 'yesterday']) {
+      const out = await record(at)
+      expect([out.code, out.stderr.includes('--checked-at')], at).toEqual([EXIT.usage, true])
+    }
+    expect(sent('POST', path)).toHaveLength(0)
+    const out = await record('2026-12-01T10:00:00+01:00')
+    expect(out.code, out.stderr).toBe(0)
+    expect(sent('POST', path)[0]?.body).toEqual({
+      subject: 'deletion_lock',
+      outcome: 'failed',
+      checkedAt: '2026-12-01T09:00:00.000Z',
+      observed: 'A WAL file could be deleted.',
     })
   })
 
@@ -1236,6 +1308,407 @@ describe('diagnostics', () => {
     expect(wrong.code).toBe(EXIT.usage)
   })
 
+  it('shows connections over time, and a dash for what was not measured', async () => {
+    const point = {
+      from: T,
+      to: T,
+      state: 'measured',
+      samples: 3,
+      failedSamples: 0,
+      connectionsAverage: 4.5,
+      connectionsMax: 7,
+      activeMax: 2,
+      idleInTransactionMax: 1,
+      lockWaitsMax: 1,
+      samplesWithLockWaits: 1,
+      longestLockWaitMs: 1500,
+      longestTransactionMs: 4242,
+      serverConnectionsMax: 30,
+      maxConnections: 100,
+      deadlocks: null,
+    }
+    on(
+      'GET',
+      `/targets/${TGT}/activity-history`,
+      ok('getActivityHistory', {
+        targetId: TGT,
+        range: '7d',
+        window: { from: T, to: T },
+        bucketSeconds: 7200,
+        points: [
+          point,
+          {
+            ...Object.fromEntries(Object.keys(point).map((k) => [k, null])),
+            from: T,
+            to: T,
+            state: 'no_sample',
+            samples: 0,
+            failedSamples: 2,
+          },
+        ],
+        applications: [
+          {
+            application: 'billing\u001b[2J',
+            role: 'app_rw',
+            connectionsMax: 6,
+            idleInTransactionMax: 1,
+            lockWaitsMax: 0,
+            connections: [6, null],
+          },
+        ],
+        applicationsTruncated: true,
+        sampling: {
+          state: 'failing',
+          intervalSeconds: 300,
+          lastSampleAt: T,
+          lastErrorCode: 'TARGET_UNREACHABLE',
+        },
+        source: 'sampled',
+        observedAt: T,
+      }),
+    )
+    const out = await cli(['diagnose', 'activity-history', TGT, '--range', '7d'])
+    expect(out.code, out.stderr).toBe(0)
+    for (const text of [
+      'billing',
+      '4242',
+      'no sample (failed)',
+      'TARGET_UNREACHABLE',
+      'More app',
+    ]) {
+      expect(out.stdout).toContain(text)
+    }
+    expect(out.stdout).not.toContain('\u001b')
+    expect(sent('GET', `/targets/${TGT}/activity-history`).at(-1)?.query.get('range')).toBe('7d')
+  })
+
+  it('shows the limits per role, the proposals and their way back', async () => {
+    const role = {
+      name: 'app\u001b[2J',
+      connectionLimit: -1,
+      connectionsNow: 6,
+      connectionsHereNow: 6,
+      peak: { connections: 12, at: T },
+      timeouts: [{ name: 'statement_timeout', value: '30s', setFor: 'role' }],
+      verdict: 'set_limit',
+      connectionLimitProposal: {
+        value: '25',
+        sql: 'ALTER ROLE "app" CONNECTION LIMIT 25;',
+        rollbackSql: 'ALTER ROLE "app" CONNECTION LIMIT -1;',
+      },
+      idleTransactions: 0,
+      idleTransactionProposal: null,
+    }
+    on(
+      'GET',
+      `/targets/${TGT}/role-limits`,
+      ok('getRoleLimits', {
+        targetId: TGT,
+        clusterId: CLS,
+        managementMode: 'agent',
+        server: { maxConnections: 100, usableConnections: 97, connectionsNow: 14 },
+        history: {
+          from: T,
+          samples: 7900,
+          incompleteSamples: 0,
+          sampling: {
+            state: 'active',
+            intervalSeconds: 300,
+            lastSampleAt: T,
+            lastErrorCode: null,
+          },
+        },
+        roles: [
+          role,
+          {
+            ...role,
+            name: 'reports',
+            connectionLimit: 20,
+            peak: null,
+            timeouts: [],
+            verdict: 'limit_fits',
+            connectionLimitProposal: null,
+          },
+        ],
+        truncated: true,
+        source: 'live',
+        observedAt: T,
+      }),
+    )
+    const out = await cli(['diagnose', 'role-limits', TGT])
+    expect(out.code, out.stderr).toBe(0)
+    for (const text of [
+      '14 of 97 usable connections',
+      'statement_timeout=30s',
+      'none stored',
+      'set_limit',
+      'limit_fits',
+      'ALTER ROLE "app" CONNECTION LIMIT 25;',
+      'Way back:',
+      'ALTER ROLE "app" CONNECTION LIMIT -1;',
+      'More roles can log in.',
+    ]) {
+      expect(out.stdout).toContain(text)
+    }
+    expect(out.stdout).not.toContain('\u001b')
+    expect(out.stdout.match(/Proposal for/g)).toHaveLength(1)
+  })
+
+  it('shows what observing costs, and never a zero for what is not known', async () => {
+    const cost = {
+      targetId: TGT,
+      window: { from: T, to: T },
+      verdict: 'noticeable',
+      reasons: ['database_time', 'slow_sampler'],
+      samplers: [
+        {
+          name: 'health',
+          runs: 5760,
+          connections: 11520,
+          typicalMs: null,
+          longestMs: null,
+          totalMs: 0,
+          slow: false,
+        },
+        {
+          name: 'storage',
+          runs: 4,
+          connections: 4,
+          typicalMs: 2600,
+          longestMs: 4100,
+          totalMs: 9000,
+          slow: true,
+        },
+      ],
+      connectionMs: 138_288,
+      database: {
+        state: 'measured',
+        since: T,
+        elapsedMs: 86_400_000,
+        calls: 70_000,
+        executionMs: 1_728_000,
+        blocksRead: 12,
+        blocksHit: 34,
+        allExecutionMs: 3_456_000,
+        atLeast: true,
+      },
+      recent: { executionMs: 864_000, coveredMs: 86_400_000 },
+      source: 'live',
+      observedAt: T,
+    }
+    on('GET', `/targets/${TGT}/observation-cost`, ok('getObservationCost', cost))
+    const out = await cli(['diagnose', 'observation-cost', TGT])
+    expect(out.code, out.stderr).toBe(0)
+    for (const text of [
+      'noticeable, database time, slow sampler',
+      'at least 1728000 ms in 70000 calls',
+      '2.000 percent',
+      '50.000 percent',
+      'about 138288 ms in 24 hours (estimate)',
+      'at least 864000 ms, 1.000 percent of one processor, samples cover 24.0 hours',
+      'storage',
+    ]) {
+      expect(out.stdout).toContain(text)
+    }
+    expect(out.stdout).toMatch(/health +5760 +11520 +- +- +- +no/)
+    on(
+      'GET',
+      `/targets/${TGT}/observation-cost`,
+      ok('getObservationCost', {
+        ...cost,
+        verdict: 'not_measured',
+        reasons: [],
+        samplers: [],
+        database: { state: 'extension_missing' },
+        recent: null,
+      }),
+    )
+    const none = await cli(['diagnose', 'observation-cost', TGT])
+    expect(none.stdout).toContain('not measured')
+    expect(none.stdout).toContain('extension missing')
+    expect(none.stdout).toContain('samples cover less than an hour')
+    expect(none.stdout).not.toContain('percent')
+  })
+
+  it('shows growth, unused indexes and one table day by day', async () => {
+    const sampling = {
+      state: 'active',
+      intervalSeconds: 21600,
+      lastSampleAt: T,
+      lastErrorCode: null,
+    }
+    const window = { from: '2026-11-24', to: '2026-12-23' }
+    on(
+      'GET',
+      `/targets/${TGT}/storage-history`,
+      ok('getStorageHistory', {
+        targetId: TGT,
+        range: '30d',
+        window,
+        points: [
+          { day: '2026-12-21', state: 'measured', databaseBytes: 1048576 },
+          { day: '2026-12-22', state: 'no_sample', databaseBytes: null },
+          { day: '2026-12-23', state: 'measured', databaseBytes: 3145728 },
+        ],
+        tables: [
+          {
+            schema: 'public',
+            table: 'orders',
+            firstDay: '2026-12-21',
+            current: true,
+            lastDay: '2026-12-23',
+            firstBytes: 0,
+            lastBytes: 2097152,
+            sizeBytes: 1048576,
+            indexBytes: 1048576,
+            liveRows: 10,
+            deadRows: 3,
+            lastVacuumAt: null,
+            vacuums: null,
+            autovacuums: null,
+            autoanalyzes: null,
+            sequentialScans: 4,
+            indexScans: 5,
+          },
+        ],
+        tablesTruncated: false,
+        indexes: [
+          {
+            schema: 'public',
+            table: 'orders',
+            index: 'orders_old_idx',
+            enforces: false,
+            firstDay: '2026-12-21',
+            current: true,
+            lastDay: '2026-12-23',
+            firstBytes: 8192,
+            sizeBytes: 8192,
+            use: 'unread',
+            unusedSince: '2026-12-21',
+          },
+          {
+            schema: 'public',
+            table: 'orders',
+            index: 'orders_dropped_idx',
+            enforces: false,
+            firstDay: '2026-12-21',
+            current: false,
+            lastDay: '2026-12-22',
+            firstBytes: 8192,
+            sizeBytes: 8192,
+            use: 'unread',
+            unusedSince: '2026-12-21',
+          },
+        ],
+        indexesTruncated: false,
+        unusedIndexes: { afterDays: 28, count: 3, bytes: 24576 },
+        measuredTruncated: true,
+        sampling,
+        source: 'sampled',
+        observedAt: T,
+      }),
+    )
+    const out = await cli(['diagnose', 'storage-history', TGT])
+    expect(out.code, out.stderr).toBe(0)
+    for (const text of [
+      '2 of 3',
+      '+2.0 MiB since 2026-12-21',
+      'orders_old_idx',
+      'none since 2026-12-21',
+      'last measured 2026-12-22',
+      '3 for 28 days',
+      'largest 200',
+    ]) {
+      expect(out.stdout).toContain(text)
+    }
+    const none = {
+      sizeBytes: null,
+      indexBytes: null,
+      liveRows: null,
+      deadRows: null,
+      vacuums: null,
+      autovacuums: null,
+      autoanalyzes: null,
+      sequentialScans: null,
+      indexScans: null,
+      lastVacuumAt: null,
+    }
+    on(
+      'GET',
+      `/targets/${TGT}/storage-history/table`,
+      ok('getTableHistory', {
+        targetId: TGT,
+        schema: 'public',
+        table: 'orders',
+        range: '1y',
+        window,
+        points: [
+          { ...none, day: '2026-12-22', state: 'no_sample' },
+          { ...none, day: '2026-12-23', state: 'measured', sizeBytes: 1048576, liveRows: 77 },
+        ],
+        indexes: [],
+        indexesTruncated: false,
+        sampling,
+        source: 'sampled',
+        observedAt: T,
+      }),
+    )
+    const table = await cli(['diagnose', 'table-history', TGT, 'public', 'orders', '--range', '1y'])
+    expect(table.code, table.stderr).toBe(0)
+    expect(table.stdout).toContain('77')
+    const q = sent('GET', `/targets/${TGT}/storage-history/table`).at(-1)?.query
+    expect([q?.get('schema'), q?.get('table'), q?.get('range')]).toEqual(['public', 'orders', '1y'])
+  })
+
+  it('shows a proposal with its price and the way back, and why another table has none', async () => {
+    on(
+      'GET',
+      `/targets/${TGT}/query-stats/-4711/advice`,
+      ok('getStatementAdvice', {
+        targetId: TGT,
+        queryId: '-4711',
+        digest: HASH,
+        measured: {
+          from: T,
+          to: T,
+          calls: 1000,
+          totalTimeMs: 500000,
+          meanTimeMs: 500,
+          rowsPerCall: 12,
+          pagesPerCall: 900,
+        },
+        proposals: [
+          {
+            rule: 'missing_index',
+            confidence: 'likely',
+            object: 'public.leads',
+            message: 'One call reads 900 pages\u001b[2J.',
+            remediation: 'Create the index.',
+            evidence: { tableRows: 60000 },
+            price: ['About 3 MB of disk.'],
+            sql: 'CREATE INDEX CONCURRENTLY IF NOT EXISTS "leads_a_long_name_that_needs_more_than_eighty_columns_idx"\n  ON "public"."leads" ("a");',
+            rollbackSql: 'DROP INDEX CONCURRENTLY IF EXISTS "public"."i";',
+          },
+        ],
+        notes: [{ code: 'small_table', object: 'public.kinds', message: 'It has 2 pages.' }],
+        source: 'live',
+        observedAt: T,
+      }),
+    )
+    const out = await cli(['diagnose', 'query-advice', '--', TGT, '-4711'])
+    expect(out.code, out.stderr).toBe(0)
+    for (const text of [
+      'missing index (likely) on public.leads',
+      'CREATE INDEX CONCURRENTLY IF NOT EXISTS "leads_a_long_name_that_needs_more_than_eighty_columns_idx"\n  ON "public"."leads" ("a");',
+      'About 3 MB of disk.',
+      'DROP INDEX CONCURRENTLY',
+      'public.kinds: It has 2 pages.',
+    ]) {
+      expect(out.stdout).toContain(text)
+    }
+    expect(out.stdout).not.toContain('\u001b')
+  })
+
   it('reads table statistics with an estimate labeled as such', async () => {
     on(
       'GET',
@@ -1679,6 +2152,53 @@ describe('node plans create their own basis observation (TC-002)', () => {
       clusterId: CLS,
       args: { expectSettings: [] },
     })
+  })
+
+  it('plans the limits of one role, and only those a flag names', async () => {
+    world()
+    planned('postgres.roles.apply')
+    const command = ['node', 'postgres', 'role-limits', NOD, '--cluster', CLS, '--role', 'reports']
+    const both = ['--connection-limit', 'none', '--idle-in-transaction', '5min']
+    const out = await cli([...command, ...both, '--no-wait'])
+    expect(out.code, out.stderr).toBe(0)
+    expect(sent('POST', `/nodes/${NOD}/plans`).at(-1)?.body).toMatchObject({
+      clusterId: CLS,
+      change: {
+        kind: 'postgres.roles.apply',
+        steps: [
+          {
+            op: 'alter_role',
+            role: 'reports',
+            attributes: { connectionLimit: -1, login: null },
+            setting: null,
+          },
+          {
+            op: 'set_role_setting',
+            role: 'reports',
+            attributes: null,
+            database: null,
+            setting: 'idle_in_transaction_session_timeout',
+            value: '5min',
+          },
+        ],
+      },
+    })
+    await cli([...command, '--idle-in-transaction', 'none', '--no-wait'])
+    expect(sent('POST', `/nodes/${NOD}/plans`).at(-1)?.body).toMatchObject({
+      change: { steps: [{ op: 'reset_role_setting', value: null }] },
+    })
+    const plans = sent('POST', `/nodes/${NOD}/plans`).length
+    for (const wrong of [
+      [],
+      ['--connection-limit', '-1'],
+      ['--connection-limit', '5.5'],
+      ['--connection-limit', '100001'],
+      ['--idle-in-transaction', '5 minutes'],
+      ['--idle-in-transaction', '0'],
+    ]) {
+      expect((await cli([...command, ...wrong, '--no-wait'])).code, wrong.join(' ')).toBe(2)
+    }
+    expect(sent('POST', `/nodes/${NOD}/plans`)).toHaveLength(plans)
   })
 
   it('reuses an observation younger than five minutes where the arguments do not depend on the change', async () => {

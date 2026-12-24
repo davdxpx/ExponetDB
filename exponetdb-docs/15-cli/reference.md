@@ -91,9 +91,11 @@ exit codes are in [`README.md`](./README.md).
 | [`node postgres config`](#node-postgres-config) | remote | plan | Plan PostgreSQL parameter changes (managed parameters only; secrets stay references). |
 | [`node postgres hba`](#node-postgres-hba) | remote | plan | Plan the managed pg_hba rules (from --file). |
 | [`node postgres roles`](#node-postgres-roles) | remote | plan | Plan role steps (from --file; passwords only as SCRAM verifiers). |
+| [`node postgres role-limits`](#node-postgres-role-limits) | remote | plan | Plan the connection limit and the idle transaction limit of one role. |
 | [`node postgres extensions`](#node-postgres-extensions) | remote | plan | Plan extension steps (from --file). |
 | [`node postgres tls`](#node-postgres-tls) | remote | plan | Plan rotating the server TLS certificate (from --file: names and validity). |
 | [`node job-keys`](#node-job-keys) | remote | plan | Plan adding or retiring job-signing keys a node trusts. |
+| [`node update-agent`](#node-update-agent) | remote | plan | Plan updating the agent of a node to the release this Control Plane carries. |
 | [`node revoke`](#node-revoke) | remote | plan | Plan revoking a node (the gateway refuses it at its next request). |
 | [`node decommission`](#node-decommission) | remote | plan | Plan decommissioning a node. |
 | [`node enrollment create`](#node-enrollment-create) | remote | mutation | Enroll a node for a server: plan, apply, reveal the token once into a new private file. |
@@ -155,6 +157,12 @@ exit codes are in [`README.md`](./README.md).
 | [`drift check`](#drift-check) | remote | plan | Run a drift check of a target now (expected vs. live schema). |
 | [`diagnose query-stats`](#diagnose-query-stats) | remote | read | Normalized statements of a target with calls, time, rows and I/O over a window (pg_stat_statements). |
 | [`diagnose query-history`](#diagnose-query-history) | remote | read | One statement over time: calls and mean time per interval, and the migrations of the same time. |
+| [`diagnose query-advice`](#diagnose-query-advice) | remote | read | Proposals for one statement with their evidence, price and way back, or why there is none. |
+| [`diagnose activity-history`](#diagnose-activity-history) | remote | read | Connections, lock waits and long transactions over time, and who holds the connections. |
+| [`diagnose role-limits`](#diagnose-role-limits) | remote | read | The connection limit and the time limits of each role, what it used, and proposals. |
+| [`diagnose observation-cost`](#diagnose-observation-cost) | remote | read | What ExponetDB’s own reading costs the database, and whether that is light. |
+| [`diagnose storage-history`](#diagnose-storage-history) | remote | read | Growth of the database and its tables, vacuum runs, and the indexes nobody used. |
+| [`diagnose table-history`](#diagnose-table-history) | remote | read | One table day by day: size, rows, scans and vacuum runs. |
 | [`diagnose table-stats`](#diagnose-table-stats) | remote | read | Table and index sizes, scans, vacuum state, estimated bloat and transaction id age of a target. |
 | [`diagnose advisors`](#diagnose-advisors) | remote | read | Run the live advisors of a target (read-only): security, performance, operations, change safety. |
 | [`session list`](#session-list) | remote | read | Sessions of a target with redacted statements (the pid and start times the session actions take). |
@@ -169,6 +177,7 @@ exit codes are in [`README.md`](./README.md).
 | [`backup ownership`](#backup-ownership) | remote | plan | Plan what ExponetDB may do with an adopted repository (adopted_runs: start runs with the host configuration). |
 | [`backup retire-repository`](#backup-retire-repository) | remote | plan | Plan retiring a backup repository record: it is no longer observed or used; nothing in storage is deleted. |
 | [`backup attest-offline-key`](#backup-attest-offline-key) | remote | plan | Plan a person's attestation that an offline copy of a backup repository's key exists (an attestation, not a proof). |
+| [`backup record-check`](#backup-record-check) | remote | plan | Plan the record of a check you made by hand: the deletion lock or the encryption sub-keys of a backup repository. |
 | [`backup policy set`](#backup-policy-set) | remote | plan | Plan a new revision of a cluster’s backup policy (high: a person applies it with a fresh re-authentication). |
 | [`backup refresh`](#backup-refresh) | remote | mutation | Read the engine catalog of every observed repository of a cluster through its node into the mirror. |
 | [`backup run`](#backup-run) | remote | plan | Plan a backup run into one repository (refused unless backup execution is activated and the repository allows runs). |
@@ -1633,6 +1642,31 @@ Runs: against the server; effect: plan; action: `node.plan`; scopes: `nodes.plan
 | `--no-wait` | With --apply: return once the server accepted the operation. |
 | `--timeout-wait <duration>` | With --apply: how long to wait for the outcome (default 15m). (default 900000) |
 
+### node postgres role-limits
+
+Plan the connection limit and the idle transaction limit of one role.
+
+Plans the change through the node (node.plan): the server binds it to an observation at most 10 minutes old and to the node’s capability; nothing runs before plan apply. Production needs approval.
+
+```text
+exponetdb node postgres role-limits <node> [flags]
+```
+
+Runs: against the server; effect: plan; action: `node.plan`; scopes: `nodes.plan`; output: `PlanView`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `node` (required) | The node id (nod_…). |
+| `--cluster <cls_…>` | The cluster on the node. (required) |
+| `--role <name>` | The role. (required) |
+| `--connection-limit <n>` | Connections at once over all databases of the server; none for no limit. |
+| `--idle-in-transaction <duration>` | End a session that sits idle in a transaction for longer, such as 5min; none removes what is stored for the role. |
+| `--no-inspect` | Do not inspect the cluster first; plan against an observation you made yourself (at most 10 minutes old). |
+| `--apply` | Apply the plan at once and wait. |
+| `--wait` | With --apply: wait until applied and verified (the default). Without --apply nothing is applied. |
+| `--no-wait` | With --apply: return once the server accepted the operation. |
+| `--timeout-wait <duration>` | With --apply: how long to wait for the outcome (default 15m). (default 900000) |
+
 ### node postgres extensions
 
 Plan extension steps (from --file).
@@ -1694,6 +1728,26 @@ Runs: against the server; effect: plan; action: `node.config.update.plan`; scope
 | `node` (required) | The node id. |
 | `--add <key>` | Job key ids to add. |
 | `--retire <key>` | Job key ids to retire. |
+| `--apply` | Apply the plan at once and wait until applied and verified. |
+| `--wait` | With --apply: wait until applied and verified (the default). Without --apply nothing is applied. |
+| `--no-wait` | With --apply: return once the server accepted the operation. |
+| `--timeout-wait <duration>` | With --apply: how long to wait for the outcome (default 15m). (default 900000) |
+
+### node update-agent
+
+Plan updating the agent of a node to the release this Control Plane carries.
+
+The host switches, waits up to 15 minutes for the confirmation ExponetDB sends once the new version answers, and returns to the installed version without it. An update that returns takes longer than the default wait: use --timeout-wait 40m with --apply to see its end.
+
+```text
+exponetdb node update-agent <node> [flags]
+```
+
+Runs: against the server; effect: plan; action: `node.agent.update.plan`; scopes: `registry.manage`; output: `PlanView`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `node` (required) | The node id. |
 | `--apply` | Apply the plan at once and wait until applied and verified. |
 | `--wait` | With --apply: wait until applied and verified (the default). Without --apply nothing is applied. |
 | `--no-wait` | With --apply: return once the server accepted the operation. |
@@ -2814,6 +2868,109 @@ Runs: against the server; effect: read; action: `query_stats.list`; scopes: `dia
 | `--range <24h\|7d\|30d\|1y>` | How far back (default 7d). |
 | `--role <name>` | Only the calls of this database role. |
 
+### diagnose query-advice
+
+Proposals for one statement with their evidence, price and way back, or why there is none.
+
+The query id is the QUERY ID column of `diagnose query-stats`. Put `--` before an id that starts with a minus sign. The proposals rest on the last 7 days of samples and on the catalog and statistics of the tables, read now; the statement is not executed. Nothing is changed: take the SQL into a migration bundle and plan it.
+
+```text
+exponetdb diagnose query-advice <target> <query-id> [flags]
+```
+
+Runs: against the server; effect: read; action: `query_stats.list`; scopes: `diagnostics.read`; output: `StatementAdvice`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `target` (required) | A target id or path. |
+| `query-id` (required) | The query id of pg_stat_statements. |
+| `--role <name>` | Only the calls of this database role. |
+
+### diagnose activity-history
+
+Connections, lock waits and long transactions over time, and who holds the connections.
+
+One sample every five minutes sees one instant: what begins and ends between two samples is not here. A dash is a value nobody measured, never a zero. `session list` shows what is there now.
+
+```text
+exponetdb diagnose activity-history <target> [flags]
+```
+
+Runs: against the server; effect: read; action: `session.list`; scopes: `diagnostics.read`; output: `ActivityHistory`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `target` (required) | A target id or path. |
+| `--range <24h\|7d\|30d\|90d>` | How far back (default 24h). |
+
+### diagnose role-limits
+
+The connection limit and the time limits of each role, what it used, and proposals.
+
+NOW counts every database of the server, MOST SEEN the samples of this database from the last 28 days. A proposal is never applied by itself: plan it with `node postgres role-limits`, or give the SQL to the administrator of a server without a node agent.
+
+```text
+exponetdb diagnose role-limits <target>
+```
+
+Runs: against the server; effect: read; action: `pg_role.list`; scopes: `diagnostics.read`; output: `RoleLimits`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `target` (required) | A target id or path. |
+
+### diagnose observation-cost
+
+What ExponetDB’s own reading costs the database, and whether that is light.
+
+DATABASE is what PostgreSQL counted for the observer role (pg_stat_statements), statements only. The table is measured by ExponetDB over the last 24 hours, so the network is in it.
+
+```text
+exponetdb diagnose observation-cost <target>
+```
+
+Runs: against the server; effect: read; action: `query_stats.list`; scopes: `diagnostics.read`; output: `ObservationCost`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `target` (required) | A target id or path. |
+
+### diagnose storage-history
+
+Growth of the database and its tables, vacuum runs, and the indexes nobody used.
+
+Measured every six hours; the last measurement of each UTC day is kept. An index that enforces a rule (primary key, unique, exclusion) is needed even when no query reads it. Scans on a standby are not counted.
+
+```text
+exponetdb diagnose storage-history <target> [flags]
+```
+
+Runs: against the server; effect: read; action: `table_stats.list`; scopes: `diagnostics.read`; output: `StorageHistory`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `target` (required) | A target id or path. |
+| `--range <30d\|90d\|1y>` | How far back (default 30d). |
+
+### diagnose table-history
+
+One table day by day: size, rows, scans and vacuum runs.
+
+A day without a measurement is a dash, never a zero. Vacuums and scans are counted since the measured day before; a restart of the statistics in between leaves a dash.
+
+```text
+exponetdb diagnose table-history <target> <schema> <table> [flags]
+```
+
+Runs: against the server; effect: read; action: `table_stats.list`; scopes: `diagnostics.read`; output: `TableHistory`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `target` (required) | A target id or path. |
+| `schema` (required) | The schema of the table. |
+| `table` (required) | The name of the table. |
+| `--range <30d\|90d\|1y>` | How far back (default 30d). |
+
 ### diagnose table-stats
 
 Table and index sizes, scans, vacuum state, estimated bloat and transaction id age of a target.
@@ -3095,6 +3252,34 @@ Runs: against the server; effect: plan; action: `backup.repository.attest_offlin
 exponetdb backup attest-offline-key bkr_01J… --statement "Passphrase in the password manager, checked 2026-11-07"
 ```
 
+### backup record-check
+
+Plan the record of a check you made by hand: the deletion lock or the encryption sub-keys of a backup repository.
+
+High: a person applies it with a fresh re-authentication, and a production repository also needs an approval. Record a failed check too. The newest record counts; a lock is checked again within a year. ExponetDB reads no key and touches nothing in the bucket.
+
+```text
+exponetdb backup record-check <repository> [flags]
+```
+
+Runs: against the server; effect: plan; action: `backup.repository.record_check.plan`; scopes: `registry.manage`; output: `PlanView`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `repository` (required) | A backup repository id (bkr_…). |
+| `--subject <deletion_lock\|encryption_subkeys>` | deletion_lock: deleting and overwriting a protected object with the credential of the host were refused, rewriting backup.info was accepted, and that credential cannot change or bypass the lock; encryption_subkeys: the check published with pgBackRest 2.59.3. (required) |
+| `--outcome <passed\|failed>` | What the check showed. A check of the sub-keys that was not possible is recorded as failed. (required) |
+| `--checked-at <time>` | When it was made, with its zone, like 2026-11-04T21:15:00Z. (required) |
+| `--observed <text>` | What you did and saw. Everybody who may read the backups sees it: name no bucket or address, never a key. (required) |
+| `--apply` | Apply the plan at once and wait until applied and verified. |
+| `--wait` | With --apply: wait until applied and verified (the default). Without --apply nothing is applied. |
+| `--no-wait` | With --apply: return once the server accepted the operation. |
+| `--timeout-wait <duration>` | With --apply: how long to wait for the outcome (default 15m). (default 900000) |
+
+```sh
+exponetdb backup record-check bkr_01J… --subject deletion_lock --outcome passed --checked-at 2026-11-04T21:15:00Z --observed "Delete and overwrite of a WAL file refused with the host key, backup.info rewritten"
+```
+
 ### backup policy set
 
 Plan a new revision of a cluster’s backup policy (high: a person applies it with a fresh re-authentication).
@@ -3163,7 +3348,7 @@ Runs: against the server; effect: plan; action: `backup.run.plan`; scopes: `back
 
 Verify one backup with the engine’s verify command; its files count as checked only after the run passed.
 
-An inline operation (low). Waits by default; exit 0 only when the verify passed.
+An inline operation (low). A check of this backup that is already open is followed instead of a second one. Waits by default; exit 0 only when the verify passed.
 
 ```text
 exponetdb backup verify <cluster> <backup> [flags]

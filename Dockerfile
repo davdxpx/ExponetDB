@@ -18,6 +18,11 @@ COPY . .
 RUN bun install --frozen-lockfile --ignore-scripts
 ARG EXPONETDB_BUILD_COMMIT=unknown
 RUN bun run --cwd apps/web build
+# The signed node agent release this commit was built after; without a signed
+# one the image offers no agent update (ADR-0042 §3).
+# Right after a release it waits for the package; `no` builds without waiting.
+ARG EXPONETDB_AGENT_PACKAGE_WAIT=yes
+RUN bun tooling/release/image-agent-package.ts agent-package
 RUN EXPONETDB_BUILD_COMMIT="${EXPONETDB_BUILD_COMMIT}" bun run --cwd apps/server bundle
 
 FROM node:24.22.1-bookworm-slim@sha256:55fb5f5a527ea2c5c4a95f963e48ef90aa38c7b346054fdc8ee9957a2b55d205 AS runtime

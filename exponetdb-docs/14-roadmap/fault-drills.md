@@ -24,8 +24,8 @@ All drills run in throwaway containers or on throwaway test runners, never on a 
   before or after one exact statement, or show an expired certificate.
 - **The object storage of the backup drills is a stand-in** that speaks the part of S3 that pgBackRest
   uses. pgBackRest, PostgreSQL and the node helper are real. The helper runs without systemd there.
-- **The last two groups test the agent without a host**: against a stand-in gateway, and its journal
-  alone. The host scenarios before them run the real agent under systemd.
+- **The groups of the agent alone run without a host**: against a stand-in gateway, or only its journal.
+  The host scenarios run the real agent under systemd.
 
 After a drill that ended "not applied", another change must go through: nothing may stay blocked.
 
@@ -125,6 +125,13 @@ File: `apps/server/test/host/crash-points.host.test.ts`
 | 41 | Killed before the host changed | `effect, before the host changed: nothing is decided before the settle time, then not applied` |
 | 42 | Killed after the host changed | `executed, after the effect and before the statement: the journaled steps prove the reload (ADR-0025)` |
 | 43 | Killed at each of five points of the report | `the one stored statement decides; one job, one effect, never signed again` |
+
+### Node agent: the helper killed at its effect
+
+File: `apps/server/test/host/helper-crash-points.host.test.ts`
+
+| No. | Fault | Drill |
+|---|---|---|
 | 44 | The helper killed before its effect | `helper admitted: the helper recorded the effect and died before it: not applied, and the job is spent` |
 | 45 | The helper killed after its effect | `helper performed: the fragment was written and the agent never heard; applied, not proven, never run again` |
 
@@ -207,6 +214,17 @@ File: `agent/node/internal/helper/ledger_test.go`
 |---|---|---|
 | 63 | The disk of the root helper is full when it records an effect | `TestAFullDiskHealsTheLedger` |
 
+### Node agent: many jobs under faults
+
+File: `agent/node/internal/agent/load_test.go`
+
+Ten thousand jobs a night, one after the other through the whole agent. The gateway is a stand-in and the
+effect only counts; the journal and the statements are real files.
+
+| No. | Fault | Drill |
+|---|---|---|
+| 64 | Failed deliveries, lost answers, envelopes that come twice, an agent that dies and starts again | `TestManyJobsUnderFaults` |
+
 ## 3. Running them
 
 ```bash
@@ -234,3 +252,32 @@ until it is explained: it is never repeated until it is green, and never switche
   clock from the test; its connection is tested with certificates that are not valid now, which is what a
   wrong clock sees.
 - A state directory copied to another host is not detected ([`enrollment.md` §6](../07-node-agent/enrollment.md#6-edge-cases)).
+
+## 5. Other nightly runs
+
+**Old and new versions together.** The server is updated by itself and an agent by hand, so a host runs an
+older agent for a while, and after a way back the server is the older one. Every night the scenarios of
+`apps/server/test/host` run three more times, with systemd: this commit with the agents of the two
+newest agent releases (one after the other on one runner), and the newest server release with the agent
+of this commit. `tooling/dev/mixed-versions.sh` makes such a checkout from the release tags. The
+scenarios are those of the server's side, so the last pair runs the ones that release had. Only the
+world around them (`test/support/host-world.ts`, which rewrites the agent's shipped units for the test)
+is always the one of this commit, because an old one does not know the units of a newer agent. A change
+to that file must not work around something a released server really lacks.
+
+A scenario may expect less of an older agent only where that agent has no way to say something, up to a
+named version, and then it checks that nothing is claimed, or that the refusal names the reason
+(`EXDB_NODE_AGENT_RELEASE` is set for it). Left out: `update` with agents up to 0.9, which cannot update
+themselves, and `agent-capabilities.host.test.ts`.
+
+**PostgreSQL servers that start late.** The switchover lab (`agent/node/internal/replica`) runs with every
+server up 3 s later than usual, in PostgreSQL 16, 17 and 18. That shows time limits that are too short, and steps
+that go on beside a start that is still under way. The time passes before the server writes its lock
+file, so a server that is there but does not answer yet is not what this run shows. The one minute that
+most tests have as a whole grows with the delay (`EXDB_SLOW_PG_SECONDS`); the limits of single steps do not. `tooling/dev/slow-postgres.sh` does that for
+any command; nothing outside of it sees the difference. The databases are real; the service manager is `pg_ctl`.
+
+```bash
+tooling/dev/mixed-versions.sh old-agent 1 /srv/mixed   # run what it prints, bun install there, then a host scenario
+cd agent/node && sudo ../../tooling/dev/slow-postgres.sh 3 go test -tags pglab -run TestPglab ./internal/replica
+```

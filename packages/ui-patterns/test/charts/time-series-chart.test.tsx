@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   describeGapRun,
   findGapRuns,
+  listGaps,
   prepareTimeSeries,
   TimeSeriesChart,
   type TimeSeriesPoint,
@@ -123,6 +124,23 @@ describe('gap runs', () => {
     )
     const [run] = findGapRuns(prepared, 1)
     expect(run?.causes).toEqual(['agent offline', 'collector paused'])
+  })
+
+  it('lists a gap once when every series misses the same span for the same cause', () => {
+    const run = (seriesIndex: number, fromMs: number, cause: string) => ({
+      seriesIndex,
+      fromMs,
+      toMs: fromMs + 1,
+      count: 2,
+      causes: [cause],
+    })
+    const runs = [run(0, 10, 'a'), run(0, 50, 'a'), run(1, 10, 'a'), run(1, 50, 'b')]
+    expect(listGaps(runs, 2)).toEqual([
+      { run: runs[0], shared: true },
+      { run: runs[1], shared: false },
+      { run: runs[3], shared: false },
+    ])
+    expect(listGaps([run(0, 10, 'a')], 1)).toEqual([{ run: run(0, 10, 'a'), shared: false }])
   })
 })
 

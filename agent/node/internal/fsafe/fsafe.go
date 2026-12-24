@@ -151,6 +151,20 @@ func (d *Dir) ReadFile(name string, max int64) ([]byte, Stat, error) {
 	return data, st, nil
 }
 
+// OpenFile opens a regular file of the directory for reading, however large
+// it is: the caller bounds what it reads.
+func (d *Dir) OpenFile(name string) (*os.File, error) {
+	f, err := d.open(name, syscall.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := statOf(f); err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	return f, nil
+}
+
 // Owner is the owner and mode a written file gets.
 type Owner struct {
 	UID, GID int

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The update lab (ADR-0042 §10, piece 2): the switch to a new version of the
+# The update lab (ADR-0042 §10, pieces 2 and 3): the switch to a new version of the
 # node agent and the way back, on hosts that are containers with a real
 # systemd. The guard and the links are the real ones; the agent is a stand-in
 # and the root helper the end-to-end build, which can hold at one step. There
@@ -22,7 +22,7 @@ trap cleanup EXIT
 
 image="${LAB_IMAGE:-exponetdb-update-lab}"
 if [ -z "${LAB_IMAGE:-}" ]; then docker build -q -t "$image" packaging/update-lab > /dev/null; fi
-go build -o "$work/pack" ./packaging/update-lab/pack
+CGO_ENABLED=0 go build -o "$work/pack" ./packaging/update-lab/pack
 for v in 1.0.0 1.1.0; do
   CGO_ENABLED=0 go build -tags e2e -trimpath -ldflags "-s -w -X main.version=$v" -o "$work/helper-$v" ./cmd/exponetdb-node-helper
 done
@@ -75,6 +75,25 @@ host_up() { # deadline
 }
 order() { lab exponetdb-node-helper lab-prepare "/opt/releases/$1"; }
 confirm() { lab exponetdb-node-helper lab-confirm "/opt/releases/$1"; }
+# The same through the root helper in its own unit, with a job signed for this
+# host and sent by the agent's user (piece 3).
+enroll() {
+  "$work/pack" -host "$work/etc-$scenario"
+  on mkdir -p /etc/exponetdb-node /etc/postgresql # the unit names both
+  docker cp -q "$work/etc-$scenario/." "$host:/etc/exponetdb-node/"
+  docker cp -q "$work/pack" "$host:/opt/pack"
+  on sh -c 'chown -R root:root /etc/exponetdb-node && chmod 0755 /etc/exponetdb-node /opt/pack && chmod 0600 /etc/exponetdb-node/helper-trust.json'
+  drop_in exponetdb-node-helper.service '[Service]\nEnvironment=EXPONETDB_NODE_HELPER_E2E_UPDATE=/etc/update-lab.json EXPONETDB_NODE_E2E_CLOCK=synchronized\n'
+  on systemctl daemon-reload
+}
+as_agent() { on runuser -u exponetdb-node -- /opt/pack "$@"; }
+job_order() { # release; sets update
+  as_agent -deliver "/opt/releases/$1" || return 1
+  update="$(as_agent -job start -release "/opt/releases/$1")" || return 1
+  update="${update#*\"updateId\":\"}"; update="${update%%\"*}"
+}
+job_confirm() { as_agent -job confirm -release "/opt/releases/$1" -update "$update" > /dev/null; }
+guard_runs() { on systemctl -q is-active exponetdb-node-update-guard.service; }
 hold() { on sh -c "printf '%s' '$1' > /run/update-lab-hold"; }
 drop_in() { on sh -c "mkdir -p /etc/systemd/system/$1.d && printf '$2' > /etc/systemd/system/$1.d/fault.conf"; }
 kill_guard() { # the next hold, or none
@@ -134,6 +153,39 @@ run_scenario() {
       order good || fail order
       until_true 30 state_is watching || fail "not switched"
       confirm good || fail confirm
+      expect confirmed "" 1.1.0 ;;
+    by-job)
+      host_up 60; enroll
+      [[ "$(as_agent -job status)" == *'"update":null'* ]] || fail "a status before the first update"
+      job_order good || fail order
+      until_true 30 state_is watching || fail "not switched"
+      ! as_agent -job start -release /opt/releases/good > /dev/null 2>&1 || fail "a second order"
+      until_true 15 job_confirm good || fail confirm
+      expect confirmed "" 1.1.0
+      [[ "$(as_agent -job status)" == *'"helperVersion":"1.1.0-e2e"'*'"state":"confirmed"'* ]] || fail "$(as_agent -job status)" ;;
+    by-job-unconfirmed)
+      host_up 5; enroll; job_order good || fail order; expect returned not_confirmed_in_time 1.0.0
+      [[ "$(as_agent -job status)" == *'"helperVersion":"1.0.0-e2e"'*'"state":"returned"'* ]] || fail "$(as_agent -job status)" ;;
+    by-job-forged)
+      # What the release key did not sign stays out, whoever delivers it.
+      host_up 60; enroll; as_agent -deliver /opt/releases/good || fail deliver
+      on sh -c 'cd /var/lib/exponetdb-node/update && for f in ????????????????????????????????*; do echo >> "$f"; done'
+      [[ "$(as_agent -job start -release /opt/releases/good 2>&1 || true)" == *"is not the file the manifest names"* ]] || fail "a changed file was accepted"
+      ! record 2> /dev/null || fail "a record"
+      runs 1.0.0
+      job_order good || fail order
+      until_true 30 state_is watching || fail "not switched"
+      until_true 15 job_confirm good || fail confirm
+      expect confirmed "" 1.1.0 ;;
+    guard-stopped)
+      # The helper starts the guard of an open update again.
+      host_up 60; enroll; job_order good || fail order
+      until_true 30 state_is watching || fail "not switched"
+      on systemctl stop exponetdb-node-update-guard.service
+      ! guard_runs || fail "the guard still runs"
+      on systemctl restart exponetdb-node-helper.service || fail "the helper did not start"
+      until_true 15 guard_runs || fail "the guard was not started again"
+      until_true 15 job_confirm good || fail confirm
       expect confirmed "" 1.1.0 ;;
     unconfirmed) host_up 5; order good || fail order; expect returned not_confirmed_in_time 1.0.0 ;;
     agent-crashes) host_up 60; order crash || fail order; expect returned agent_restarts 1.0.0 ;;
@@ -271,7 +323,7 @@ run_scenario() {
   esac
 }
 
-all=(confirmed from-copied-files unconfirmed agent-crashes helper-crashes agent-unit-broken helper-unit-broken socket-unit-broken return-fails guard-killed restarts-in-the-watch
+all=(confirmed by-job by-job-unconfirmed by-job-forged guard-stopped from-copied-files unconfirmed agent-crashes helper-crashes agent-unit-broken helper-unit-broken socket-unit-broken return-fails guard-killed restarts-in-the-watch
   guard-killed-in-the-switch settle-fails reload-fails socket-fails helper-keeps-the-lock no-inodes reload-refused helper-hangs umask
   cut-there-copied-1 cut-there-staged-1 cut-there-write-prepared-1 cut-there-write-switching-1 cut-there-stopped-1
   cut-there-link-current-1 cut-there-sync-current-1 cut-there-before-write-watching-1 cut-there-write-watching-1

@@ -40,6 +40,7 @@ import {
   BackupIdSchema,
   BackupPolicyBodySchema,
   BackupRepositoryAdoptRequestSchema,
+  BackupRepositoryCheckRequestSchema,
   BackupRepositoryIdSchema,
   BackupRepositoryOfflineKeyAttestRequestSchema,
   BackupRepositoryOwnershipRequestSchema,
@@ -413,6 +414,11 @@ export async function legacyRequest<T>(run: () => Promise<T>): Promise<T> {
   } finally {
     legacyRequests--
   }
+}
+
+function storageRange(call: Parameters<Handler>[1]): '30d' | '90d' | '1y' | undefined {
+  const range = field(call.query, 'range')
+  return range === '30d' || range === '90d' || range === '1y' ? range : undefined
 }
 
 export const HANDLERS: Readonly<Record<string, Handler>> = {
@@ -1888,6 +1894,14 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
         idempotency(call),
       ),
     ),
+  planNodeAgentUpdate: async (app, call) =>
+    value(
+      await app.nodes.planAgentUpdate(
+        caller(call),
+        NodeIdSchema.parse(field(call.params, 'nodeId')),
+        idempotency(call),
+      ),
+    ),
   planNodeDecommissioning: async (app, call) =>
     value(
       await app.nodes.planDecommissioning(
@@ -1952,6 +1966,15 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
         caller(call),
         BackupRepositoryIdSchema.parse(field(call.params, 'repositoryId')),
         BackupRepositoryOfflineKeyAttestRequestSchema.parse(call.body),
+        idempotency(call),
+      ),
+    ),
+  planBackupRepositoryCheck: async (app, call) =>
+    value(
+      await app.backups.planRepositoryCheck(
+        caller(call),
+        BackupRepositoryIdSchema.parse(field(call.params, 'repositoryId')),
+        BackupRepositoryCheckRequestSchema.parse(call.body),
         idempotency(call),
       ),
     ),
@@ -2256,6 +2279,37 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
       }),
     )
   },
+  getStatementAdvice: async (app, call) =>
+    value(
+      await app.performance.statementAdvice(caller(call), target(call), {
+        queryId: String(field(call.params, 'pgQueryId')),
+        role: optionalText(call.query, 'role'),
+      }),
+    ),
+  getActivityHistory: async (app, call) => {
+    const range = field(call.query, 'range')
+    return value(
+      await app.performance.activityHistory(
+        caller(call),
+        target(call),
+        range === '24h' || range === '7d' || range === '30d' || range === '90d' ? range : undefined,
+      ),
+    )
+  },
+  getRoleLimits: async (app, call) =>
+    value(await app.performance.roleLimits(caller(call), target(call))),
+  getObservationCost: async (app, call) =>
+    value(await app.performance.observationCost(caller(call), target(call))),
+  getStorageHistory: async (app, call) =>
+    value(await app.performance.storageHistory(caller(call), target(call), storageRange(call))),
+  getTableHistory: async (app, call) =>
+    value(
+      await app.performance.tableHistory(caller(call), target(call), {
+        schema: String(field(call.query, 'schema')),
+        table: String(field(call.query, 'table')),
+        range: storageRange(call),
+      }),
+    ),
   getTableStats: async (app, call) => {
     const limit = field(call.query, 'limit')
     return value(

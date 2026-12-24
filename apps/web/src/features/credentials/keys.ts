@@ -29,8 +29,22 @@ export const credentialKeys = {
   list: (clusterId: string) => ['clusters', 'credentials', clusterId] as const,
 }
 
-/** How often the page asks again while a submission is pending (the worker verifies it). */
+/** How often the page asks again while a submission is pending (the worker verifies it)… */
 export const CREDENTIAL_POLL_MS = 10_000
+/** …and in the minute after one, when the worker's first login is seconds away. */
+export const CREDENTIAL_POLL_NEW_MS = 2_000
+
+/** The pause before the page reads the list again; `false` when nothing is pending. */
+export function credentialPollMs(
+  items: readonly CredentialView[] | undefined,
+  nowMs: number,
+): number | false {
+  const pending = (items ?? []).filter((item) => item.state === 'pending')
+  if (pending.length === 0) return false
+  return pending.some((item) => Math.abs(nowMs - Date.parse(item.submittedAt)) < 60_000)
+    ? CREDENTIAL_POLL_NEW_MS
+    : CREDENTIAL_POLL_MS
+}
 
 export function credentialListQuery(client: ApiClient, clusterId: string) {
   return queryOptions({
@@ -38,10 +52,7 @@ export function credentialListQuery(client: ApiClient, clusterId: string) {
     queryFn: ({ signal }) =>
       client.operation('listClusterCredentials', { params: { clusterId }, signal }),
     enabled: isClusterId(clusterId),
-    refetchInterval: (query) =>
-      query.state.data?.items.some((item) => item.state === 'pending') === true
-        ? CREDENTIAL_POLL_MS
-        : false,
+    refetchInterval: (query) => credentialPollMs(query.state.data?.items, Date.now()),
   })
 }
 
