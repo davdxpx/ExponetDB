@@ -79,7 +79,6 @@ export const targetMessages = {
   'target.lifecycle.registered': 'Registered',
   'target.lifecycle.suspended': 'Suspended',
   'target.lifecycle.decommissioned': 'Decommissioned',
-  'target.schema.kind': 'Object kind: {kind}',
   'target.state.observation': 'Source: {source}. Observed',
   'target.state.observationNoSource': 'Source: not reported. Observed',
   'target.state.readHealth': 'Read health again',

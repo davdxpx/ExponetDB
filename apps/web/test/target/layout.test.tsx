@@ -2,6 +2,7 @@ import '@testing-library/jest-dom/vitest'
 import { cleanup, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { t } from '../../src/lib/i18n/i18n.ts'
 import { TARGET_NAV, targetHref } from '../../src/shell/navigation.ts'
 import { mountApp, project, World } from './support.tsx'
 
@@ -101,7 +102,11 @@ describe('route parameters: anything that is not a slug is "page not found" and 
   it('opens a schema kind', async () => {
     mountApp('/t/shop/platform/staging/schema/tables', worldWithProject())
     expect(await screen.findByRole('heading', { level: 1, name: 'Schema' })).toBeInTheDocument()
-    expect(screen.getByText('Object kind: tables')).toBeInTheDocument()
+    const kinds = await screen.findByRole('navigation', { name: t('schema.nav.label') })
+    expect(within(kinds).getByRole('link', { name: 'Tables' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    )
   })
 })
 
