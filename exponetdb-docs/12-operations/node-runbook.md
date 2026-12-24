@@ -39,31 +39,55 @@ reached ExponetDB. It needs a release that brings the command (after 0.9.0).
 
 1. On your computer, register the server and its cluster and create a token
    (§3, steps 1 and 2). It lasts 30 minutes.
-2. On the server, download the archive of its architecture,
-   `exponetdb-node-<version>.manifest.json`, its `.sig` if the release has one,
-   and `exponetdb-node-<version>.SHA256SUMS` from the release
-   `node-agent@<version>` into an empty directory of root's own. **Check before
-   you run anything of it**, then start the setup from the unpacked archive:
-
-   ```sh
-   sha256sum -c exponetdb-node-<version>.SHA256SUMS --ignore-missing &&
-   tar -xzf exponetdb-node-<version>-linux-amd64.tar.gz --no-same-owner &&
-   sudo exponetdb-node-<version>-linux-amd64/exponetdb-node-helper-<version>-linux-amd64 setup
-   ```
-
-   The checksums show a damaged download, not a forged one; §2.2 step 1 says
-   how to check the origin.
+2. ExponetDB shows one line with the token, in the Web App below "Reveal token"
+   and at the end of `exponetdb node enrollment create`. Paste it into a
+   terminal on the new server. It begins with `sudo sh -c`; as root on a server
+   without `sudo`, leave that one word out. The token is not part of the line.
+   If ExponetDB shows no line, it says why: take the steps below instead.
 3. It asks for the token, which is not shown while you paste it. Then it lists
    every change and goes on only when you type `yes`.
 4. On your computer: `exponetdb node enrollment status <server> --wait` ends
    with `active`.
+
+**What the line does.** It downloads the package of the server's architecture,
+its manifest and its signature from the release `node-agent@<version>` on GitHub
+into a new directory of root's own, and compares each file with the SHA-256 that
+stands in the line. Only when all three fit does it unpack the package and start
+its `setup`. Otherwise it says
+`Not installed`, with the reason, and the setup does not begin. It removes the
+download again, also when you stop it; after a power cut or `kill -9` it
+may stay as `/root/exponetdb-node.*`: delete it. Nothing secret is in it. The digests come from the signed release this
+ExponetDB carries, whose signature the build of its image checked
+([ADR-0042 §3](../01-architecture/adr/0042-agent-updates-through-exponetdb.md)).
+So the line is as trustworthy as the page you copy it from: take it only from
+your own ExponetDB. The server needs `curl` or `wget` and has to reach
+`github.com`. Options go to the end of the line, for example
+`--cluster 17/main`.
+
+**Without the line:** when this ExponetDB carries no signed release of the agent, or
+one that has no `setup` yet (0.9.0 and older), or one whose manifest does not name
+the packages of both amd64 and arm64 (agents of the one it names still update to
+it), or when the server does not reach GitHub. In place of step 2, bring the archive of the server's architecture,
+`exponetdb-node-<version>.manifest.json`, its `.sig` if the release has one, and
+`exponetdb-node-<version>.SHA256SUMS` from the release `node-agent@<version>` into
+an empty directory of root's own. **Check before you run anything of it**, then
+start the setup from the unpacked archive:
+
+```sh
+sha256sum -c exponetdb-node-<version>.SHA256SUMS --ignore-missing &&
+tar -xzf exponetdb-node-<version>-linux-amd64.tar.gz --no-same-owner &&
+sudo exponetdb-node-<version>-linux-amd64/exponetdb-node-helper-<version>-linux-amd64 setup
+```
+
+The checksums show a damaged download, not a forged one; §2.2 step 1 says
+how to check the origin.
 
 | Option | Meaning |
 |---|---|
 | `--check` | only show what would change; works without a token |
 | `--cluster 17/main` | look after this cluster only; repeat it for more. Without it: every running one |
 | `--token-file <file>`, `--yes` | for a run without a terminal; `-` reads the token from standard input. The token never goes onto the command line |
-| `--from <directory>`, `--manifest <file>`, `--signature <file>` | where the unpacked release, its manifest and its signature lie, when not as in step 2 |
+| `--from <directory>`, `--manifest <file>`, `--signature <file>` | where the unpacked release, its manifest and its signature lie, when not as in the steps without the line |
 
 What it does to PostgreSQL, without a restart: two rules at the top of
 `pg_hba.conf`, one line at the top of `pg_ident.conf`, a reload, and then the
@@ -75,7 +99,7 @@ rules below say. Both files are copied to
 go back as they were when it finds an error. A reload also puts changes into
 effect that were already waiting in the files.
 
-**When it breaks off,** run the same command again: it goes on where it was,
+**When it breaks off,** run the same line or command again: it goes on where it was,
 with the clusters it had begun with. It refuses while the agent is being
 updated, and when the agent was updated in between to a newer version than the
 package's: use the package of that version then. A `config.json` you edited in between stays
