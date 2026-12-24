@@ -154,8 +154,15 @@ privileges) nor `pgstattuple`. `statsSince` is
   days and drops those older than the retention (30 days, 7 to 90);
   `statements.rollup` (daily) recomputes the daily aggregates of the last
   three finished UTC days from the deltas (idempotent upserts).
-  **[OPEN]** The 400-day retention of `statement_daily` is not enforced: the
-  bundle forbids deletes, so a pruning needs a new bundle.
+  The task every 6 h, not the sampling round, also removes the daily aggregates older than 400
+  days through `observation.prune_statement_daily`: steps of
+  2,000 rows, each a transaction of its own, at most 50 steps a run. The
+  database refuses to delete a day of the last 90 days, to move a row to
+  another day and to truncate the table; neither the worker nor serve may
+  delete from the table itself. **[OBSERVED]** (2026-12-23,
+  PostgreSQL 17 in a container, 700,000 rows with 300,000 expired) three runs
+  removed them in about 0.6 s each; writes to the same table meanwhile took
+  at most 6 ms, and a run with nothing to remove 4 ms.
 
 ### 2.1 The history of one statement
 

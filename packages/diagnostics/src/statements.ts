@@ -677,8 +677,36 @@ export async function maintainStatementPartitions(
   return { created: created.rows[0]?.int('n') ?? 0, dropped: dropped.rows[0]?.int('n') ?? 0 }
 }
 
+/** Rows one step removes, and the steps of one run: a backlog goes over several runs. */
+const DAILY_PRUNE_ROWS = 2_000
+const DAILY_PRUNE_STEPS = 50
+
 /**
- * The daily aggregates (400 days, data-retention.md §2) of the finished UTC
+ * Removes the daily aggregates past their retention (data-retention.md §1: 400
+ * days, 90 to 1830) in steps of a bounded number of rows. Each step is a
+ * transaction of its own, so nothing waits for a whole run.
+ */
+export async function pruneStatementDaily(
+  worker: Queryable,
+  retentionDays = 400,
+): Promise<{ readonly removed: number }> {
+  const days = Math.min(1830, Math.max(90, Math.trunc(retentionDays)))
+  let removed = 0
+  for (let step = 0; step < DAILY_PRUNE_STEPS; step++) {
+    const { rows } = await worker.query(
+      'observation.statements.daily.prune',
+      'SELECT observation.prune_statement_daily($1, $2) AS n',
+      [days, DAILY_PRUNE_ROWS],
+    )
+    const n = rows[0]?.int('n') ?? 0
+    removed += n
+    if (n < DAILY_PRUNE_ROWS) break
+  }
+  return { removed }
+}
+
+/**
+ * The daily aggregates (400 days, data-retention.md §1) of the finished UTC
  * days of the last `lookbackDays`: recomputed from the deltas, so a run
  * that is repeated, or that comes late, writes the same rows.
  */

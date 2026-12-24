@@ -9,8 +9,10 @@ import {
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { Harness } from '../../registry/test/harness.ts'
 import {
+  pruneStatementDaily,
   queryStats,
   statementHistory as readHistory,
+  rollupStatements,
   type StatementHistoryRequest,
   sampleStatements,
 } from '../src/index.ts'
@@ -299,5 +301,118 @@ describe('the history of a statement', () => {
     )
     const day = await statementHistory(h.serve, target, { queryId: '97', range: '24h' })
     expect(day.total.calls).toBe(3)
+  })
+})
+
+describe('the retention of the daily aggregates', () => {
+  /** One row per number, on the day `ageDays` ago. */
+  const wroteMany = (ageDays: number, rows: number) =>
+    h.db.asSuperuser((c) =>
+      c.query(
+        `INSERT INTO observation.statement_daily
+           (target_id, day, statement_key, queryid, normalized_text, text_redacted, calls, total_time_ms, rows, samples)
+         SELECT $1, $2, 'sha256:' || encode(sha256(convert_to('kept ' || i, 'UTF8')), 'hex'), '1', 'select $1', false, 1, 1, 0, 1
+           FROM generate_series(1, $3::int) i`,
+        [target.targetId, iso(TODAY - ageDays * DAY).slice(0, 10), rows],
+      ),
+    )
+  const rowsOn = async (ageDays: number): Promise<number> =>
+    Number(
+      (
+        await h.db.asSuperuser((c) =>
+          c.query(
+            'SELECT count(*)::int AS n FROM observation.statement_daily WHERE target_id = $1 AND day = $2',
+            [target.targetId, iso(TODAY - ageDays * DAY).slice(0, 10)],
+          ),
+        )
+      ).rows[0]?.['n'],
+    )
+
+  it('removes the expired days in steps and keeps the day of the limit', async () => {
+    await wroteMany(500, 3000)
+    await wroteMany(401, 1500)
+    await wroteMany(400, 3)
+    let steps = 0
+    const counted = {
+      query: (...args: Parameters<Harness['worker']['query']>) => {
+        steps++
+        return h.worker.query(...args)
+      },
+    } as Harness['worker']
+    expect(await pruneStatementDaily(counted)).toEqual({ removed: 4500 })
+    expect(steps).toBe(3)
+    expect([await rowsOn(500), await rowsOn(401), await rowsOn(400)]).toEqual([0, 0, 3])
+    expect(await pruneStatementDaily(h.worker)).toEqual({ removed: 0 })
+  })
+
+  it('never removes a day of the last 90, whoever deletes', async () => {
+    await wroteMany(91, 2)
+    await wroteMany(90, 2)
+    // A shorter retention than the lower bound is raised to it.
+    await pruneStatementDaily(h.worker, 1)
+    expect([await rowsOn(91), await rowsOn(90)]).toEqual([0, 2])
+    await wroteMany(91, 2)
+    const deleteDay = (ageDays: number) =>
+      h.db.asSuperuser(async (c) => {
+        // The day is judged in UTC, whatever the session's time zone says.
+        await c.query("SET TimeZone = 'Pacific/Kiritimati'")
+        await c.query('DELETE FROM observation.statement_daily WHERE day = $1', [
+          iso(TODAY - ageDays * DAY).slice(0, 10),
+        ])
+      })
+    await expect(deleteDay(90)).rejects.toMatchObject({ code: 'EXA01' })
+    await deleteDay(91)
+    expect([await rowsOn(91), await rowsOn(90)]).toEqual([0, 2])
+    await expect(
+      h.db.asSuperuser((c) => c.query('TRUNCATE observation.statement_daily')),
+    ).rejects.toMatchObject({ code: 'EXA01' })
+    // The worker may rewrite the numbers of a day, but not move them to a day that is removed.
+    await expect(
+      h.worker.query(
+        'test.move',
+        'UPDATE observation.statement_daily SET day = day - 1500 WHERE target_id = $1',
+        [target.targetId],
+      ),
+    ).rejects.toMatchObject({ code: 'control_store_append_only' })
+    expect(await rowsOn(90)).toBe(2)
+    for (const args of ['89, 1', '1831, 1', '400, 0', '400, 10001', 'NULL, 1', '400, NULL']) {
+      await expect(
+        h.db.asSuperuser((c) => c.query(`SELECT observation.prune_statement_daily(${args})`)),
+      ).rejects.toMatchObject({ code: '22023' })
+    }
+  })
+
+  it('lets neither the worker nor serve delete a row', async () => {
+    for (const login of [h.worker, h.serve]) {
+      await expect(
+        login.query(
+          'test.delete',
+          "DELETE FROM observation.statement_daily WHERE day < '2000-01-01'",
+        ),
+      ).rejects.toMatchObject({ code: 'control_store_permission_denied' })
+    }
+    await expect(
+      h.serve.query('test.prune', 'SELECT observation.prune_statement_daily(400, 1)'),
+    ).rejects.toMatchObject({ code: 'control_store_permission_denied' })
+  })
+
+  it('holds up neither a sample nor the rollup, and passes over rows another run holds', async () => {
+    const yesterday = TODAY - DAY / 2
+    const k = key('while pruning')
+    await wroteMany(450, 10)
+    await h.db.asSuperuser(async (c) => {
+      await c.query('BEGIN')
+      const step = await c.query('SELECT observation.prune_statement_daily(400, 4) AS n')
+      expect(step.rows[0]?.['n']).toBe(4)
+      // The step is not committed: a waiting writer would run into its lock timeout.
+      await wrote(yesterday, [
+        { key: k, queryId: '77', role: 'app', text: 'select $1', calls: 5, ms: 5 },
+      ])
+      await rollupStatements(h.worker, 3)
+      expect(await pruneStatementDaily(h.worker)).toEqual({ removed: 6 })
+      await c.query('COMMIT')
+    })
+    expect(await rowsOn(450)).toBe(0)
+    expect(await rowsOn(1)).toBeGreaterThan(0)
   })
 })
