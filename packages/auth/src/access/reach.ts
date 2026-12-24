@@ -1,6 +1,7 @@
 import {
   type BindingScope,
   type BuiltInRoleId,
+  isBuiltInRoleId,
   type Permission,
   roleNeedsApprovalAbove,
   rolePermissions,
@@ -109,6 +110,35 @@ export function permissionsNotHeld(
   chain: SubjectChain,
 ): Permission[] {
   return rolePermissions(roleId).filter((p) => covering(grants, p, chain).length === 0)
+}
+
+/**
+ * Whether the holder has every permission of the person's live roles, each at a scope covering
+ * that role, also when the person is not active yet. True for a person without a role. A caller
+ * that acts on the answer locks the person's identity first: a role is written under that lock.
+ */
+export async function holdsRolesOf(
+  q: Queryable,
+  holder: IdentityId,
+  person: IdentityId,
+): Promise<boolean> {
+  const { rows } = await q.query(
+    'auth.reach.roles_of_person',
+    `SELECT DISTINCT b.role_id, b.scope_kind, b.scope_id
+       FROM auth.role_bindings b WHERE b.identity_id = $1 AND ${liveBinding('b')}`,
+    [person],
+  )
+  if (rows.length === 0) return true
+  const grants = await loadGrants(q, holder)
+  for (const row of rows) {
+    const roleId = row.text('role_id')
+    const scope = bindingScope(row.text('scope_kind'), row.textOrNull('scope_id'))
+    if (!isBuiltInRoleId(roleId) || scope === undefined) return false
+    // A scope the registry does not know is covered by a role for the installation only.
+    const chain = (await scopeChain(q, scope)) ?? {}
+    if (permissionsNotHeld(grants, roleId, chain).length > 0) return false
+  }
+  return true
 }
 
 /**

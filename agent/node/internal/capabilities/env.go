@@ -24,6 +24,9 @@ import (
 
 // Helper calls the root helper with the signed job envelope.
 type Helper interface {
+	// Ready returns once the helper runs; it is asked before a change begins
+	// that needs the helper.
+	Ready(ctx context.Context) error
 	Call(ctx context.Context, op string, envelope canon.Object) (canon.Object, error)
 }
 
@@ -54,6 +57,15 @@ var ErrPrecondition = errors.New("precondition_failed")
 
 func preconditionf(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", ErrPrecondition, fmt.Sprintf(format, args...))
+}
+
+// beginWithHelper begins an effect that the helper takes part in: without a
+// running helper it does not begin.
+func (e *Env) beginWithHelper(ctx context.Context, run *agent.Run) error {
+	if err := e.Helper.Ready(ctx); err != nil {
+		return err
+	}
+	return run.BeginEffect()
 }
 
 func (e *Env) role() string {

@@ -7,7 +7,9 @@
 Description=ExponetDB node agent
 Documentation=file:///usr/share/doc/exponetdb-node/node-runbook.md
 Wants=network-online.target exponetdb-node-helper.socket
-After=network-online.target exponetdb-node-helper.socket postgresql.service
+# After= the helper's service orders the stop: a change that is carried to its
+# end still finds its helper.
+After=network-online.target exponetdb-node-helper.socket exponetdb-node-helper.service postgresql.service
 # Not Requires=: stopping the helper socket (an operator, a package's prerm,
 # systemctl isolate) must not stop the agent. Without its helper the agent
 # refuses effects and keeps serving reads and heartbeats.
@@ -19,7 +21,7 @@ Group=exponetdb-node
 ExecStart=/usr/bin/exponetdb-node run --config /etc/exponetdb-node/config.json
 Restart=on-failure
 RestartSec=5s
-# A running job finishes or is reported interrupted; a stop never waits long.
+# A begun change gets 20 s to end and 5 s for its report (architecture.md §3).
 TimeoutStopSec=30s
 StateDirectory=exponetdb-node
 StateDirectoryMode=0700
