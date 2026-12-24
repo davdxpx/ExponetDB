@@ -27,6 +27,7 @@ import {
 } from '@exponetdb/operations'
 import {
   controlStoreSigns,
+  eventTriggerFunctionsForeign,
   ledgerOwnerCanCreate,
   readMarker,
   sql,
@@ -97,6 +98,16 @@ export interface RegistryPlanContext {
   readonly controlStoreSystemIdentifier: () => Promise<string>
   /** The addresses serve and the worker reach managed clusters from (`EXPONETDB_EGRESS_ADDRESSES`). */
   readonly egressAddresses?: readonly string[]
+  /** The agent release this process's image carries (ADR-0042 §3); read by the node planner only. */
+  readonly agentRelease?: () => Promise<
+    | {
+        readonly version: string
+        readonly commit: string
+        readonly protocolMajors: readonly number[]
+        readonly manifestDigest: string
+      }
+    | undefined
+  >
 }
 
 export interface Draft {
@@ -1287,6 +1298,9 @@ async function inspectForRegistration(
     // UXT-2 round 2 F-N1: without the per-database grant the stamp cannot create the ledger.
     if (!(await ledgerOwnerCanCreate(opened.session))) {
       throw registrationRefused('ledger_owner_cannot_create')
+    }
+    if (await eventTriggerFunctionsForeign(opened.session)) {
+      throw registrationRefused('event_trigger_function_owner')
     }
     return { markerBefore: 'absent', oid }
   } finally {

@@ -1,4 +1,5 @@
 import { type Application, type Caller, operationView } from '@exponetdb/application'
+import { remediationOf } from '@exponetdb/contracts'
 import { type MigratedTestDatabase, migratedTestDatabase } from '@exponetdb/control-store/testing'
 import {
   type ClusterId,
@@ -14,6 +15,7 @@ import { createLogger, MetricsRegistry } from '@exponetdb/observability'
 import {
   claimNextOperation,
   type DispatchAdmission,
+  type ExecutionContext,
   KindRegistry,
   type OperationKind,
   processNextOperation,
@@ -95,6 +97,11 @@ async function respond(capability: string): Promise<JsonObject> {
 /** What the simulated node answers to `postgres.status@1`; a test flips `running` for one case. */
 let running = true
 
+const PG_TRGM = { name: 'pg_trgm', version: '1.6', schema: 'public' }
+let extensionInstalled = false
+/** What the simulated node says about the event triggers of the inspected database. */
+let eventTriggers = { eventTriggersHeld: true, enabledEventTriggers: [] as string[] }
+
 function answers(capability: string): JsonObject {
   switch (capability) {
     case 'postgres.status@1':
@@ -111,6 +118,20 @@ function answers(capability: string): JsonObject {
       }
     case 'postgres.roles.apply@2':
       return { rolesDigest: `kd1:${'d'.repeat(64)}`, appliedSteps: 1 }
+    case 'postgres.extensions.inspect@2':
+      return {
+        extensionsDigest: `sha256:${(extensionInstalled ? 'f' : 'e').repeat(64)}`,
+        installed: extensionInstalled ? [PG_TRGM] : [],
+        available: [{ name: 'pg_trgm', defaultVersion: '1.6', versions: ['1.6'] }],
+        ...eventTriggers,
+      }
+    case 'postgres.extensions.apply@2':
+      extensionInstalled = true
+      return {
+        extensionsDigest: `sha256:${'f'.repeat(64)}`,
+        installed: [PG_TRGM],
+        eventTriggersNotRun: eventTriggers.enabledEventTriggers,
+      }
     default:
       throw new Error(`no answer for ${capability}`)
   }
@@ -897,6 +918,169 @@ describe('a refused node plan names its cause (TC-056)', () => {
   })
 })
 
+describe('an extension change and the event triggers of the database', () => {
+  const inspectExtensions = (w: World, node: SimulatedNode, major = 2) =>
+    owner.browser.call('POST', `/api/v1/nodes/${node.nodeId}/inspections`, {
+      capability: `postgres.extensions.inspect@${major}`,
+      clusterId: w.clusterId,
+      args: { database: 'app' },
+    })
+  const planExtension = (w: World, node: SimulatedNode) =>
+    owner.browser.call('POST', `/api/v1/nodes/${node.nodeId}/plans`, {
+      clusterId: w.clusterId,
+      change: {
+        kind: 'postgres.extensions.apply',
+        database: 'app',
+        steps: [{ op: 'create', name: 'pg_trgm', schema: 'public', version: '1.6' }],
+      },
+    })
+
+  it('says in the plan which ones will not run, and applies', async () => {
+    const { w, node } = await setup('nonprod')
+    eventTriggers = { eventTriggersHeld: true, enabledEventTriggers: ['ddl_log', 'grant_new'] }
+    extensionInstalled = false
+    expect((await inspectExtensions(w, node)).status).toBe(202)
+    await drive()
+    const planned = await planExtension(w, node)
+    expect([planned.status, planned.body?.code]).toEqual([201, undefined])
+    const plan = (await owner.browser.call('GET', `/api/v1/plans/${planned.body.id}`)).body
+    expect(plan.change.analysis.eventTriggersNotRun).toEqual(['ddl_log', 'grant_new'])
+    expect(plan.confirmation.summary.facts).toContainEqual({
+      name: 'eventTriggers',
+      label: 'Event triggers that do not run',
+      value: 'ddl_log, grant_new',
+      data: true,
+    })
+    await owner.reauth()
+    const applied = await owner.browser.call('POST', `/api/v1/plans/${planned.body.id}/apply`, {})
+    expect(applied.status).toBe(202)
+    await drive()
+    expect(await view(applied.body.id)).toMatchObject({
+      state: 'succeeded',
+      verificationOutcome: 'passed',
+    })
+    expect(await jobsOf(applied.body.id)).toContain('postgres.extensions.apply@2')
+    await node.stop()
+  })
+
+  it('refuses while one is enabled on a server that cannot hold them back, naming them', async () => {
+    const { w, node } = await setup('nonprod')
+    eventTriggers = { eventTriggersHeld: false, enabledEventTriggers: ['ddl_log'] }
+    extensionInstalled = false
+    expect((await inspectExtensions(w, node)).status).toBe(202)
+    await drive()
+    const planned = await planExtension(w, node)
+    expect([planned.status, planned.body?.code]).toEqual([409, 'EVENT_TRIGGERS_ENABLED'])
+    expect(planned.body.details).toEqual({ eventTriggers: ['ddl_log'] })
+    expect(planned.body.remediation).toMatch(/ALTER EVENT TRIGGER/)
+    // Without an enabled one, such a server takes the change.
+    eventTriggers = { eventTriggersHeld: false, enabledEventTriggers: [] }
+    expect((await inspectExtensions(w, node)).status).toBe(202)
+    await drive()
+    expect((await planExtension(w, node)).status).toBe(201)
+    await node.stop()
+  })
+
+  it('needs a new plan when one is enabled that the plan does not name', async () => {
+    const { w, node } = await setup('nonprod')
+    for (const now of [
+      { eventTriggersHeld: true, enabledEventTriggers: ['rls_on_new_tables'] },
+      { eventTriggersHeld: false, enabledEventTriggers: ['ddl_log'] },
+    ]) {
+      eventTriggers = { eventTriggersHeld: true, enabledEventTriggers: ['ddl_log'] }
+      extensionInstalled = false
+      expect((await inspectExtensions(w, node)).status).toBe(202)
+      await drive()
+      const planned = await planExtension(w, node)
+      expect(planned.status).toBe(201)
+      eventTriggers = now
+      await owner.reauth()
+      const applied = await owner.browser.call('POST', `/api/v1/plans/${planned.body.id}/apply`, {})
+      expect(applied.status).toBe(202)
+      await drive()
+      expect(await view(applied.body.id)).toMatchObject({
+        state: 'failed',
+        applyOutcome: 'not_applied',
+        errorCode: 'PLAN_STALE',
+      })
+      expect(await jobsOf(applied.body.id)).toEqual(['postgres.extensions.inspect@2'])
+    }
+    await node.stop()
+  })
+
+  it('judges a change of the first version that ran across a server update by its own statement', async () => {
+    const { w, node } = await setup('nonprod')
+    eventTriggers = { eventTriggersHeld: true, enabledEventTriggers: [] }
+    extensionInstalled = false
+    expect((await inspectExtensions(w, node)).status).toBe(202)
+    await drive()
+    const planned = await planExtension(w, node)
+    await owner.reauth()
+    const applied = await owner.browser.call('POST', `/api/v1/plans/${planned.body.id}/apply`, {})
+    await drive()
+    const operationId = applied.body.id
+    const kind = kinds.find((k) => k.kind === 'postgres.extensions.apply')
+    if (kind === undefined) throw new Error('no kind')
+    const reconciled = () =>
+      kind.reconcile({ operationId, signal: AbortSignal.timeout(20_000) } as ExecutionContext)
+    // The job as an earlier server created it: the first version, whose result names no event trigger.
+    const asFirst = (change: string) =>
+      db.asSuperuser(async (c) => {
+        await c.query('BEGIN')
+        await c.query('SET LOCAL session_replication_role = replica')
+        await c.query(
+          `UPDATE nodes.jobs SET capability = 'postgres.extensions.apply@1', completion = ${change}
+            WHERE operation_id = $1 AND capability LIKE 'postgres.extensions.apply@%'`,
+          [operationId],
+        )
+        await c.query('COMMIT')
+      })
+    await asFirst(`completion #- '{result,eventTriggersNotRun}'`)
+    expect(await reconciled()).toBe('applied')
+    // It failed before anything was written: that is what the operation says, not a bad signature.
+    await asFirst(
+      `(completion - 'result') || '{"outcome": "failed", "steps": [], "outputExcerpt": "precondition_failed"}'`,
+    )
+    const failed = await reconciled()
+    expect(failed).toMatchObject({ outcome: 'not_applied' })
+    expect(JSON.stringify(failed)).not.toContain('statement_invalid')
+    await node.stop()
+  })
+
+  it('tells who asked for the first inspection before a server update to ask again', async () => {
+    const kind = kinds.find((k) => k.kind === 'node.inspect')
+    const capability = 'postgres.extensions.inspect@1'
+    const ctx = { plan: { body: { content: { capability, args: { database: 'app' } } } } }
+    expect(await kind?.execute(ctx as unknown as ExecutionContext)).toEqual({
+      outcome: 'not_applied',
+      errorCode: 'CAPABILITY_UNAVAILABLE',
+      detail: { capability, reason: 'capability_replaced' },
+    })
+    expect(remediationOf('CAPABILITY_UNAVAILABLE', { reason: 'capability_replaced' })).toContain(
+      'Start the inspection again',
+    )
+  })
+
+  it('refuses the change and the inspection on a node whose agent has only the first version', async () => {
+    const w = await registryWorld(db)
+    await placeTarget(db, w, 'nonprod')
+    const node = await simulatedNode(db, keyring, w, respond, {
+      without: ['postgres.extensions.inspect@2', 'postgres.extensions.apply@2'],
+    })
+    node.start()
+    for (const refused of [await inspectExtensions(w, node), await planExtension(w, node)]) {
+      expect([refused.status, refused.body?.code]).toEqual([409, 'CAPABILITY_UNAVAILABLE'])
+      expect(refused.body.details).toEqual({ reason: 'capability_unsupported' })
+      expect(refused.body.remediation).toContain('install the current node agent')
+    }
+    const first = await inspectExtensions(w, node, 1)
+    expect([first.status, first.body?.code]).toEqual([422, 'VALIDATION_FAILED'])
+    expect(first.body.details.errors[0]).toMatchObject({ path: '/capability' })
+    expect(first.body.details.errors[0].message).toContain('postgres.extensions.inspect@2')
+    await node.stop()
+  })
+})
+
 describe('the operational metrics (VC-037)', () => {
   it('count what waits, the nodes by state and the soonest node certificate, from the Control Store', async () => {
     const { w, node } = await setup('nonprod')
@@ -924,6 +1108,8 @@ describe('the operational metrics (VC-037)', () => {
     const left = counts.nodeCertificateNotAfter - Date.now() / 1000
     expect(left).toBeGreaterThan(86_400)
     expect(left).toBeLessThan(4 * 86_400)
+    // The fullest journal among the nodes; one whose agent does not report it counts for nothing.
+    expect(counts.nodeJournalFillRatio).toBe(0.25)
     // The worker's gauges carry the same numbers.
     const registry = new MetricsRegistry()
     operationalGauges(registry)(counts)
@@ -931,6 +1117,7 @@ describe('the operational metrics (VC-037)', () => {
     expect(text).toContain('exdb_operations{state="queued"}')
     expect(text).toContain('exdb_node_certificate_not_after_timestamp_seconds ')
     expect(text).toContain('exdb_metrics_refreshed_timestamp_seconds ')
+    expect(text).toContain('exdb_node_journal_fill_ratio 0.25')
     expect(text).toMatch(/exdb_operation_leases_expired\{state="queued"\} [1-9]/)
     expect(text).toContain('exdb_operation_oldest_seconds{state="running"} 0')
     expect(text).toContain('exdb_backup_catalog_refresh_failed_24h ')

@@ -94,10 +94,52 @@ describe('roles, extensions, TLS and credentials (host scenario)', () => {
     expect([own.status, own.body?.code]).toEqual([422, 'VALIDATION_FAILED'])
   })
 
+  it('changes the limits of a role and takes them back with a second plan', async () => {
+    const role = `e2e_${randomBytes(4).toString('hex')}`
+    await w.psql(`CREATE ROLE ${role} LOGIN CONNECTION LIMIT 7`)
+    const stored = () =>
+      w.psql(
+        `SELECT r.rolconnlimit || coalesce(' ' || s.setconfig::text, '')
+           FROM pg_roles r LEFT JOIN pg_db_role_setting s ON s.setrole = r.oid
+          WHERE r.rolname = '${role}'`,
+      )
+    // The steps of the form in Performance, Limits per role: only the limit, nothing else of the role.
+    const limit = (connectionLimit: number) =>
+      step({
+        op: 'alter_role',
+        role,
+        attributes: {
+          login: null,
+          inherit: null,
+          createdb: null,
+          createrole: null,
+          replication: null,
+          bypassrls: null,
+          connectionLimit,
+        },
+      })
+    const idle = { role, setting: 'idle_in_transaction_session_timeout' }
+    for (const [steps, after] of [
+      [
+        [limit(12), step({ op: 'set_role_setting', ...idle, value: '5min' })],
+        '12 {idle_in_transaction_session_timeout=5min}',
+      ],
+      [[limit(7), step({ op: 'reset_role_setting', ...idle })], '7'],
+    ] as const) {
+      await w.inspect('postgres.roles.inspect@2', { expectSettings: [] })
+      const done = await w.planAndApply({ kind: 'postgres.roles.apply', steps })
+      expect([done.state, done.verificationOutcome], w.lines.join('')).toEqual([
+        'succeeded',
+        'passed',
+      ])
+      expect(await stored()).toBe(after)
+    }
+  })
+
   it('creates an extension in a fresh database', async () => {
     const database = `e2e_${randomBytes(4).toString('hex')}`
     await w.psql(`CREATE DATABASE ${database}`)
-    await w.inspect('postgres.extensions.inspect@1', { database })
+    await w.inspect('postgres.extensions.inspect@2', { database })
     const version = await w.psql(
       `SELECT default_version FROM pg_available_extensions WHERE name = 'pg_trgm'`,
       database,

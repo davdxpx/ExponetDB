@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -27,6 +29,12 @@ func within(ctx context.Context, d time.Duration, f func(context.Context) error)
 	ctx, cancel := context.WithTimeout(ctx, d)
 	defer cancel()
 	return f(ctx)
+}
+
+// timeUp reports whether a step ended because its time ran out: in a wait, in a
+// dial or in a query, each of which names the deadline in its own way.
+func timeUp(err error) bool {
+	return errors.Is(err, context.DeadlineExceeded) || errors.Is(err, os.ErrDeadlineExceeded)
 }
 
 // crashInPromotion makes everything a crash inside the promotion leaves: the
@@ -801,6 +809,74 @@ func (s beforeStop) Stop(ctx context.Context) error {
 	return s.Server.Stop(ctx)
 }
 
+// holdCutShort ends a Hold of m, whose server is n, once it knows the server's
+// state: right then, or while the session it asks hangs.
+func holdCutShort(ctx context.Context, m Member, n *node, hangs bool) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	sessions, calls, connect := make(chan int, 1), 0, m.Connect
+	m.Connect = func(ctx context.Context) (*pgwire.Conn, error) {
+		calls++
+		c, err := connect(ctx)
+		// The first is only the look whether to stop the server.
+		if err != nil || calls == 1 {
+			return c, err
+		}
+		rows, err := c.Query(ctx, `SELECT pg_backend_pid() AS pid`)
+		if err != nil {
+			_ = c.Close()
+			return nil, err
+		}
+		sessions <- int(rows.Each()[0].Int("pid"))
+		return c, nil
+	}
+	held := make(chan error, 1)
+	go func() {
+		_, err := m.Hold(ctx, 3)
+		held <- err
+	}()
+	var pid int
+	select {
+	case pid = <-sessions:
+	case err := <-held:
+		return fmt.Errorf("Hold ended before it asked: %w", err)
+	}
+	if err := askedTwice(ctx, n, pid); err != nil {
+		return err
+	}
+	if hangs {
+		if err := syscall.Kill(pid, syscall.SIGSTOP); err != nil {
+			return err
+		}
+		defer func() { _ = syscall.Kill(pid, syscall.SIGCONT) }()
+		// Hold asks again within pollEvery, and waits.
+		time.Sleep(5 * pollEvery)
+	}
+	cancel()
+	return <-held
+}
+
+// askedTwice waits until a session was asked for the state a second time: the
+// one who asks has the first answer then.
+func askedTwice(ctx context.Context, n *node, pid int) error {
+	first := ""
+	for {
+		at, err := n.one(ctx, `SELECT COALESCE((SELECT query_start::text FROM pg_stat_activity
+			WHERE pid = `+strconv.Itoa(pid)+` AND query LIKE '%pg_control_recovery%'), '') AS v`)
+		if err != nil {
+			return err
+		}
+		if first == "" {
+			first = at
+		} else if at != "" && at != first {
+			return nil
+		}
+		if err := pause(ctx); err != nil {
+			return err
+		}
+	}
+}
+
 // PostgreSQL removes the signal before a promoted server leaves recovery. In
 // between it is not held.
 func TestPglabHoldWaitsForAPromotionOnItsWay(t *testing.T) {
@@ -812,8 +888,12 @@ func TestPglabHoldWaitsForAPromotionOnItsWay(t *testing.T) {
 	// the real moment between the two is too short to be met.
 	m := *b.member
 	m.DataDirectory = t.TempDir()
-	if err := within(ctx, time.Second, func(ctx context.Context) error { _, err := m.Hold(ctx, 3); return err }); err == nil || !strings.Contains(err.Error(), "can become a primary") {
-		t.Fatalf("a standby without the signal: %v", err)
+	// The time ends in the wait between two questions, or in a question: the
+	// session that answered once does not answer again.
+	for _, hangs := range []bool{false, true} {
+		if err := holdCutShort(ctx, m, b, hangs); err == nil || !strings.Contains(err.Error(), "can become a primary") {
+			t.Fatalf("a standby without the signal, hangs %v: %v", hangs, err)
+		}
 	}
 	done := make(chan error, 1)
 	go func() {

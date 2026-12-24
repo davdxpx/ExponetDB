@@ -153,10 +153,42 @@ export function migrationAnalysisOf(item: Json, analysis: Json | undefined): Mig
               bytes: num(rewrite['bytes']),
             }
           }),
+    ...rowWorkOf(analysis['rowWork']),
+    ...evidenceRunOf(analysis['evidenceRun']),
     rollback: rollbackOf(analysis['rollback']),
     checksum,
     ...sizesOf(analysis['sizes']),
   }
+}
+
+/** The work on existing rows (`rowWork`); nothing on plans made before. */
+function rowWorkOf(raw: unknown): Pick<MigrationAnalysisView, 'rowWork'> {
+  const items = arr(obj(raw)['items'])
+  if (items === null) return {}
+  return {
+    rowWork: {
+      items: items.map((item) => {
+        const w = obj(item)
+        return {
+          statement: num(w['statement']) ?? 0,
+          relation: str(w['relation']) ?? '',
+          work: str(w['work']) ?? '',
+          bytes: num(w['bytes']),
+          rows: num(w['rows']),
+          extraBytes: num(w['extraBytes']),
+          blocks: str(w['blocks']) ?? '',
+        }
+      }),
+      more: num(obj(raw)['more']) ?? 0,
+    },
+  }
+}
+
+function evidenceRunOf(raw: unknown): Pick<MigrationAnalysisView, 'evidenceRun'> {
+  const run = obj(raw)
+  const [appliedAt, durationMs] = [str(run['appliedAt']), num(run['durationMs'])]
+  if (appliedAt === null || durationMs === null) return {}
+  return { evidenceRun: { appliedAt, durationMs, bytes: num(run['bytes']) } }
 }
 
 /** Whether the relation sizes were read (`sizes`); nothing on plans made before. */

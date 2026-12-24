@@ -3,7 +3,11 @@ import type { PlanRead } from '@exponetdb/contracts'
 import { FAILURE_KINDS, remediationOf } from '@exponetdb/contracts'
 import { describe, expect, it } from 'vitest'
 import { explainedDenial } from '../src/denials.ts'
-import { ENDED_BETWEEN_MIGRATIONS, stoppedAdvice } from '../src/operation-advice.ts'
+import {
+  ENDED_BETWEEN_MIGRATIONS,
+  stoppedAdvice,
+  verificationAdvice,
+} from '../src/operation-advice.ts'
 import {
   approvalOf,
   cancelReason,
@@ -211,6 +215,70 @@ describe('nextActionOf for canceled operations', () => {
     ).toBe('none')
     expect(nextActionOf('canceled', 'not_started', 'not_applicable', null, 'migration.apply')).toBe(
       'none',
+    )
+  })
+})
+
+describe('giving up a stopped migration', () => {
+  const facts = {
+    verificationOutcome: 'not_applicable' as const,
+    errorCode: null,
+    kind: 'migration.give_up',
+    approval: undefined,
+    blockedBy: undefined,
+    waitingFor: null,
+  }
+
+  it('is never told as applied, resumed or fixed forward', () => {
+    const done = resolutionOfOperation({
+      ...facts,
+      state: 'succeeded',
+      applyOutcome: 'applied',
+      verificationOutcome: 'passed',
+    })
+    expect(done).toMatchObject({ kind: 'none' })
+    expect(done.reason).toContain('it is not applied')
+    expect(done.reason).toContain('can be planned again')
+    expect(done.reason).not.toContain('INVALID')
+    const reason = (leftIndex: string) =>
+      resolutionOfOperation({
+        ...facts,
+        state: 'succeeded',
+        applyOutcome: 'applied',
+        verificationOutcome: 'passed',
+        leftIndex,
+      }).reason ?? ''
+    expect(reason('dropped')).toContain('the INVALID index it left is dropped')
+    expect(reason('stays')).toContain('an INVALID index stays')
+    expect(reason('unproven')).toContain('have your human look at the target')
+    for (const left of ['dropped', 'stays', 'stays_unproven', 'unproven'])
+      expect(reason(left).length).toBeLessThanOrEqual(512)
+    for (const applyOutcome of ['not_applied', 'partially_applied', 'unknown'] as const) {
+      const failed = resolutionOfOperation({ ...facts, state: 'failed', applyOutcome })
+      expect(failed.kind, applyOutcome).toBe('replan')
+      expect(failed.reason, applyOutcome).toContain('giving it up again')
+    }
+    for (const applyOutcome of ['applied', 'partially_applied', 'unknown'] as const) {
+      for (const state of ['failed', 'verification_failed'] as const) {
+        const next = nextActionOf(
+          state,
+          applyOutcome,
+          'failed',
+          'VERIFICATION_FAILED',
+          'migration.give_up',
+        )
+        expect(next).toBe(applyOutcome === 'partially_applied' ? 'replan' : 'inspect')
+      }
+    }
+    // Dropping the index is all it executes: no bundle is to be corrected.
+    for (const code of ['MIGRATION_EXECUTION_FAILED', 'MIGRATION_LOCK_TIMEOUT']) {
+      expect(verificationAdvice('migration.give_up', code, 'failed')).toMatch(
+        /nothing (else )?was changed.*plan.* giving it up again/i,
+      )
+      expect(verificationAdvice('migration.apply', code, 'failed')).toBeUndefined()
+    }
+    expect(verificationAdvice('migration.give_up', 'VERIFICATION_FAILED', 'failed')).not.toMatch(
+      /verify\.sql|forward/,
     )
   })
 })
@@ -488,6 +556,27 @@ describe('explainPlan', () => {
     expect(denied('resume_readback_ambiguous').resolution.kind).toBe('ask_human')
   })
 
+  it('a denied restore: a person plans it again, no corrected input helps', () => {
+    const denied = explainPlan(
+      read({ kind: 'restore.execute', decision: 'deny', requirements: [] }),
+      body([
+        {
+          id: 'restore.human-only',
+          result: 'fail',
+          severity: 'deny',
+          message: 'Only a person executes a restore.',
+          remediation: 'A person re-plans the same restore.',
+          overridableByBreakGlass: false,
+        },
+      ]),
+      'mcp',
+    )
+    expect(denied.resolution).toEqual({
+      kind: 'ask_human',
+      reason: 'A person re-plans the same restore.',
+    })
+  })
+
   it('denied: fix_input, or retry when every denial is an unknown evaluation', () => {
     const denied = explainPlan(
       read({ decision: 'deny', requirements: [] }),
@@ -567,6 +656,7 @@ describe('advice after an operation that is no migration', () => {
     'backup.verify',
     'backup.catalog.refresh',
     'node.config.update',
+    'node.agent.update',
     'credential.rotate',
     'postgres.roles.apply',
   ]
@@ -641,6 +731,7 @@ describe('advice after an operation that is no migration', () => {
     const conditions = [
       undefined,
       'unique_violation',
+      'duplicate_table',
       'query_canceled',
       'insufficient_privilege',
     ] as const
@@ -654,6 +745,13 @@ describe('advice after an operation that is no migration', () => {
     expect(before('query_canceled', 'environment')).toMatch(/same limit/)
     expect(before('query_canceled', 'transient')).not.toMatch(/same limit/)
     expect(before('insufficient_privilege', 'definition')).toMatch(/grants it first/)
+    // A wrong text is not finished by running it again, and its change is still wanted.
+    const wrong = before('undefined_column', 'definition')
+    expect(wrong).toMatch(
+      /Otherwise give it up .* corrected text or, if it is already applied on another/,
+    )
+    expect(wrong).not.toMatch(/Then finish it|no longer wanted/)
+    expect(before('unique_violation', 'environment')).toMatch(/Then finish it.*no longer wanted/)
   })
 
   it('a plan that ended between two migrations is planned again, never resumed', () => {
@@ -704,6 +802,7 @@ describe('advice after an operation that is no migration', () => {
     expect(text('restore.drill', 'verification_failed')).not.toMatch(/force-release/)
     expect(text('backup.run', 'needs_attention')).toMatch(/retries the verification/)
     expect(text('backup.run', 'verification_failed')).not.toMatch(/retries/)
+    expect(text('node.agent.update', 'needs_attention')).toMatch(/retries the verification/)
     const named = (state: 'needs_attention' | 'verification_failed') =>
       failureOf(state, 'VERIFICATION_ERROR', null, 'backup_list_not_read', { kind: 'backup.run' })
         .failure?.remediation ?? ''

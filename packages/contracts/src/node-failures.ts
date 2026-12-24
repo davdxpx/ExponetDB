@@ -47,6 +47,23 @@ export const NODE_FAILURE_REASONS = [
 ] as const
 export type NodeFailureReason = (typeof NODE_FAILURE_REASONS)[number]
 
+/** Why a new agent version did not stay on its host (the reasons of the host's update record, ADR-0042 §4). */
+export const AGENT_UPDATE_END_REASONS = [
+  'agent_restarts',
+  'guard_not_started',
+  'guard_restarted',
+  'helper_failed',
+  'host_restarted',
+  'link_changed',
+  'not_confirmed_in_time',
+  'not_started_in_time',
+  'record_lost',
+  'run_active',
+  'switch_failed',
+  'watch_restarted',
+] as const
+export type AgentUpdateEndReason = (typeof AGENT_UPDATE_END_REASONS)[number]
+
 /** Why the last read of a repository's catalog is `partial`. */
 export const CATALOG_READ_REASONS = [
   'entries_not_understood',

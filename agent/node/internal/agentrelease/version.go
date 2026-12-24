@@ -17,6 +17,12 @@ var (
 	digitsRE  = regexp.MustCompile(`^[0-9]+$`)
 )
 
+// ValidVersion reports whether text is a version a release can have.
+func ValidVersion(text string) bool {
+	_, ok := parseVersion(text)
+	return ok
+}
+
 func parseVersion(text string) (semanticVersion, bool) {
 	m := versionRE.FindStringSubmatch(text)
 	if m == nil {

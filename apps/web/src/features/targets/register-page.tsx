@@ -75,7 +75,8 @@ const EMPTY: Values = {
   databaseId: '',
 }
 
-const SELECT = cn(inputVariants({ size: 'small' }), 'w-full max-w-md')
+// No padding above and below, like `NativeSelect`: the text of a select would be cut.
+const SELECT = cn(inputVariants({ size: 'small' }), 'w-full max-w-md py-0')
 
 /**
  * Register a target (`/targets/register`): choose where the database belongs

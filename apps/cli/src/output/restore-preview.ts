@@ -1,4 +1,9 @@
-import { RestorePreviewSchema } from '@exponetdb/contracts'
+import {
+  RECOVERY_NOT_ACTIVATED,
+  RESTORED_COPY_STEPS,
+  RestorePreviewSchema,
+  recoveryNotActivated,
+} from '@exponetdb/contracts'
 import type { PlanView, RestorePreview } from '@exponetdb/sdk'
 import { seconds } from './format.ts'
 import type { Block } from './model.ts'
@@ -46,7 +51,7 @@ export function restorePreviewBlocks(p: RestorePreview): Block[] {
       rows: [
         ['Copy reaches', at(reaches.at)],
         [
-          'Missing since then',
+          'Written since then',
           `${SPAN[reaches.bound] ?? ''}${seconds(missing.seconds)}, growing (at ${at(p.calculatedAt)})`,
         ],
         [
@@ -119,7 +124,16 @@ export function restorePreviewBlocks(p: RestorePreview): Block[] {
     {
       kind: 'text',
       lines: [
-        'The running database is not touched. The span is lost only if the copy is used in its place.',
+        'What was written since then is not in the copy. It is not the size of the damage: the running',
+        'database still has it, except what was changed or deleted there. That database is not touched;',
+        'the span is lost only if the copy is used in its place.',
+      ],
+    },
+    {
+      kind: 'text',
+      lines: [
+        'After the recovery, to bring lost rows back:',
+        ...RESTORED_COPY_STEPS.map((step, i) => `  ${i + 1}. ${step}`),
       ],
     },
   ]
@@ -131,7 +145,12 @@ export function storedPreviewBlocks(p: PlanView): Block[] {
   if (typeof analysis !== 'object' || analysis === null || !('preview' in analysis)) return []
   const stored = RestorePreviewSchema.safeParse(analysis['preview'])
   return stored.success
-    ? restorePreviewBlocks(stored.data)
+    ? [
+        ...restorePreviewBlocks(stored.data),
+        ...(recoveryNotActivated(p.kind, analysis)
+          ? [{ kind: 'text', lines: [RECOVERY_NOT_ACTIVATED], tone: 'warn' } as const]
+          : []),
+      ]
     : [
         {
           kind: 'text',

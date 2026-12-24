@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { ChunkName } from '../../src/lib/i18n/chunks.ts'
 
 /**
  * A chunk of the catalog that fails to load leaves the page without its words: `loadCatalog`
@@ -9,30 +10,26 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
  */
 
 afterEach(() => {
-  vi.doUnmock('../../src/lib/i18n/chunks.ts')
+  vi.restoreAllMocks()
   vi.resetModules()
 })
 
-async function freshI18n(failing: string) {
+/**
+ * The loaders are replaced in the fresh `chunks.ts` that the fresh `i18n.ts` imports, not with
+ * `vi.doMock`: a chunk of the test before may still be loading, and its next import then takes the
+ * waiting `vi.doUnmock` along and can finish it after the new mock is in place, which removes it.
+ */
+async function freshI18n(failing: ChunkName) {
   vi.resetModules()
-  const actual = await vi.importActual<typeof import('../../src/lib/i18n/chunks.ts')>(
-    '../../src/lib/i18n/chunks.ts',
-  )
-  const loads: string[] = []
-  vi.doMock('../../src/lib/i18n/chunks.ts', () => ({
-    ...actual,
-    CHUNK_LOADERS: Object.fromEntries(
-      actual.CHUNK_NAMES.map((name) => [
-        name,
-        () => {
-          loads.push(name)
-          return name === failing
-            ? Promise.reject(new Error('chunk read failed'))
-            : actual.CHUNK_LOADERS[name]()
-        },
-      ]),
-    ),
-  }))
+  const { CHUNK_LOADERS, CHUNK_NAMES } = await import('../../src/lib/i18n/chunks.ts')
+  const loads: ChunkName[] = []
+  for (const name of CHUNK_NAMES) {
+    const load = CHUNK_LOADERS[name]
+    vi.spyOn(CHUNK_LOADERS, name).mockImplementation(() => {
+      loads.push(name)
+      return name === failing ? Promise.reject(new Error('chunk read failed')) : load()
+    })
+  }
   const i18n = await import('../../src/lib/i18n/i18n.ts')
   return { i18n, loads }
 }

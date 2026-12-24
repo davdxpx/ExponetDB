@@ -42,8 +42,10 @@ series that counts something, such as connections.
 - The line stops at the last sample and starts at the next.
 - A sample that has missing neighbors on both sides is drawn as a dot, so it is not lost.
 - A span where every series is missing is shaded.
-- Under the chart, "Gaps: nothing was sampled, so no line is drawn across them" lists up to six, with
+- Under the chart, "Gaps: no value, so no line is drawn across them" lists up to six, with
   the series, the cause, the span and the number of points. The table has the rest.
+- When every series misses the same span for the same cause, the list says it once, as "All series".
+  The caption still counts one gap per series, and the table names the cause in every cell.
 - In the tooltip, a missing value shows its cause, or "No data, cause not reported".
 
 ## Untrusted labels

@@ -219,7 +219,20 @@ export const ServiceAccountViewSchema = z
     label: IdentityLabelSchema,
     displayName: untrustedText(128, 'Display name of the service account.').nullable(),
     state: z.enum(['invited', 'active', 'disabled', 'erased']),
-    responsibleIdentityId: IdentityIdSchema,
+    responsibleIdentityId: IdentityIdSchema.meta({
+      description: 'The person responsible for the account now.',
+    }),
+    responsibleState: z.enum(['invited', 'active', 'disabled', 'erased']).optional().meta({
+      description:
+        'State of the responsible person (additive). An active account whose person is not active needs another one: `POST /service-accounts/{identityId}/responsible`.',
+    }),
+    responsibleSince: TimestampSchema.optional().meta({
+      description: 'Since when this person is responsible (additive).',
+    }),
+    undecidedCredentialsOf: z.array(IdentityIdSchema).optional().meta({
+      description:
+        'People who are no longer active and set up a key, client key or grant of this account that still works, without a decision to keep it (additive).',
+    }),
     createdBy: IdentityIdSchema,
     createdAt: TimestampSchema,
     client: OAuthClientViewSchema.nullable(),
@@ -407,6 +420,18 @@ export const ServiceAccountCreateRequestSchema = z
     responsibleIdentityId: IdentityIdSchema.optional(),
   })
   .meta({ id: 'ServiceAccountCreateRequest' })
+
+export const ServiceAccountResponsibleRequestSchema = z
+  .strictObject({
+    responsibleIdentityId: IdentityIdSchema.meta({
+      description:
+        "Another active person, who holds every permission of the account's roles in the same scope.",
+    }),
+    reason: z.string().max(1000).optional().meta({
+      description: 'Why; recorded in the audit, permanent.',
+    }),
+  })
+  .meta({ id: 'ServiceAccountResponsibleRequest' })
 
 export const ServiceClientKeysRequestSchema = z
   .strictObject({ jwks: PublicJwksSchema })

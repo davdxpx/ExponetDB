@@ -164,6 +164,58 @@ completed by the human in the Web App (approval URL pattern: the
 - Disabling or erasing the service identity ends its grants and API keys
   and disables its client in the same transaction (Control Store trigger).
 
+**[DECIDED]** (2026-12-23, under the owner's delegation; ends a gap in which an
+account went on without anybody answering for it.)
+`packages/auth/src/access/responsibilities.ts`,
+`packages/auth/src/oauth/responsible.ts`.
+
+- **Somebody always answers for an active account.** The first responsible
+  person is named at creation and that row never changes; every later one is
+  an append-only row (account, former and new person, who changed it, when),
+  and the view `oauth.current_responsibles` says who it is now.
+- **Naming another person** (`service_account.responsible.change`,
+  `POST /service-accounts/{identityId}/responsible`, inline,
+  re-authentication): an active person, another one than now, who holds every
+  permission of the account's live roles at a covering scope (the rule for
+  giving a role). Anything else is `RESPONSIBLE_NOT_ELIGIBLE` with the reason.
+  Roles, keys and grants of the account stay as they are.
+- **What the responsible person holds later does not limit the account.** A
+  person grants an account only what they hold at that moment (above); taking
+  a role from the person afterwards does not take it from the account, and is
+  never refused because of it. The account's own roles are reviewed and
+  removed like everyone's.
+- **An account is enabled only while somebody answers for it**: planning to
+  enable one whose responsible person is no longer active is refused, and the
+  worker checks again and holds that person while it enables the account.
+- **The client's public keys have holders.** `oauth.client_key_holders`, filled
+  by a trigger, names who registered each key; a rotation by somebody else
+  leaves the first holder on record, and the same key under another `kid`, or
+  on the client of another account, is the same key. Ending a person's keys removes them from the client and ends
+  its access tokens; the other keys go on. A client left without a key is
+  disabled, which ends its grant, and is active again when new keys are
+  registered (`.../oauth-client/keys`). A key of a person who left is not
+  registered again, on any client (`VALIDATION_FAILED`, naming the key), and a
+  disabled client that carries one is not approved again: it gets new keys. A
+  decision to keep a key holds only while the key is in use; a key an active
+  client has may stay in a rotation. A grant is not created while the client
+  carries a key of a person who left that nobody decided to keep. The client of
+  a disabled account is approved after the account is enabled. Keys are
+  compared by what the private key belongs to, and a key is registered in its
+  one canonical spelling only (RFC 7518 §6). A rotation that takes a key out
+  also ends the client's access tokens, since a token does not say which key it
+  was issued to; the keys that stay fetch new ones. Until the Control Store has
+  the bundle that records all this, an ended key can be registered again, and
+  a client whose creator left gets no new grant.
+- An installation may hold accounts, keys and grants of people who were
+  disabled or erased before this rule. An update never switches them off,
+  because a service may depend on them. They are listed in the access review
+  ([authorization.md §3.3](./authorization.md#33-access-review)), counted on the
+  start page and decided on the page of the person or the account. **Limit:**
+  who registered which client key was not recorded before, so for those keys
+  the person who registered the client and the last one who replaced its keys
+  count as holders of all of them; somebody who replaced keys in between is
+  found only in the audit log (`oauth.client_keys_replaced`).
+
 ## 6. Bootstrap and recovery of the first owner
 
 - The first owner is created by a one-time bootstrap command executed inside the
@@ -184,6 +236,37 @@ completed by the human in the Web App (approval URL pattern: the
 ## 7. Identity lifecycle and erasure
 
 - Disabling an identity revokes sessions, grants, tokens and API keys immediately.
+- **[DECIDED]** (2026-12-23, under the owner's delegation) **A person's service
+  accounts need a decision before the person goes.** An account and its keys act
+  on their own, so ending the person does not end them. `POST
+  /identities/{identityId}/disable` refuses with `RESPONSIBILITIES_OPEN`, and
+  changes nothing, until the request says for each
+  - active service account the person is responsible for: `end` it, or
+    `transfer` it to a named person (§5);
+  - live API key, machine grant or client key the person set up on an account
+    that goes on, since they may have a copy of the secret: `end` it, or `keep`
+    it on purpose. Client keys count with or without a grant: the next grant
+    would work for that person too.
+
+  The refusal counts all of them, not a page. `GET
+  /identities/{identityId}/responsibilities` lists them. Everything happens in
+  one transaction, and every change that decides who stands behind an account
+  or gives one a credential follows the one before it (one lock,
+  `ACCOUNTABILITY_LOCK`), so nothing arrives between the check and the
+  disabling. More than 1,000 choices of one kind do not fit one request: name
+  other people for the accounts to keep first, then use `endEverything`.
+- **A stolen account is ended in one step**: `endEverything: true` disables the
+  person and ends all of the above without a list, also what was kept on
+  purpose before. It may be repeated.
+- **For somebody who left already** the same request decides what they left
+  behind (before this rule, or because an account was enabled since). A decision
+  to keep something is recorded in `oauth.kept_credentials` and in the audit;
+  a person who came back and leaves again is asked again.
+- **Erasure** is refused while the person is responsible for an active account,
+  or a key or grant they set up is live without a decision to keep it; both at
+  planning and again when the worker executes it (`PLAN_STALE`). Disable the
+  person first, or name another person.
+- Taking a **role** from a person never waits for any of this.
 - Erasure (data protection request): the identity row is pseudonymized (name,
   e-mail removed), credentials deleted, external subjects removed; audit events
   remain with the pseudonymous label ([`../02-control-plane/audit.md` §6](../02-control-plane/audit.md#6-personal-data)).
@@ -282,6 +365,12 @@ the server and, where the Control Store can, by its guards as well
 - The client address is the TCP peer, or the address reported by a
   configured trusted proxy (`EXPONETDB_TRUSTED_PROXIES`); `X-Forwarded-For`
   from any other peer is ignored.
+
+**Cookies of an ended session.** Only signing out and revoking the current
+session clear the session cookies. A refusal (`SESSION_EXPIRED`) never does:
+it can arrive after the person has signed in again in the same browser, and
+would then remove the cookies of the new session. The cookies of an ended
+session open nothing; the next sign-in replaces them.
 
 **Recovery codes.** Ten codes of 80 bits, shown once, stored as hashes bound
 to their set. Using one opens a `recovery` session (the code is its proof),

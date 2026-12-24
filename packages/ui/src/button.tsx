@@ -266,7 +266,9 @@ const Button = forwardRef<HTMLButtonElement, ButtonProps>(
           : hasContent(icon)
             ? renderIcon(icon)
             : null}
-        {hasContent(label) ? <span className="truncate">{label}</span> : null}
+        {/* `truncate` hides what leaves the line, and at 16 px (phone width) the line is lower than
+            the letters: the padding gives g, p and y their room, the margin takes no space for it. */}
+        {hasContent(label) ? <span className="-my-0.5 truncate py-0.5">{label}</span> : null}
         {!loading && hasContent(iconRight) ? renderIcon(iconRight) : null}
       </>
     )

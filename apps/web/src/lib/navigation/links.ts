@@ -21,6 +21,7 @@ export const DEFAULT_RETURN = '/account'
 
 /** The sections of a target (information-architecture.md §2.2), the only ones a return may name. */
 export const TARGET_SECTIONS = [
+  'data',
   'schema',
   'migrations',
   'sql',
