@@ -531,6 +531,32 @@ describe('four eyes for a role that manages access or approves', () => {
     await takeAway(helper.identityId, 'operator', WEB)
   })
 
+  it('is not approved by the receiver, also when their own role reaches further than the giver’s', async () => {
+    await given(owner, { identityId: outsider.identityId, roleId: 'operator', scope: PRODUCT })
+    try {
+      // The same person may approve the role of somebody else there.
+      const other = await waiting()
+      expect(await inQueue(outsider, other.operationId)).toBe(true)
+
+      const planned = await plan(lead, {
+        identityId: outsider.identityId,
+        roleId: 'admin',
+        scope: WEB,
+      })
+      expect(await rulesOf(planned), planned.text).toEqual(['access.approval-above'])
+      const accepted = await applied(lead, planned.body.id)
+      expect(accepted.body.state, accepted.text).toBe('awaiting_approval')
+      const refused = await approveAs(outsider, planned.body, accepted.body.id)
+      expect(codeOf(refused), refused.text).toEqual([403, 'POLICY_DENIED'])
+      expect(await inQueue(outsider, accepted.body.id)).toBe(false)
+      await drive()
+      expect((await stateOf(accepted.body.id)).state).toBe('awaiting_approval')
+      expect(await bindingOf(outsider.identityId, 'admin', WEB)).toBeUndefined()
+    } finally {
+      await takeAway(outsider.identityId, 'operator', PRODUCT)
+    }
+  })
+
   it('cannot be applied and approved in one step', async () => {
     const planned = await plan(lead, ask())
     const refused = await applied(lead, planned.body.id, {
@@ -731,6 +757,29 @@ describe('taking roles away', () => {
       'deny',
       ['access.within-reach'],
     ])
+  })
+
+  it('takes nothing away when the person who does it lost their role after the apply', async () => {
+    const id = await given(owner, {
+      identityId: helper.identityId,
+      roleId: 'viewer',
+      scope: WEB_PROD,
+    })
+    const planned = await removal(lead, id)
+    expect(planned.body.decision, planned.text).toBe('allow')
+    const accepted = await applied(lead, planned.body.id)
+    expect(accepted.status, accepted.text).toBe(202)
+    const binding = await leadBinding()
+    await endNow(binding)
+    try {
+      await drive()
+    } finally {
+      await restore(binding)
+    }
+    const done = await stateOf(accepted.body.id)
+    expect([done.state, done.error?.code ?? done.errorCode]).toEqual(['failed', 'GRANT_REVOKED'])
+    expect(await bindingOf(helper.identityId, 'viewer', WEB_PROD)).toBe(id)
+    await takeAway(helper.identityId, 'viewer', WEB_PROD)
   })
 
   it('names the live roles the person gave there, and takes none of them away', async () => {
