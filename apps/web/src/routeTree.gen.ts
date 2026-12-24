@@ -27,6 +27,7 @@ import { Route as AppProjectsRouteImport } from './routes/_app/projects'
 import { Route as SessionCredentialsRouteImport } from './routes/_session/credentials'
 import { Route as SessionStepUpRouteImport } from './routes/_session/step-up'
 import { Route as OauthErrorRouteImport } from './routes/oauth/error'
+import { Route as AppAccessIndexRouteImport } from './routes/_app/access/index'
 import { Route as AppAccessConnectedAppsRouteImport } from './routes/_app/access/connected-apps'
 import { Route as AppAccessProjectRolesRouteImport } from './routes/_app/access/project-roles'
 import { Route as AppAccessReviewRouteImport } from './routes/_app/access/review'
@@ -42,6 +43,7 @@ import { Route as AppChangesIndexRouteImport } from './routes/_app/changes/index
 import { Route as AppChangesPromotionRouteImport } from './routes/_app/changes/promotion'
 import { Route as AppInfrastructureIndexRouteImport } from './routes/_app/infrastructure/index'
 import { Route as AppInfrastructureCertificatesRouteImport } from './routes/_app/infrastructure/certificates'
+import { Route as AppSettingsIndexRouteImport } from './routes/_app/settings/index'
 import { Route as AppSettingsEnvironmentsRouteImport } from './routes/_app/settings/environments'
 import { Route as AppSettingsInstallationRouteImport } from './routes/_app/settings/installation'
 import { Route as AppSettingsNotificationsRouteImport } from './routes/_app/settings/notifications'
@@ -183,6 +185,11 @@ const OauthErrorRoute = OauthErrorRouteImport.update({
   path: '/oauth/error',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AppAccessIndexRoute = AppAccessIndexRouteImport.update({
+  id: '/access/',
+  path: '/access/',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppAccessConnectedAppsRoute = AppAccessConnectedAppsRouteImport.update({
   id: '/access/connected-apps',
   path: '/access/connected-apps',
@@ -259,6 +266,11 @@ const AppInfrastructureCertificatesRoute =
     path: '/infrastructure/certificates',
     getParentRoute: () => AppRoute,
   } as any)
+const AppSettingsIndexRoute = AppSettingsIndexRouteImport.update({
+  id: '/settings/',
+  path: '/settings/',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppSettingsEnvironmentsRoute = AppSettingsEnvironmentsRouteImport.update({
   id: '/settings/environments',
   path: '/settings/environments',
@@ -597,9 +609,11 @@ export interface FileRoutesByFullPath {
   '/targets/register': typeof AppTargetsRegisterRoute
   '/oauth/consent': typeof SessionOauthConsentRoute
   '/oauth/device': typeof SessionOauthDeviceRoute
+  '/access/': typeof AppAccessIndexRoute
   '/account/': typeof AppAccountIndexRoute
   '/changes/': typeof AppChangesIndexRoute
   '/infrastructure/': typeof AppInfrastructureIndexRoute
+  '/settings/': typeof AppSettingsIndexRoute
   '/targets/': typeof AppTargetsIndexRoute
   '/access/oauth-clients/$oauthClientId': typeof AppAccessOauthClientsOauthClientIdRoute
   '/access/people/$identityId': typeof AppAccessPeopleIdentityIdRoute
@@ -681,9 +695,11 @@ export interface FileRoutesByTo {
   '/targets/register': typeof AppTargetsRegisterRoute
   '/oauth/consent': typeof SessionOauthConsentRoute
   '/oauth/device': typeof SessionOauthDeviceRoute
+  '/access': typeof AppAccessIndexRoute
   '/account': typeof AppAccountIndexRoute
   '/changes': typeof AppChangesIndexRoute
   '/infrastructure': typeof AppInfrastructureIndexRoute
+  '/settings': typeof AppSettingsIndexRoute
   '/targets': typeof AppTargetsIndexRoute
   '/access/oauth-clients/$oauthClientId': typeof AppAccessOauthClientsOauthClientIdRoute
   '/access/people/$identityId': typeof AppAccessPeopleIdentityIdRoute
@@ -768,9 +784,11 @@ export interface FileRoutesById {
   '/_app/targets/register': typeof AppTargetsRegisterRoute
   '/_session/oauth/consent': typeof SessionOauthConsentRoute
   '/_session/oauth/device': typeof SessionOauthDeviceRoute
+  '/_app/access/': typeof AppAccessIndexRoute
   '/_app/account/': typeof AppAccountIndexRoute
   '/_app/changes/': typeof AppChangesIndexRoute
   '/_app/infrastructure/': typeof AppInfrastructureIndexRoute
+  '/_app/settings/': typeof AppSettingsIndexRoute
   '/_app/targets/': typeof AppTargetsIndexRoute
   '/_app/access/oauth-clients/$oauthClientId': typeof AppAccessOauthClientsOauthClientIdRoute
   '/_app/access/people/$identityId': typeof AppAccessPeopleIdentityIdRoute
@@ -855,9 +873,11 @@ export interface FileRouteTypes {
     | '/targets/register'
     | '/oauth/consent'
     | '/oauth/device'
+    | '/access/'
     | '/account/'
     | '/changes/'
     | '/infrastructure/'
+    | '/settings/'
     | '/targets/'
     | '/access/oauth-clients/$oauthClientId'
     | '/access/people/$identityId'
@@ -939,9 +959,11 @@ export interface FileRouteTypes {
     | '/targets/register'
     | '/oauth/consent'
     | '/oauth/device'
+    | '/access'
     | '/account'
     | '/changes'
     | '/infrastructure'
+    | '/settings'
     | '/targets'
     | '/access/oauth-clients/$oauthClientId'
     | '/access/people/$identityId'
@@ -1025,9 +1047,11 @@ export interface FileRouteTypes {
     | '/_app/targets/register'
     | '/_session/oauth/consent'
     | '/_session/oauth/device'
+    | '/_app/access/'
     | '/_app/account/'
     | '/_app/changes/'
     | '/_app/infrastructure/'
+    | '/_app/settings/'
     | '/_app/targets/'
     | '/_app/access/oauth-clients/$oauthClientId'
     | '/_app/access/people/$identityId'
@@ -1211,6 +1235,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof OauthErrorRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/_app/access/': {
+      id: '/_app/access/'
+      path: '/access'
+      fullPath: '/access/'
+      preLoaderRoute: typeof AppAccessIndexRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/access/connected-apps': {
       id: '/_app/access/connected-apps'
       path: '/access/connected-apps'
@@ -1314,6 +1345,13 @@ declare module '@tanstack/react-router' {
       path: '/infrastructure/certificates'
       fullPath: '/infrastructure/certificates'
       preLoaderRoute: typeof AppInfrastructureCertificatesRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/settings/': {
+      id: '/_app/settings/'
+      path: '/settings'
+      fullPath: '/settings/'
+      preLoaderRoute: typeof AppSettingsIndexRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/settings/environments': {
@@ -1803,8 +1841,10 @@ interface AppRouteChildren {
   AppSettingsProductsRoute: typeof AppSettingsProductsRoute
   AppSettingsProjectsRoute: typeof AppSettingsProjectsRoute
   AppTargetsRegisterRoute: typeof AppTargetsRegisterRoute
+  AppAccessIndexRoute: typeof AppAccessIndexRoute
   AppChangesIndexRoute: typeof AppChangesIndexRoute
   AppInfrastructureIndexRoute: typeof AppInfrastructureIndexRoute
+  AppSettingsIndexRoute: typeof AppSettingsIndexRoute
   AppTargetsIndexRoute: typeof AppTargetsIndexRoute
   AppAccessOauthClientsOauthClientIdRoute: typeof AppAccessOauthClientsOauthClientIdRoute
   AppAccessPeopleIdentityIdRoute: typeof AppAccessPeopleIdentityIdRoute
@@ -1854,8 +1894,10 @@ const AppRouteChildren: AppRouteChildren = {
   AppSettingsProductsRoute: AppSettingsProductsRoute,
   AppSettingsProjectsRoute: AppSettingsProjectsRoute,
   AppTargetsRegisterRoute: AppTargetsRegisterRoute,
+  AppAccessIndexRoute: AppAccessIndexRoute,
   AppChangesIndexRoute: AppChangesIndexRoute,
   AppInfrastructureIndexRoute: AppInfrastructureIndexRoute,
+  AppSettingsIndexRoute: AppSettingsIndexRoute,
   AppTargetsIndexRoute: AppTargetsIndexRoute,
   AppAccessOauthClientsOauthClientIdRoute:
     AppAccessOauthClientsOauthClientIdRoute,

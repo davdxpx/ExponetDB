@@ -247,7 +247,7 @@ distinct states (§6); a failed read is never an empty list.
 | `…/connections`, `…/locks` | `features/connections/` | Sessions grouped by role and application, blockers, endpoints with probe results; the lock graph as tree and table; cancel query (inline, bound to backend and query start) and terminate session (a plan with a condition) for a chosen pid, disabled for sessions of an ExponetDB operation and without `connections.operate` (Wave 9 Part B); the raw statement view is human only and re-authenticated |
 | `…/configuration` | `features/configuration/` | Registry facts with copy actions, the data-read policy that applies, the PostgreSQL settings and the cluster's roles read live as the observer (source and time shown, secrets withheld, filterable; maturation DBX), ExponetDB's own credentials on the cluster; for registry administrators a Connect panel without secrets and the target's lifecycle (suspend, resume, decommission) as plans (§2.4) |
 | `…/activity` | `features/activity/` | **[OBSERVED]** The history of the database: one timeline by UTC day of its changes, problems and times of bad health, `?show=changes` or `?show=problems` for one part (§3.2), then the audit events of the target (`audit.read`) |
-| `/settings/*`, `/access/*`, `/audit`, `/account/*` | see the paragraphs above | Settings, access, audit and the account tabs |
+| `/settings/*`, `/access/*`, `/audit`, `/account/*` | see the paragraphs above | Settings, access, audit and the account tabs; `/settings` and `/access` go on to the section's first page the person is offered |
 
 **[DECIDED]** (Wave 8 order D6) Every earlier URL stays valid with the
 behavior it has today, because the server, the CLI and MCP emit links to them

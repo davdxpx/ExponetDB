@@ -10,7 +10,7 @@ import { ApiClient } from '../../src/lib/api/client.ts'
 import { createQueryClient } from '../../src/lib/query/client.ts'
 import type { Me } from '../../src/lib/session/guard.tsx'
 import { offeredPermissions } from '../../src/lib/session/holds-at.ts'
-import { GLOBAL_NAV, navItemShown } from '../../src/shell/navigation.ts'
+import { GLOBAL_NAV, navItemShown, shownSections } from '../../src/shell/navigation.ts'
 
 /**
  * No entry of the menu leads to a refusal. Every page the navigation offers is opened with a
@@ -70,7 +70,10 @@ function refuses(me: Me, route: ReturnType<typeof routeOf>): boolean {
   return !scopes.some((s) => s.kind === 'global' || !installationOnly)
 }
 
-async function open(me: Me, path: string): Promise<{ text: string; refused: string[] }> {
+async function open(
+  me: Me,
+  path: string,
+): Promise<{ text: string; refused: string[]; at: string }> {
   const refused: string[] = []
   const answer = (body: unknown, status: number) => new Response(JSON.stringify(body), { status })
   const fetchFn = vi.fn(async (input: string | URL | Request) => {
@@ -109,7 +112,7 @@ async function open(me: Me, path: string): Promise<{ text: string; refused: stri
   const text = screen.getByRole('main').textContent ?? ''
   expect(text).not.toMatch(/Something went wrong/)
   cleanup()
-  return { text, refused }
+  return { text, refused, at: router.state.location.pathname }
 }
 
 const REFUSAL = /You do not have access to|PERMISSION_DENIED|Missing permission/
@@ -144,4 +147,23 @@ it('sees the refusal of a page that the navigation does not offer', async () => 
   const me = meWith('viewer', { kind: 'product', productId: PRODUCT })
   expect((await open(me, '/access/connected-apps')).text).toMatch(REFUSAL)
   expect((await open(meWith(undefined, { kind: 'global' }), '/backups')).text).toMatch(REFUSAL)
+})
+
+it('goes from the address of a section to its first page the person is offered', async () => {
+  const admin = meWith('admin', { kind: 'global' })
+  expect((await open(admin, '/settings')).at).toBe('/settings/products')
+  expect((await open(admin, '/access')).at).toBe('/access/people')
+  // Whoever is not offered the first page goes where the rail takes them, not to a refusal.
+  const developer = meWith('developer', { kind: 'product', productId: PRODUCT })
+  for (const id of ['settings', 'access'] as const) {
+    const rail = shownSections(offeredPermissions(developer)).find((section) => section.id === id)
+    const { at, text } = await open(developer, `/${id}`)
+    expect(at).toBe(rail?.path)
+    expect(text).not.toMatch(REFUSAL)
+  }
+  expect((await open(developer, '/access')).at).not.toBe('/access/people')
+  // Somebody offered no page of the section reads what is missing, never a page that is not there.
+  const nobody = await open(meWith(undefined, { kind: 'global' }), '/settings')
+  expect(nobody.at).toBe('/settings/products')
+  expect(nobody.text).toMatch(REFUSAL)
 })

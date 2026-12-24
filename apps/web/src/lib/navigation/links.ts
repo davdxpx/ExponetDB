@@ -79,11 +79,11 @@ const RETURN_PATHS: readonly RegExp[] = [
   /^\/infrastructure\/(?:servers|clusters|nodes|certificates)$/,
   new RegExp(`^/infrastructure/(?:servers/srv|clusters/cls|nodes/nod)_${ULID}$`),
   /^\/backups$/,
-  /^\/access\/(?:people|roles|review|project-roles|service-accounts|oauth-clients|connected-apps)$/,
+  /^\/access(?:\/(?:people|roles|review|project-roles|service-accounts|oauth-clients|connected-apps))?$/,
   new RegExp(`^/access/(?:people|service-accounts)/idn_${ULID}$`),
   new RegExp(`^/access/oauth-clients/cli_${ULID}$`),
   /^\/audit$/,
-  /^\/settings\/(?:products|projects|environments|policies|notifications|installation|break-glass)$/,
+  /^\/settings(?:\/(?:products|projects|environments|policies|notifications|installation|break-glass))?$/,
   /^\/connect$/,
   new RegExp(
     `^/t/${SLUG}/${SLUG}/${SLUG}(?:/(?:${alternatives(TARGET_SECTIONS)})|/schema/(?:${alternatives(SCHEMA_KINDS)}))?$`,

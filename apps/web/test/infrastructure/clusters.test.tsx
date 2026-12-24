@@ -47,13 +47,13 @@ describe('the clusters page', () => {
       }),
     ]
     const { container } = mountApp('/infrastructure/clusters', world)
-    const table = await screen.findByRole('table', { name: 'Clusters' })
+    const table = await screen.findByRole('list', { name: 'Clusters' })
     expect(within(table).getByText('Declared: none, treated as production')).toBeInTheDocument()
     // One tier column: the derived tier is the one chip, the declared tier is words beneath it.
     expect(
       within(table)
-        .getAllByRole('columnheader')
-        .map((h) => h.textContent),
+        .getAllByRole('term')
+        .map((term) => term.textContent),
     ).not.toContain('Declared tier')
     const first = table.querySelector(`[data-cluster="${CLUSTER}"]`) as HTMLElement
     expect(first.querySelector('[data-declared]')?.textContent).toMatch(/^Declared: /)
@@ -64,7 +64,7 @@ describe('the clusters page', () => {
     expect(links[0]).toHaveAttribute('href', DETAIL)
     expect(links[0]).toHaveAttribute('data-slot', 'row-link')
     // The server by its name once the servers are read, not by its id (UXT-2 round 2 F-N7, F13).
-    await waitFor(() => expect(links[0]?.closest('tr')?.textContent).toContain('acme-db-01'))
+    await waitFor(() => expect(links[0]?.closest('li')?.textContent).toContain('acme-db-01'))
     expect(table.textContent).toContain('<script>alert(1)</script>')
     expect(table.textContent).toContain('⟨U+202E⟩')
     expect(table.textContent).not.toContain(BIDI)
@@ -79,7 +79,7 @@ describe('the clusters page', () => {
   it("names a cluster's server by its name, the id as a fallback (UXT-2 round 2 F-N7)", async () => {
     const world = new World()
     mountApp('/infrastructure/clusters', world)
-    const table = await screen.findByRole('table', { name: 'Clusters' })
+    const table = await screen.findByRole('list', { name: 'Clusters' })
     const ref = await waitFor(() => {
       const found = table.querySelector('[data-server-ref]')
       if (!(found instanceof HTMLElement)) throw new Error('no server name yet')
@@ -93,7 +93,7 @@ describe('the clusters page', () => {
     const unread = new World()
     unread.failures.set('GET /api/v1/servers', { status: 403, code: 'PERMISSION_DENIED' })
     mountApp('/infrastructure/clusters', unread)
-    const again = await screen.findByRole('table', { name: 'Clusters' })
+    const again = await screen.findByRole('list', { name: 'Clusters' })
     await waitFor(() => expect(again).toHaveTextContent(/srv_/))
     expect(again.querySelector('[data-server-ref]')).toBeNull()
   })
@@ -129,7 +129,7 @@ describe('the clusters page', () => {
       /Observed [45] min ago/,
     )
     expect(screen.getByRole('button', { name: 'Refresh' })).toBeInTheDocument()
-    expect(screen.getByRole('table', { name: 'Clusters' })).toBeInTheDocument()
+    expect(screen.getByRole('list', { name: 'Clusters' })).toBeInTheDocument()
   })
 
   it('says what is missing from a partial list and never shows it as empty', async () => {

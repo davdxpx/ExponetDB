@@ -1,14 +1,5 @@
 import type { Cluster } from '@exponetdb/sdk/operations'
 import {
-  Table,
-  TableBody,
-  TableCaption,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@exponetdb/ui'
-import {
   ROW_LINK_ABOVE,
   ROW_LINK_ROW,
   RowLink,
@@ -84,7 +75,7 @@ export function ClustersPage(): ReactNode {
           {(value) =>
             value.items.length === 0 ? null : (
               <>
-                <ClusterTable clusters={value.items} />
+                <ClusterList clusters={value.items} />
                 <LoadMore
                   more={value.nextCursor !== null}
                   loading={list.isFetchingNextPage}
@@ -153,11 +144,17 @@ export function ClusterHealth({ cluster }: { readonly cluster: Cluster }): React
 function ClusterName({ cluster }: { readonly cluster: Cluster }): ReactNode {
   const name = <UntrustedName name={cluster.displayName} label={t('infra.column.name')} />
   const href = clusterPath(cluster.id)
-  return href === undefined ? name : <RowLink href={href}>{name}</RowLink>
+  return href === undefined ? (
+    name
+  ) : (
+    <RowLink href={href} className="break-words">
+      {name}
+    </RowLink>
+  )
 }
 
 /**
- * One tier cell instead of two chip columns: the derived tier as the one chip (or "no target
+ * One figure instead of two chips: the derived tier as the one chip (or "no target
  * yet"), the declared tier in words beneath it (OD-22).
  */
 function ClusterTier({ cluster }: { readonly cluster: Cluster }): ReactNode {
@@ -186,41 +183,48 @@ function ClusterTier({ cluster }: { readonly cluster: Cluster }): ReactNode {
   )
 }
 
-function ClusterTable({ clusters }: { readonly clusters: readonly Cluster[] }): ReactNode {
+/**
+ * A row per cluster: its name and health, and what it is in named figures that stand beside the
+ * name where there is room and below it on a phone, so nothing is scrolled sideways.
+ */
+function ClusterList({ clusters }: { readonly clusters: readonly Cluster[] }): ReactNode {
   return (
-    <Table>
-      <TableCaption className="sr-only">{t('infra.clusters.caption')}</TableCaption>
-      <TableHeader>
-        <TableRow>
-          <TableHead scope="col">{t('infra.column.name')}</TableHead>
-          <TableHead scope="col">{t('infra.clusters.column.mode')}</TableHead>
-          <TableHead scope="col">{t('infra.clusters.column.state')}</TableHead>
-          <TableHead scope="col">{t('infra.clusters.column.version')}</TableHead>
-          <TableHead scope="col">{t('infra.clusters.column.server')}</TableHead>
-          <TableHead scope="col">{t('infra.column.tier')}</TableHead>
-          <TableHead scope="col">{t('infra.clusters.column.health')}</TableHead>
-        </TableRow>
-      </TableHeader>
-      <TableBody>
-        {clusters.map((cluster) => (
-          <TableRow key={cluster.id} data-cluster={cluster.id} className={ROW_LINK_ROW}>
-            <TableCell>
-              <span className="flex flex-col gap-0.5">
-                <ClusterName cluster={cluster} />
-                <code className="font-mono text-xs break-all text-foreground-lighter">
-                  {cluster.id}
-                </code>
-              </span>
-            </TableCell>
-            <TableCell>{t(`infra.cluster.mode.${cluster.managementMode}`)}</TableCell>
-            <TableCell>
+    <ul
+      aria-label={t('infra.clusters.caption')}
+      className="@container m-0 list-none overflow-hidden rounded-lg border border-default bg-surface-100 p-0"
+    >
+      {clusters.map((cluster) => (
+        <li
+          key={cluster.id}
+          data-cluster={cluster.id}
+          className={`${ROW_LINK_ROW} flex flex-col gap-3 border-b border-default px-4 py-3 text-sm last:border-b-0 @5xl:flex-row @5xl:gap-6`}
+        >
+          <div className="flex min-w-0 flex-1 flex-col items-start gap-1">
+            <span className="max-w-full font-medium">
+              <ClusterName cluster={cluster} />
+            </span>
+            <code className="font-mono text-xs break-all text-foreground-lighter">
+              {cluster.id}
+            </code>
+            {/* Above the row's hit area, so its source and time show on hover. */}
+            <span
+              className={`${ROW_LINK_ABOVE} inline-flex items-center gap-1.5 text-xs text-foreground-light`}
+            >
+              {t('infra.clusters.column.health')} <ClusterHealth cluster={cluster} />
+            </span>
+          </div>
+          <dl className="m-0 grid grid-cols-2 gap-x-5 gap-y-3 @3xl:grid-cols-[6rem_5rem_9rem_8rem_minmax(0,1fr)] @5xl:shrink-0 @5xl:grid-cols-[6rem_5rem_9rem_7rem_16rem]">
+            <Figure name={t('infra.clusters.column.mode')}>
+              {t(`infra.cluster.mode.${cluster.managementMode}`)}
+            </Figure>
+            <Figure name={t('infra.clusters.column.state')}>
               {cluster.state === 'retired' ? (
                 <RetiredBadge />
               ) : (
                 t(`infra.cluster.state.${cluster.state}`)
               )}
-            </TableCell>
-            <TableCell>
+            </Figure>
+            <Figure name={t('infra.clusters.column.version')}>
               {cluster.postgresVersion === null ? (
                 t('infra.value.notKnown')
               ) : (
@@ -230,8 +234,8 @@ function ClusterTable({ clusters }: { readonly clusters: readonly Cluster[] }): 
                   label={t('infra.clusters.column.version')}
                 />
               )}
-            </TableCell>
-            <TableCell>
+            </Figure>
+            <Figure name={t('infra.clusters.column.server')}>
               {cluster.serverId === null ? (
                 t('infra.value.none')
               ) : (
@@ -243,16 +247,22 @@ function ClusterTable({ clusters }: { readonly clusters: readonly Cluster[] }): 
                   />
                 </span>
               )}
-            </TableCell>
-            <TableCell>
+            </Figure>
+            <Figure name={t('infra.column.tier')}>
               <ClusterTier cluster={cluster} />
-            </TableCell>
-            <TableCell>
-              <ClusterHealth cluster={cluster} />
-            </TableCell>
-          </TableRow>
-        ))}
-      </TableBody>
-    </Table>
+            </Figure>
+          </dl>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+function Figure(props: { readonly name: string; readonly children: ReactNode }): ReactNode {
+  return (
+    <div className="flex min-w-0 flex-col gap-0.5">
+      <dt className="text-xs text-foreground-light">{props.name}</dt>
+      <dd className="m-0 min-w-0 break-words">{props.children}</dd>
+    </div>
   )
 }

@@ -45,6 +45,14 @@ describe('returnTo (no open redirect): the Wave 3A cases', () => {
     }
   })
 
+  it('accepts the address of a section that goes on to its first page, nothing looser', () => {
+    for (const path of ['/settings', '/access']) {
+      expect(safeReturnTo(path)).toBe(path)
+      expect(safeReturnTo(`${path}/`)).toBe(DEFAULT_RETURN)
+      expect(safeReturnTo(`${path}/other`)).toBe(DEFAULT_RETURN)
+    }
+  })
+
   it('accepts exactly the tabs of the account area', () => {
     for (const tab of ['preferences', 'security', 'applications', 'activity']) {
       expect(safeReturnTo(`/account/${tab}`)).toBe(`/account/${tab}`)
@@ -196,7 +204,6 @@ describe('returnTo: the Wave 8 pages, by whole-path grammar', () => {
       '/access/people/idn_short',
       '/access/service-accounts/idn_01M4QT02MQ05WZ8J29C134Y45A/keys',
       '/access/people/',
-      '/settings',
       '/settings/secrets',
       '/t',
       '/t/acme',
