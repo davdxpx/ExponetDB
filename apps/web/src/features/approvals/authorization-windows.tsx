@@ -74,6 +74,8 @@ export function AuthorizationWindows(): ReactNode {
   const windows = useQuery(windowsQuery(client))
   const [selected, setSelected] = useState<readonly string[]>([])
   const [message, setMessage] = useState<string | null>(null)
+  const [choosing, setChoosing] = useState(false)
+  const chooserId = useId()
   const candidates = (plans.data?.items ?? []).filter(
     (p: PlanRead) => p.class !== 'critical' && p.actor.via === 'web',
   )
@@ -106,6 +108,7 @@ export function AuthorizationWindows(): ReactNode {
       )
       setMessage(t('windows.done', { count: created.maxUses }))
       setSelected([])
+      setChoosing(false)
     } catch (error) {
       throw actionError(error)
     }
@@ -194,16 +197,37 @@ export function AuthorizationWindows(): ReactNode {
                 {t('windows.partial')}
               </p>
             )}
-            <ul className="m-0 flex list-none flex-col gap-2 p-0" aria-label={t('windows.plans')}>
-              {candidates.map((plan) => (
-                <PlanChoice
-                  key={plan.id}
-                  plan={plan}
-                  selected={chosen.includes(plan.id)}
-                  onSelect={(on) => toggle(plan.id, on)}
-                />
-              ))}
-            </ul>
+            <div>
+              <Button
+                variant="default"
+                size="small"
+                aria-expanded={choosing}
+                aria-controls={chooserId}
+                onClick={() => {
+                  // Closed, nothing stays selected out of sight.
+                  if (choosing) setSelected([])
+                  setChoosing(!choosing)
+                }}
+              >
+                {t('windows.choose')}
+              </Button>
+            </div>
+            <div
+              id={chooserId}
+              hidden={!choosing}
+              className="flex flex-col gap-3 [&[hidden]]:hidden"
+            >
+              <ul className="m-0 flex list-none flex-col gap-2 p-0" aria-label={t('windows.plans')}>
+                {candidates.map((plan) => (
+                  <PlanChoice
+                    key={plan.id}
+                    plan={plan}
+                    selected={chosen.includes(plan.id)}
+                    onSelect={(on) => toggle(plan.id, on)}
+                  />
+                ))}
+              </ul>
+            </div>
           </>
         )}
       />

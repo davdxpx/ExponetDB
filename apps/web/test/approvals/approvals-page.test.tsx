@@ -46,7 +46,7 @@ describe('the approvals queue', () => {
     )
     expect(within(first).getByText(/An agent proposed this plan through MCP/)).toBeInTheDocument()
     expect(within(cards[1] as HTMLElement).getByText(/Your own plan/)).toBeInTheDocument()
-    expect(within(first).getByText('0 of 1 given')).toBeInTheDocument()
+    expect(within(first).getByText('0 of 1 approvals given')).toBeInTheDocument()
   })
 
   it('tells two waiting changes apart: what changes, who asked, through which client, until when (UXT-5 N3)', async () => {
@@ -158,7 +158,7 @@ describe('the approvals queue', () => {
         breakGlass: {
           grantId: 'bgg_01M4S9000000000000000000BG',
           state: 'active',
-          expiresAt: '2026-10-13T09:00:00.000Z',
+          expiresAt: '2099-10-13T09:00:00.000Z',
           approvable: true,
         },
       } as ApprovalQueueItem,
@@ -171,21 +171,39 @@ describe('the approvals queue', () => {
           approvable: false,
         },
       } as ApprovalQueueItem,
+      // Still approvable at the read, but its end has passed on this clock: the note says so too.
+      {
+        ...hostileItem({ operationId: 'op_01M4S9000000000000000000PA' }),
+        breakGlass: {
+          grantId: 'bgg_01M4S9000000000000000000BJ',
+          state: 'active',
+          expiresAt: '2020-10-13T09:00:00.000Z',
+          approvable: true,
+        },
+      } as ApprovalQueueItem,
     ]
     mountApp('/approvals', world)
     const list = await screen.findByRole('list', { name: 'Operations waiting for approval' })
     const live = list.querySelector(`li.card[data-operation="${OP}"] [data-break-glass]`)
-    expect(live?.textContent).toMatch(/Made under break-glass; its grant ends 2026-10-13 09:00/)
+    expect(live?.textContent).toMatch(/Made under break-glass; its grant ends 2099-10-13 09:00/)
     const ended = list.querySelector(`li.card[data-operation="${OTHER_OP}"] [data-break-glass]`)
-    expect(ended?.textContent).toMatch(/has ended; it can no longer be approved/)
+    expect(ended?.textContent).toMatch(
+      /has ended or can no longer be used; it can no longer be approved/,
+    )
+    const passed = list.querySelector(
+      'li.card[data-operation="op_01M4S9000000000000000000PA"] [data-break-glass]',
+    )
+    expect(passed?.textContent).toMatch(/it can no longer be approved/)
   })
 
   it('says nothing waits only after a successful read, and a failed read is never empty', async () => {
     const world = new World()
     mountApp('/approvals', world)
-    expect(await screen.findByText('Nothing is waiting for your approval.')).toHaveAttribute(
-      'id',
-      'no-approvals',
+    const nothing = await screen.findByText('Nothing is waiting for your approval.')
+    expect(nothing.closest('#no-approvals')).not.toBeNull()
+    expect(screen.getByRole('link', { name: 'See all plans' })).toHaveAttribute(
+      'href',
+      '/changes/plans',
     )
     cleanup()
     const failing = new World()
@@ -436,6 +454,12 @@ describe('authorization windows on the approvals page (D-8)', () => {
     const section = await screen.findByRole('region', {
       name: 'Authorize several of your plans at once',
     })
+    // What a window is always shows; the plans come when asked for.
+    const choose = await within(section).findByRole('button', { name: 'Choose plans' })
+    expect(within(section).getByText(/A critical plan is never included/)).toBeVisible()
+    expect(within(section).getByRole('checkbox', { hidden: true })).not.toBeVisible()
+    await userEvent.click(choose)
+    expect(choose).toHaveAttribute('aria-expanded', 'true')
     const plans = await within(section).findByRole('list', {
       name: 'Your active plans to authorize',
     })

@@ -315,11 +315,10 @@ export const plansMessages = {
   'approvals.item.breakGlassUntil':
     'Made under break-glass; its grant ends {time}, and an approval is refused after that.',
   'approvals.item.breakGlassEnded':
-    'Made under a break-glass grant that has ended; it can no longer be approved.',
+    'Made under a break-glass grant that has ended or can no longer be used; it can no longer be approved.',
   'approvals.item.breakGlass':
     'Runs under break-glass: it overrides policy rules ({count}); its plan page names them and the grant.',
-  'approvals.item.approvals': 'Approvals',
-  'approvals.item.count': '{given} of {required} given',
+  'approvals.item.count': '{given} of {required} approvals given',
   'approvals.item.agent': 'An agent proposed this plan through MCP; it cannot approve it.',
   'approvals.item.own': 'Your own plan: approving it is a self-approval.',
   'approvals.item.review': 'Review the plan',
@@ -343,7 +342,7 @@ export const plansMessages = {
   'approvals.batch.notAlike': 'The selected operations cannot be approved together; see why above.',
   'windows.title': 'Authorize several of your plans at once',
   'windows.description':
-    'Select your own active plans: with one confirmation of your identity, applying each of them asks for none again for up to 15 minutes, for exactly the plans and hashes shown. A critical plan is never included; approvals are still asked for.',
+    'With one confirmation of your identity, applying the plans you choose asks for none again for up to 15 minutes, for exactly the plans and hashes shown. A critical plan is never included; approvals are still asked for.',
   'windows.read.live': 'Authorization windows',
   'windows.read.plans': 'Your active plans',
   'windows.read.impact': 'Combined impact',

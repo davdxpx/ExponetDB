@@ -55,6 +55,24 @@ describe('authorization windows: truthful states', () => {
     ).toBeInTheDocument()
   })
 
+  it('drops the choice of plans when the list closes, so nothing stays selected out of sight', async () => {
+    const world = new World()
+    world.plans.set(PLAN, hostilePlan({ state: 'active', operationId: null, actor: OWN } as never))
+    mountApp('/approvals', world)
+    const section = await windowsSection()
+    await userEvent.click(await within(section).findByRole('button', { name: 'Choose plans' }))
+    await userEvent.click(within(section).getByRole('checkbox'))
+    expect(
+      await within(section).findByRole('button', { name: 'Authorize 1 plans for 15 minutes' }),
+    ).toBeInTheDocument()
+    await userEvent.click(within(section).getByRole('button', { name: 'Choose plans' }))
+    expect(
+      within(section).queryByRole('button', { name: 'Authorize 1 plans for 15 minutes' }),
+    ).toBeNull()
+    await userEvent.click(within(section).getByRole('button', { name: 'Choose plans' }))
+    expect(within(section).getByRole('checkbox')).not.toBeChecked()
+  })
+
   it('keeps an earlier read of the windows with its age when a refresh fails (stale)', async () => {
     const world = new World()
     world.windows = [

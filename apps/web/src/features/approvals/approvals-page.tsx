@@ -1,8 +1,11 @@
+import { AlertTriangle, CircleCheck } from '@exponetdb/icons'
 import type { ApprovalQueueItem } from '@exponetdb/sdk/operations'
-import { Checkbox, cn } from '@exponetdb/ui'
+import { Button, Checkbox, cn } from '@exponetdb/ui'
 import { ApprovalWords, PlanOtherFacts, PlanSentence } from '@exponetdb/ui-data'
 import {
   Admonition,
+  DeadlineTime,
+  EmptyState,
   formatUtc,
   ObservedTime,
   PageContainer,
@@ -45,6 +48,7 @@ export function ApprovalsPage(): ReactNode {
   const focus = operationOf(fragment)
   const { client } = useApi()
   const navigate = useNavigate()
+  const Link = useLinkComponent()
   const queue = useQuery(approvalQueueQuery(client))
   const item =
     focus === undefined ? undefined : queue.data?.items.find((entry) => entry.operationId === focus)
@@ -133,9 +137,18 @@ export function ApprovalsPage(): ReactNode {
           empty={{
             isEmpty: (value) => value.items.length === 0,
             content: (
-              <p id="no-approvals" className="text-sm">
-                {t('approvals.empty')}
-              </p>
+              <div id="no-approvals">
+                <EmptyState
+                  icon={CircleCheck}
+                  title={t('approvals.empty')}
+                  description={t('approvals.empty.body')}
+                  headingLevel={2}
+                >
+                  <Button asChild variant="default" size="small">
+                    <Link href="/changes/plans">{t('approvals.empty.plans')}</Link>
+                  </Button>
+                </EmptyState>
+              </div>
             ),
           }}
           ready={(value) => (
@@ -216,13 +229,18 @@ function QueueItem({
       aria-labelledby={headingId}
     >
       {/* What a person needs first: where, what, what can go wrong, how it is undone, who asks. */}
-      {item.tier === null ? (
-        <p className="m-0 text-sm font-medium">{t('approvals.item.tierUnknown')}</p>
-      ) : (
-        <p className="m-0">
-          <TierChip tier={item.tier} />
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+        {item.tier === null ? (
+          <p className="m-0 text-sm font-medium">{t('approvals.item.tierUnknown')}</p>
+        ) : (
+          <p className="m-0">
+            <TierChip tier={item.tier} />
+          </p>
+        )}
+        <p className="m-0 text-sm text-foreground-light">
+          {t('approvals.item.count', { given, required: item.required })}
         </p>
-      )}
+      </div>
       <h2 id={headingId} className="m-0 min-w-0 text-base font-medium break-words">
         {item.summary === undefined ? (
           <UntrustedName name={item.kind} mono label={t('approvals.item.kind')} />
@@ -234,29 +252,42 @@ function QueueItem({
       {item.summary === undefined ? null : (
         <PlanOtherFacts sentence={item.summary.sentence} facts={item.summary.facts} />
       )}
-      <dl className="grid grid-cols-1 gap-x-4 gap-y-1 text-sm @lg:grid-cols-[minmax(0,11rem)_minmax(0,1fr)] [&_dd]:pb-1.5 @lg:[&_dd]:pb-0">
-        <dt className="text-foreground-lighter">{t('approvals.item.target')}</dt>
-        <dd className="m-0 min-w-0">
+      {/* What makes this plan special stands before who asked, never after it. */}
+      {/* Maturation AGT: the actor's `agent` fact (not a person in the Web App or the CLI). */}
+      {agentProposed(item) ? <Note>{t('approvals.item.agent')}</Note> : null}
+      {/* UXT round 2 F11: a plan made under break-glass says so, with the grant's end (BG). */}
+      {item.breakGlass !== undefined ? (
+        <Note breakGlass>
+          {grantOpen
+            ? t('approvals.item.breakGlassUntil', {
+                time: formatUtc(item.breakGlass.expiresAt) ?? item.breakGlass.expiresAt,
+              })
+            : t('approvals.item.breakGlassEnded')}
+        </Note>
+      ) : (item.review?.plan.overriddenRules.length ?? 0) > 0 ? (
+        <Note breakGlass>
+          {t('approvals.item.breakGlass', {
+            count: item.review?.plan.overriddenRules.length ?? 0,
+          })}
+        </Note>
+      ) : null}
+      {item.ownPlan ? (
+        <p role="note" className="m-0 text-sm text-foreground-light">
+          {t('approvals.item.own')}
+        </p>
+      ) : null}
+      <dl className="m-0 grid grid-cols-1 gap-x-6 gap-y-2 border-t border-default pt-3 text-sm @md:grid-cols-2 @md:gap-y-3 @3xl:grid-cols-3">
+        <Fact label={t('approvals.item.target')}>
           {targetPath === null ? (
             t('approvals.item.noTarget')
           ) : (
             <UntrustedName name={targetPath} mono label={t('approvals.item.target')} />
           )}
-        </dd>
-        <dt className="text-foreground-lighter">{t('approvals.item.requested')}</dt>
-        <dd className="m-0">
-          <ObservedTime observedAt={item.requestedAt} withDate />
-        </dd>
-        {who === null ? null : (
-          <>
-            <dt className="text-foreground-lighter">{t('approvals.item.requester')}</dt>
-            <dd className="m-0 min-w-0">
-              <UntrustedName name={who} label={t('approvals.item.requester')} />
-            </dd>
-          </>
-        )}
-        <dt className="text-foreground-lighter">{t('approvals.item.through')}</dt>
-        <dd className="m-0 min-w-0">
+        </Fact>
+        <Fact label={t('approvals.item.requester')} hidden={who === null}>
+          {who === null ? null : <UntrustedName name={who} label={t('approvals.item.requester')} />}
+        </Fact>
+        <Fact label={t('approvals.item.through')}>
           {client === undefined ? (
             <UntrustedName name={item.actorClient} mono label={t('approvals.item.through')} />
           ) : (
@@ -270,81 +301,90 @@ function QueueItem({
               {t('approvals.item.clientUnverified')})
             </>
           )}
-        </dd>
-        {item.expiresAt == null ? null : (
-          <>
-            <dt className="text-foreground-lighter">{t('approvals.item.decideBy')}</dt>
-            <dd className="m-0">{formatUtc(item.expiresAt) ?? item.expiresAt}</dd>
-          </>
-        )}
-        <dt className="text-foreground-lighter">{t('approvals.item.kind')}</dt>
-        <dd className="m-0 min-w-0">
+        </Fact>
+        <Fact label={t('approvals.item.requested')}>
+          <ObservedTime observedAt={item.requestedAt} withDate />
+        </Fact>
+        <Fact label={t('approvals.item.decideBy')} hidden={item.expiresAt == null}>
+          {item.expiresAt == null ? null : formatUtc(item.expiresAt) === undefined ? (
+            item.expiresAt
+          ) : (
+            <DeadlineTime at={item.expiresAt} withDate />
+          )}
+        </Fact>
+        <Fact label={t('approvals.item.kind')}>
           <UntrustedName name={item.kind} mono label={t('approvals.item.kind')} />{' '}
-          <span className="rounded-sm border border-default px-1.5 text-xs text-foreground-light">
+          <span className="whitespace-nowrap rounded-sm border border-default px-1.5 text-xs text-foreground-light">
             {t('approvals.item.class', { class: item.class })}
           </span>
-        </dd>
-        <dt className="text-foreground-lighter">{t('approvals.item.approvals')}</dt>
-        <dd className="m-0">{t('approvals.item.count', { given, required: item.required })}</dd>
+        </Fact>
         {item.breakGlass === undefined ? null : (
           // The grant the plan was made under: approvals are accepted only until it ends (UXT-4 N3).
-          <>
-            <dt className="text-foreground-lighter">{t('breakGlass.plan.check')}</dt>
-            <dd className="m-0">
-              <ApprovalGrantLine grant={item.breakGlass} open={grantOpen} />
-            </dd>
-          </>
+          <Fact label={t('breakGlass.plan.check')}>
+            <ApprovalGrantLine grant={item.breakGlass} open={grantOpen} />
+          </Fact>
         )}
       </dl>
-      {/* Maturation AGT: the actor's `agent` fact (not a person in the Web App or the CLI). */}
-      {agentProposed(item) ? (
-        <p role="note" className="text-sm text-warning-600">
-          {t('approvals.item.agent')}
-        </p>
-      ) : null}
-      {/* UXT round 2 F11: a plan made under break-glass says so, with the grant's end (BG). */}
-      {item.breakGlass !== undefined ? (
-        <p role="note" className="text-sm text-warning-600" data-break-glass="">
-          {item.breakGlass.approvable
-            ? t('approvals.item.breakGlassUntil', {
-                time: formatUtc(item.breakGlass.expiresAt) ?? item.breakGlass.expiresAt,
-              })
-            : t('approvals.item.breakGlassEnded')}
-        </p>
-      ) : (item.review?.plan.overriddenRules.length ?? 0) > 0 ? (
-        <p role="note" className="text-sm text-warning-600" data-break-glass="">
-          {t('approvals.item.breakGlass', {
-            count: item.review?.plan.overriddenRules.length ?? 0,
-          })}
-        </p>
-      ) : null}
-      {item.ownPlan ? (
-        <p role="note" className="text-sm text-foreground-light">
-          {t('approvals.item.own')}
-        </p>
-      ) : null}
-      {!grantOpen ? null : item.class === 'critical' ? (
-        <p className="text-sm text-foreground-light">{t('approvals.batch.criticalAlone')}</p>
-      ) : (
-        <div className="flex items-start gap-2 text-sm">
-          <Checkbox
-            id={selectId}
-            checked={selected}
-            onCheckedChange={(value) => onSelect(value === true)}
-            className="mt-0.5"
-          />
-          <label htmlFor={selectId}>{t('approvals.batch.select')}</label>
-        </div>
-      )}
-      <p className="text-sm">
+      <div className="flex flex-wrap items-center gap-x-6 gap-y-3 text-sm">
         {href === undefined ? (
-          t('approvals.item.noPlan')
+          <p className="m-0">{t('approvals.item.noPlan')}</p>
         ) : (
-          <Link href={href} className="text-primary underline focus-ring">
-            {t('approvals.item.review')}
-          </Link>
+          <Button asChild variant="primary" size="small">
+            <Link href={href}>{t('approvals.item.review')}</Link>
+          </Button>
         )}
-      </p>
+        {!grantOpen ? null : item.class === 'critical' ? (
+          <p className="m-0 min-w-0 text-foreground-light">{t('approvals.batch.criticalAlone')}</p>
+        ) : (
+          <div className="flex items-center gap-2">
+            <Checkbox
+              id={selectId}
+              checked={selected}
+              onCheckedChange={(value) => onSelect(value === true)}
+            />
+            <label htmlFor={selectId}>{t('approvals.batch.select')}</label>
+          </div>
+        )}
+      </div>
     </li>
+  )
+}
+
+/** What a person has to know about this plan before anything else is read: an agent, break-glass. */
+function Note({
+  breakGlass = false,
+  children,
+}: {
+  readonly breakGlass?: boolean
+  readonly children: ReactNode
+}): ReactNode {
+  return (
+    <p
+      role="note"
+      className="m-0 flex items-start gap-2 text-sm text-warning-600"
+      {...(breakGlass ? { 'data-break-glass': '' } : {})}
+    >
+      <AlertTriangle aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+      <span className="min-w-0">{children}</span>
+    </p>
+  )
+}
+
+function Fact({
+  label,
+  hidden = false,
+  children,
+}: {
+  readonly label: string
+  /** The server did not say it. */
+  readonly hidden?: boolean
+  readonly children: ReactNode
+}): ReactNode {
+  return hidden ? null : (
+    // Label beside value on a phone, above it where there is room for columns.
+    <div className="grid min-w-0 grid-cols-[6rem_minmax(0,1fr)] items-baseline gap-x-2 @md:flex @md:flex-col @md:items-stretch @md:gap-0.5">
+      <dt className="text-xs text-foreground-lighter">{label}</dt>
+      <dd className="m-0 min-w-0">{children}</dd>
+    </div>
   )
 }

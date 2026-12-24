@@ -3,6 +3,10 @@
  * approve or reject it (`src/features/plans/plan-checks.tsx`, `decision-actions.tsx`).
  */
 export const planDecisionMessages = {
+  // The page Approvals: nothing waits, and the plans one confirmation can cover.
+  'approvals.empty.body': 'A change that needs your approval shows up here.',
+  'approvals.empty.plans': 'See all plans',
+  'windows.choose': 'Choose plans',
   'plans.checks.title': 'Before it can run',
   'plans.check.policy': 'Policy',
   'plans.check.policy.allow': 'Allowed by the policy.',
