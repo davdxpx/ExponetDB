@@ -178,6 +178,17 @@ export {
   standbyPreCheck,
 } from './standby-check.ts'
 export {
+  checkStandbyRemoval,
+  planStandbyErase,
+  planStandbyStop,
+  type RemovalFacts,
+  STANDBY_REMOVAL_RUNS,
+  type StandbyRemovalContext,
+  type StandbyRemovalRequest,
+  standbyRemovalKinds,
+  standbySlot,
+} from './standby-removal.ts'
+export {
   createEnrollmentToken,
   type NewToken,
   REVEAL_WINDOW_MS,

@@ -698,8 +698,9 @@ changes anything on a host.
 
 **[DECIDED]** (2026-12-24, [ADR-0043 §7](../01-architecture/adr/0043-second-server-and-switchover.md#7-creating-checking-and-rebuilding-a-standby))
 Bundle `standby-records` (additive) and `packages/registry/src/standby.ts`.
-**[PLANNED]** The operations that write them (`cluster.standby.create`, `.rebuild`, `.stop`,
-`.erase`); no interface offers one yet.
+The operations that write them: `cluster.standby.stop` and `.erase`
+(`packages/nodes/src/standby-removal.ts`), **[PLANNED]** `.create` and `.rebuild`; no interface
+offers one yet.
 
 - **Epochs** (`registry.cluster_epochs`): the numbers that order the steps of a cluster's
   servers. They only grow, one per operation, and are never deleted. An operation may start

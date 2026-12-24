@@ -78,7 +78,7 @@ const WAL_PEAK = 2
 /** With less, a slot can lose its WAL while the copy only waits for the disk. */
 const SLOT_LIMIT_MIN = 2 ** 30
 /** The Control Store takes no larger jump (registry.md §4.7). */
-const EPOCH_JUMP_MAX = 1_000_000
+export const EPOCH_JUMP_MAX = 1_000_000
 
 const SETTINGS = {
   max_connections: 'maxConnections',

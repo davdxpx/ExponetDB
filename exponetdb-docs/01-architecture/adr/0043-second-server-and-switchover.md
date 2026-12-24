@@ -384,6 +384,26 @@ heard of the takeover, is [OD-103](../../00-product/open-decisions.md#od-103-an-
   data stays, and the server stays a member (`stopped`) and production. There is no slot any
   more after it: who wants the standby back builds it again, and the plan says so before.
   **Erase** deletes the data later and ends the membership; there is no way back from it.
+  Both are in `packages/nodes/src/standby-removal.ts`: no interface offers them yet.
+- Neither touches a server that is or could be a primary. The plan and, right before the step, the
+  worker ask both hosts. They refuse unless the registered primary says that it is one with a settled
+  timeline, and the standby's host names no server without the standby's signal, no last step that was
+  a promotion or a fence and no later timeline. An erasure also needs a stopped server on exactly the
+  primary's timeline, because after a restore of the primary to an earlier point the standby has the rows
+  written after it, and a host that knows the last step on record and none beyond it. The host checks
+  again by itself. When the primary does not answer, nothing is erased: the standby could be the last copy.
+- A rebuild writes the new epoch and timeline down on the host before it exchanges the directories. While
+  its last `standby.place@1` is not proven to have succeeded, or steps ran that a restored Control Store
+  forgot, nobody can tell which data lies in the place, and nothing is erased. Building the standby
+  again is the way out, because it keeps the old data beside the new one.
+- **[OPEN]** No answer carries the last WAL position and timeline of the data directory itself. A
+  primary that was put back on the same timeline, from a snapshot of its machine, is therefore not
+  recognized; the plan says that it is not checked. Both belong into `standby.check@1` before an agent has the capability.
+- A stop whose slot could not be dropped, or an erasure that left a directory, changes no record: the
+  server stays a member, and a second plan finishes it. When the node of the standby's server was
+  revoked or decommissioned, a stop drops the slot and locks the role alone. Its plan says that nobody
+  can prove that the server is down, and the operation ends applied but not verified; the membership then ends by record ([`registry.md` §4.7](../../02-control-plane/registry.md#47-the-records-of-building-a-standby)).
+  A node that only does not answer refuses the stop.
 - **The pre-check** (`packages/nodes/src/standby-check.ts`) judges the last answers of both servers
   (`standby.source.check@1`, `standby.check@1`, at most ten minutes old, for exactly this primary
   address and this standby address) and names every reason at once, with the server to change it on.
@@ -455,7 +475,7 @@ Each can be merged by itself.
 | 2b | The same as a page in the Web App and as text in the CLI, both servers side by side (`GET /clusters/{id}/replication`, `cluster replication`) | built |
 | 3 | Members of a cluster in the Control Store (a new, additive bundle), registration and removal through a plan, `replication.inspect@1` on a member's node, REST and CLI | built |
 | 4a | The host-side steps that make a standby from a copy, rebuild it and drop its slot, and their lab | built |
-| 4b | Create, check, rebuild, stop and erase a standby: capabilities, the supervised copy, operations and plans | the Control Store's records ([`registry.md` §4.7](../../02-control-plane/registry.md#47-the-records-of-building-a-standby)), the contracts of the capabilities and the pre-check are built; no agent has the capabilities yet, and no interface offers a plan |
+| 4b | Create, check, rebuild, stop and erase a standby: capabilities, the supervised copy, operations and plans | the Control Store's records ([`registry.md` §4.7](../../02-control-plane/registry.md#47-the-records-of-building-a-standby)), the contracts of the capabilities, the pre-check and the plans to stop and to erase are built; no agent has the capabilities yet, and no interface offers a plan |
 | 5 | The switchover: capabilities, operation, pre-check, giving up | planned |
 | 6 | Web App and CLI, both under the same names | planned |
 | 7 | The forced takeover (after OD-103) | planned |
