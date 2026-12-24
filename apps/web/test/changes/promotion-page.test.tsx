@@ -89,6 +89,40 @@ describe('the promotion view', () => {
     expect(options[0]).toHaveTextContent('staging')
   })
 
+  it('shows a discarded and a baseline-checked migration as what they are', async () => {
+    const world = promotionWorld()
+    const read = stream()
+    const cell = read.bundles[0]?.states[0]
+    const at = '2026-12-24T08:00:00.000Z'
+    world.streams.set(PROJECT, {
+      ...read,
+      bundles: read.bundles.map((bundle) => ({
+        ...bundle,
+        ...(bundle.migrationId === M2 ? { discardedAt: at } : {}),
+        states: [
+          {
+            ...cell,
+            environment: 'staging',
+            ...(bundle.migrationId === M2
+              ? { state: 'not_applied', checksumMatches: null }
+              : { verification: { status: 'passed', verifiedAt: at, via: 'baseline:shop' } }),
+          },
+        ],
+      })),
+    } as ReturnType<typeof stream>)
+    await openPromotion(world)
+    const steps = await screen.findByRole('list', { name: 'Environments in order' })
+    const [first] = within(steps).getAllByRole('listitem')
+    expect(first?.textContent).toContain('1 checked by a baseline')
+    expect(first?.textContent).toContain('0 of 1 migration verified.')
+    expect(first?.textContent).toContain('1 discarded, not applied.')
+    const markers = [...(timeline()?.querySelectorAll('[data-marker-state]') ?? [])].map((m) =>
+      m.getAttribute('data-marker-state'),
+    )
+    expect(markers).toContain('covered')
+    expect(markers).toContain('discarded')
+  })
+
   it('ignores a project parameter that is not a project id and requests nothing for it', async () => {
     const world = promotionWorld()
     await openPromotion(world, `/changes/promotion?project=${encodeURIComponent('prj_../x')}`)

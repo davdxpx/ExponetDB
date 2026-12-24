@@ -202,6 +202,10 @@ export const changesMessages = {
   'changes.promotion.step.waiting': '{count, plural, one {#} other {#}} not applied',
   'changes.promotion.step.unknown': '{count, plural, one {#} other {#}} not known',
   'changes.promotion.step.applied': '{count, plural, one {#} other {#}} applied, no check recorded',
+  'changes.promotion.step.covered': '{count, plural, one {#} other {#}} checked by a baseline',
+  'changes.promotion.step.nothing': 'Nothing to apply',
+  'changes.promotion.step.shownNothing': 'Nothing shown here to apply',
+  'changes.promotion.step.discarded': '{count, plural, one {#} other {#}} discarded, not applied.',
   'changes.promotion.step.reverted': '{count, plural, one {#} other {#}} reverted',
   'changes.promotion.step.allVerified': 'All verified',
   'changes.promotion.step.shownVerified': 'All shown here are verified',
@@ -289,7 +293,7 @@ export const changesMessages = {
   'promote.truncated':
     'This read holds the {shown} newest of {total} bundles; older bundles are not listed here.',
   'promote.none':
-    'Nothing listed here waits for {environment}. A migration that failed, was reverted or needs a look there is not offered here.',
+    'Nothing listed here waits for {environment}. A migration that failed, was reverted, was discarded or needs a look there is not offered here.',
   'promote.caption': 'Bundles not applied on {environment}',
   'promote.column.bundle': 'Bundle',
   'promote.column.evidence': 'Evidence',
