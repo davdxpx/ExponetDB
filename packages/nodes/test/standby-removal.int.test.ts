@@ -337,6 +337,24 @@ describe('erasing a standby', () => {
     (p) => {
       p.hosts.primary = { ...p.hosts.primary, ...over }
     }
+  it('asks for a new answer of the primary instead of blaming it for an old one', async () => {
+    const p = await stopped()
+    const now = p.hosts.primary
+    p.hosts.primary = { ...now, walLsn: '3/5D000000' }
+    await observe(p)
+    // Only the standby is asked again.
+    await h.seed(
+      `UPDATE nodes.observations SET observed_at = observed_at - interval '1 minute' WHERE node_id = $1`,
+      [p.primaryNodeId],
+    )
+    const plan = h.serve.transaction('test.plan', (tx) =>
+      planStandbyErase(tx, context(), actor, request(p)),
+    )
+    expect(await refused(plan)).toBe('NODE_OBSERVATION_STALE')
+    p.hosts.primary = now
+    expect(await carry(p, planStandbyErase)).toEqual(DONE)
+  })
+
   /** Every way in which the server could hold the only copy of a row. */
   const COULD_BE_PRIMARY: readonly (readonly [string, Over])[] = [
     ['place_may_be_primary', standby({ place: 'may_be_primary' })],
@@ -350,6 +368,7 @@ describe('erasing a standby', () => {
     ['ahead_of_primary', primary({ walLsn: '3/5E000147' })],
     ['ahead_of_primary', primary({ walLsn: '2/FF000000' })],
     ['position_unknown', standby({ data: null })],
+    ['position_unknown', primary({ walLsn: null })],
     // Another machine under the same server, or an earlier state of it.
     ['step_unknown_to_host', standby({ epoch: 1 })],
     ['step_unknown_to_host', standby({ epoch: null, lastStep: 'none' })],
@@ -465,6 +484,22 @@ describe('erasing a standby', () => {
     await h.place(p, 5, true)
     p.hosts.standby = { ...p.hosts.standby, epoch: 5 }
     expect(await carry(p, planStandbyErase)).toEqual(DONE)
+  })
+
+  it('nor when the data was not to be seen at that stop', async () => {
+    const p = await h.pair({ attempt: true })
+    const { data: _, ...seen } = p.hosts.standby
+    p.hosts.standby = { ...p.hosts.standby, epoch: 2 }
+    await h.takeEpoch(p, 2)
+    expect(await carry(p, planStandbyStop)).toEqual(DONE)
+    // The volume is back, with a standby on it that no record here knows.
+    p.hosts.standby = {
+      ...seen,
+      epoch: 3,
+      place: 'standby',
+      data: { timeline: 3, walLsn: '3/0' },
+    }
+    expect(await refused(make(p, planStandbyErase))).toEqual(['place_open'])
   })
 
   it('needs no more of a host than the steps it took: a stop without it asks nothing of the next one', async () => {

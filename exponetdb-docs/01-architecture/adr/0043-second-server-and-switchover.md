@@ -404,9 +404,11 @@ heard of the takeover, is [OD-103](../../00-product/open-decisions.md#od-103-an-
 - **[OPEN]** A primary that was put back on the same timeline and has written past the standby's position
   since is not recognized: positions say how much was written, not what. The plan says that it is not checked.
   Comparing the WAL itself would tell: a checksum over the bytes from the standby's last checkpoint
-  record to its end, on both servers. That record carries its own time and transaction counters, so two histories do not
-  share it. The primary only keeps these bytes while the standby's slot is there, so the stop would have to compare
-  them after the server is down and before the slot is dropped. No capability does that yet.
+  record to its end, on both servers. A history that parted before that record has another one, because it
+  carries its own time and transaction counters; one that parted later differs in the bytes after it.
+  The primary does not surely keep these bytes: the slot holds WAL only from what the standby confirmed,
+  which is close to its end. The stop would have to compare them after the server is down and before the
+  slot is dropped, and bytes that are gone would mean "not known". No capability does that yet.
 - A stop whose slot could not be dropped, or an erasure that left a directory, changes no record: the
   server stays a member, and a second plan finishes it. When the node of the standby's server was
   revoked or decommissioned, a stop drops the slot and locks the role alone. Its plan says that nobody

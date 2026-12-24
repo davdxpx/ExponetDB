@@ -1943,7 +1943,8 @@ const EpochSchema = z.int().min(1).max(Number.MAX_SAFE_INTEGER).meta({
   description: 'The epoch of the operation; a host refuses a step of an earlier one.',
 })
 const RecordedEpochSchema = z.int().min(1).max(Number.MAX_SAFE_INTEGER).nullable().meta({
-  description: 'The highest epoch this host acted on for the cluster; null: none.',
+  description:
+    "The highest epoch of a step this host took for the cluster; null: none. On the standby's host, starting or discarding a copy does not count.",
 })
 const StandbySlotSchema = z
   .string()
@@ -2128,7 +2129,7 @@ export const StandbyCheckResultSchema = z
     running: z.boolean(),
     data: z.strictObject({ timeline: TimelineSchema, walLsn: LsnSchema }).nullable().meta({
       description:
-        'Read from the data directory itself, not from what the host recorded: the end of the last complete WAL record that lies in it, and the timeline of that record. null: no server of this cluster lies there, it runs, or its WAL cannot be read to the end.',
+        'Read from the data directory itself, not from what the host recorded: the end of the last complete WAL record that lies in it, and the timeline of that record. null: no server of this cluster lies there, it runs, or its WAL ends before the checkpoint or the minimum recovery end that its control file names.',
     }),
     exchange: z.enum(['possible', 'mount_point', 'not_supported']).meta({
       description: 'Whether the data directory can be exchanged for another in one step.',
@@ -2292,7 +2293,7 @@ const StandbyEraseResult = z
     removed: z.boolean().meta({ description: 'false: nothing was there.' }),
     remaining: CountSchema.meta({
       description:
-        'Directories with data of the cluster that are still there. The server stays a holder of the data until this is 0.',
+        'Directories with data of the cluster that are still there. The data directory is first renamed to a replaced one, so a half erased one never looks like a standby. The server stays a holder of the data until this is 0.',
     }),
   })
   .meta({ id: 'NodeCapStandbyEraseResult' })

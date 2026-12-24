@@ -1589,9 +1589,11 @@ type CapStandbyCheckResult struct {
 	// Read from the data directory itself, not from what the host recorded: the
 	// end of the last complete WAL record that lies in it, and the timeline of
 	// that record. null: no server of this cluster lies there, it runs, or its
-	// WAL cannot be read to the end.
+	// WAL ends before the checkpoint or the minimum recovery end that its control
+	// file names.
 	Data *CapStandbyCheckResultData `json:"data"`
-	// The highest epoch this host acted on for the cluster; null: none.
+	// The highest epoch of a step this host took for the cluster; null: none. On
+	// the standby's host, starting or discarding a copy does not count.
 	Epoch *int64 `json:"epoch"`
 	// Whether the data directory can be exchanged for another in one step. One
 	// of: "possible", "mount_point", "not_supported".
@@ -1634,8 +1636,8 @@ type CapStandbyCheckResult struct {
 // CapStandbyCheckResultData is part of an exponetdb.node/v1 message. Read from
 // the data directory itself, not from what the host recorded: the end of the
 // last complete WAL record that lies in it, and the timeline of that record.
-// null: no server of this cluster lies there, it runs, or its WAL cannot be
-// read to the end.
+// null: no server of this cluster lies there, it runs, or its WAL ends before
+// the checkpoint or the minimum recovery end that its control file names.
 type CapStandbyCheckResultData struct {
 	Timeline int64 `json:"timeline"`
 	// Pattern: ^[0-9A-F]{1,8}\/[0-9A-F]{1,8}$
@@ -1777,8 +1779,10 @@ type CapStandbyEraseArgs struct {
 
 // CapStandbyEraseResult is part of an exponetdb.node/v1 message.
 type CapStandbyEraseResult struct {
-	// Directories with data of the cluster that are still there. The server stays
-	// a holder of the data until this is 0.
+	// Directories with data of the cluster that are still there. The data
+	// directory is first renamed to a replaced one, so a half erased one never
+	// looks like a standby. The server stays a holder of the data until this is
+	// 0.
 	Remaining int64 `json:"remaining"`
 	// false: nothing was there.
 	Removed bool `json:"removed"`
@@ -1834,7 +1838,8 @@ type CapStandbySourceCheckResult struct {
 	BaseBackupsRunning int64                                      `json:"baseBackupsRunning"`
 	// All databases together, without WAL.
 	ClusterBytes int64 `json:"clusterBytes"`
-	// The highest epoch this host acted on for the cluster; null: none.
+	// The highest epoch of a step this host took for the cluster; null: none. On
+	// the standby's host, starting or discarding a copy does not count.
 	Epoch *int64 `json:"epoch"`
 	// Installed in any database, with the version the host offers. Read from the
 	// system catalogs only.

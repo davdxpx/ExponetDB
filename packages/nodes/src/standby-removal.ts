@@ -219,8 +219,13 @@ export function checkStandbyRemoval(
   // restored to an earlier point, the standby has the rows that were written after it.
   const known = standby.recordedTimeline
   const data = how === 'erase' && standby.place === 'standby' ? standby.data : undefined
-  const lies = data?.timeline ?? known
-  if ((known ?? 0) > primary.timeline || (data && data.timeline !== primary.timeline)) {
+  const lies =
+    (known ?? 0) > primary.timeline
+      ? known
+      : data && data.timeline !== primary.timeline
+        ? data.timeline
+        : null
+  if (lies !== null) {
     refuse(
       'standby',
       'other_history',
@@ -232,6 +237,13 @@ export function checkStandbyRemoval(
       'standby',
       'position_unknown',
       'The host cannot tell up to where the data of the server goes, so nobody knows whether the primary has all of it.',
+    )
+  }
+  if (how === 'erase' && primary.role === 'primary' && primary.walLsn === null) {
+    refuse(
+      'primary',
+      'position_unknown',
+      'The primary did not say how far it has written, so nobody knows whether it has everything of the standby.',
     )
   }
   // On the same timeline only a primary that was put back can be behind a standby.
@@ -399,7 +411,7 @@ async function hostSteps(q: Queryable, clusterId: string, serverId: string) {
     `WITH steps AS (
        SELECT e.epoch, j.job_id, j.node_id, j.operation_id, j.created_at,
               j.capability = 'standby.place@1' AS place, j.capability = 'standby.stop@1' AS stop,
-              COALESCE(j.state = 'completed' AND j.outcome = 'succeeded' AND j.node_signature_valid, false) AS done
+              COALESCE(j.outcome = 'succeeded' AND j.node_signature_valid, false) AS done
          FROM registry.cluster_epochs e
          JOIN nodes.jobs j ON j.operation_id = e.operation_id
          JOIN nodes.nodes n ON n.node_id = j.node_id
@@ -425,10 +437,9 @@ async function hostSteps(q: Queryable, clusterId: string, serverId: string) {
                    SELECT c.completion -> 'result' AS found FROM nodes.jobs c
                     WHERE c.operation_id = s.operation_id AND c.node_id = s.node_id
                       AND c.capability = 'standby.check@1' AND c.created_at <= s.created_at AND c.job_id <> s.job_id
-                      AND c.state = 'completed' AND c.outcome = 'succeeded' AND c.node_signature_valid
+                      AND c.outcome = 'succeeded' AND c.node_signature_valid
                     ORDER BY c.created_at DESC, c.job_id DESC LIMIT 1) l
-                  WHERE l.found ->> 'place' = 'empty'
-                     OR (l.found ->> 'epoch')::bigint IN (SELECT k.epoch FROM steps k WHERE k.epoch < s.epoch))) AS place_open
+                  WHERE (l.found ->> 'epoch')::bigint IN (SELECT k.epoch FROM steps k WHERE k.epoch < s.epoch))) AS place_open
        FROM placed p`,
     [clusterId, serverId],
   )
@@ -502,17 +513,25 @@ async function planRemoval(
       withinMs: OBSERVATION_MAX_AGE_MS,
     })
     if (observation === undefined) throw new NodeError('NODE_OBSERVATION_STALE', { capability })
-    return observation.result
+    return observation
   }
+  const source = await answer(primaryNode, 'standby.source.check@1')
+  const own = node === null ? null : await answer(node, 'standby.check@1')
   const facts: RemovalFacts = {
-    primary: StandbySourceCheckResultSchema.parse(
-      await answer(primaryNode, 'standby.source.check@1'),
-    ),
-    standby:
-      node === null ? null : StandbyCheckResultSchema.parse(await answer(node, 'standby.check@1')),
-    replication: how === 'stop' ? await answer(primaryNode, 'replication.inspect@1') : null,
+    primary: StandbySourceCheckResultSchema.parse(source.result),
+    standby: own === null ? null : StandbyCheckResultSchema.parse(own.result),
+    replication:
+      how === 'stop' ? (await answer(primaryNode, 'replication.inspect@1')).result : null,
   }
   const refusals = checkStandbyRemoval(how, facts, record)
+  // An answer from before the stop says how far the primary was then, not that it was put back.
+  if (
+    own !== null &&
+    source.observedAt < own.observedAt &&
+    refusals.some((r) => r.code === 'ahead_of_primary')
+  ) {
+    throw new NodeError('NODE_OBSERVATION_STALE', { capability: 'standby.source.check@1' })
+  }
   if (refusals.length > 0) {
     throw conflict('standby_removal_refused', { refusals: refusals.map((r) => ({ ...r })) })
   }
