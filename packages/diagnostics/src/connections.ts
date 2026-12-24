@@ -40,7 +40,7 @@ import {
 import { DiagnosticsError, failureCodeOf } from './errors.ts'
 import { clip } from './findings.ts'
 import { requireIdentity } from './identity.ts'
-import { diagnosticLimits, onObserver } from './live.ts'
+import { DIAGNOSTIC_STATEMENT_TIMEOUT_MS, diagnosticLimits, onObserver } from './live.ts'
 import type { SnapshotDeps } from './snapshots.ts'
 
 /**
@@ -69,7 +69,8 @@ import type { SnapshotDeps } from './snapshots.ts'
  *   exactly one statement that re-checks pid, `backend_start`, the
  *   database, client backend and not protected, and the query start (cancel)
  *   or the condition (terminate), in its `WHERE`, and signals only a row it
- *   finds. A row signaled is `applied`; none is `not_applied` with
+ *   finds, and only when it starts before a deadline on the target's clock
+ *   (later is `not_applied`), so no signal outlasts the worker's lease. A row signaled is `applied`; none is `not_applied` with
  *   `PLAN_STALE` and `outcome: not_matched` (gone, pid reused, another
  *   query): never a success when nothing matched.
  * - **Verification**: for a cancel, the backend no longer runs that query
@@ -352,11 +353,20 @@ const MATCHES = (s: TrustedSql) => sql`${s}.pid = $1 AND ${MS(sql`${s}.backend_s
    AND ${s}.datname = pg_catalog.current_database() AND ${s}.pid <> pg_catalog.pg_backend_pid()
    AND NOT ${protectedSession(s)}`
 
-const CANCEL = sql`SELECT s.pid, pg_catalog.pg_cancel_backend(s.pid) AS signaled
-  FROM pg_catalog.pg_stat_activity s
- WHERE ${MATCHES(sql`s`)} AND s.state = 'active' AND ${MS(sql`s.query_start`)} = $3`
+/** The target's clock in milliseconds; never compared with the Control Store's. */
+const NOW_MS = sql`(pg_catalog.date_part('epoch', pg_catalog.clock_timestamp()) * 1000)::bigint`
 
-const TERMINATE = sql`SELECT s.pid, pg_catalog.pg_terminate_backend(s.pid) AS signaled
+/** One row always: whether the statement ran before its deadline ($4), and only then the signal. */
+const IN_TIME = (
+  signal: TrustedSql,
+) => sql`WITH due AS MATERIALIZED (SELECT ${NOW_MS} < $4::bigint AS in_time)
+SELECT due.in_time, CASE WHEN due.in_time THEN (${signal}) END AS signaled FROM due`
+
+const CANCEL = IN_TIME(sql`SELECT pg_catalog.pg_cancel_backend(s.pid)
+  FROM pg_catalog.pg_stat_activity s
+ WHERE ${MATCHES(sql`s`)} AND s.state = 'active' AND ${MS(sql`s.query_start`)} = $3`)
+
+const TERMINATE = IN_TIME(sql`SELECT pg_catalog.pg_terminate_backend(s.pid)
   FROM pg_catalog.pg_stat_activity s
  WHERE ${MATCHES(sql`s`)}
    AND CASE $3::text
@@ -364,29 +374,65 @@ const TERMINATE = sql`SELECT s.pid, pg_catalog.pg_terminate_backend(s.pid) AS si
          WHEN 'idle_in_transaction' THEN ${idleInTransactionSession(sql`s`)}
          WHEN 'long_running' THEN ${longRunningSession(sql`s`)}
          WHEN 'any' THEN true
-         ELSE false END`
+         ELSE false END`)
+
+const DEADLINE = sql`SELECT (${NOW_MS} + $1::bigint)::text AS until`
+
+/** How long after its clock was read the target still starts a signaling statement. */
+const SIGNAL_WITHIN_MS = 5000
+/**
+ * What must remain of the lease when the signal is let go: the deadline and
+ * the longest the statement itself may run. The clock is read before the
+ * lease is asked, so no signal is sent after the lease can have ended.
+ */
+const LEASE_REMAINING_MS = SIGNAL_WITHIN_MS + DIAGNOSTIC_STATEMENT_TIMEOUT_MS
+
+/** The latest moment (on the target's clock) at which a signal may still be sent. */
+export async function signalDeadline(
+  session: TargetSession,
+  withinMs = SIGNAL_WITHIN_MS,
+): Promise<string> {
+  const until = (await session.query(DEADLINE, [withinMs]))[0]?.text('until')
+  if (until === undefined) throw new DiagnosticsError('INTERNAL')
+  return until
+}
 
 /**
  * The one signaling statement on an opened operator session (exposed for
  * tests): `signaled` when a row matched every re-check and the signal was
  * sent, `not_matched` otherwise (gone, pid reused, another query, the
- * condition no longer holds, protected now).
+ * condition no longer holds, protected now). A statement that reaches the
+ * target after `until` ({@link signalDeadline}) signals nothing: `too_late`.
  */
 export async function signalSession(
   session: TargetSession,
   kind: typeof CANCEL_KIND | typeof TERMINATE_KIND,
   binding: SessionBinding,
-): Promise<'signaled' | 'not_matched'> {
+  until: string,
+): Promise<'signaled' | 'not_matched' | 'too_late'> {
   const rows =
     kind === CANCEL_KIND
-      ? await session.query(CANCEL, [binding.pid, binding.backendStart, binding.queryStart ?? ''])
+      ? await session.query(CANCEL, [
+          binding.pid,
+          binding.backendStart,
+          binding.queryStart ?? '',
+          until,
+        ])
       : await session.query(TERMINATE, [
           binding.pid,
           binding.backendStart,
           binding.condition ?? 'none',
+          until,
         ])
-  return rows.some((r) => r.boolOrNull('signaled') === true) ? 'signaled' : 'not_matched'
+  const row = rows[0]
+  if (row === undefined) throw new DiagnosticsError('INTERNAL')
+  if (!row.bool('in_time')) return 'too_late'
+  return row.boolOrNull('signaled') === true ? 'signaled' : 'not_matched'
 }
+
+type SignalResult = Awaited<ReturnType<typeof signalSession>>
+/** Why nothing was signaled: the plan's session is gone, or the target answered too late. */
+const REFUSED_AS = { not_matched: 'PLAN_STALE', too_late: 'TARGET_UNAVAILABLE' } as const
 
 interface SignalContent extends SessionBinding {
   readonly targetId: string
@@ -479,10 +525,6 @@ abstract class SignalKind implements OperationKind {
         detail: { changedBindings: ['target'] },
       }
     }
-    const held = await this.deps.store.transaction('observation.connections.lease', (tx) =>
-      leaseHeld(tx, ctx.operationId, ctx.leaseOwner),
-    )
-    if (!held) return 'not_applied'
     let session: TargetSession
     try {
       // The operator session: identity marker checked by the connector (C-27).
@@ -500,15 +542,28 @@ abstract class SignalKind implements OperationKind {
       return { outcome: 'not_applied', errorCode: failureCodeOf(error) }
     }
     try {
+      let until: string
       try {
         await requireIdentity(session, target, this.deps.installationId)
         await diagnosticLimits(session)
+        until = await signalDeadline(session)
+        // Asked last, after the target's clock: nothing is sent once another worker may take over.
+        const held = await this.deps.store.transaction('observation.connections.lease', (tx) =>
+          leaseHeld(tx, ctx.operationId, ctx.leaseOwner, LEASE_REMAINING_MS),
+        )
+        if (!held) {
+          return {
+            outcome: 'not_applied',
+            errorCode: 'CONTROL_PLANE_DEGRADED',
+            detail: { outcome: 'lease_short' },
+          }
+        }
       } catch (error) {
         return { outcome: 'not_applied', errorCode: failureCodeOf(error) }
       }
-      let signaled: boolean
+      let sent: SignalResult
       try {
-        signaled = (await signalSession(session, this.kind, c)) === 'signaled'
+        sent = await signalSession(session, this.kind, c, until)
       } catch (error) {
         if (
           error instanceof TargetError &&
@@ -519,16 +574,14 @@ abstract class SignalKind implements OperationKind {
         }
         return 'unknown'
       }
-      await this.#audit(ctx, target, c, signaled ? 'signaled' : 'not_matched').catch(
-        () => undefined,
-      )
-      return signaled
-        ? 'applied'
-        : {
-            outcome: 'not_applied',
-            errorCode: 'PLAN_STALE',
-            detail: { changedBindings: ['session'], outcome: 'not_matched' },
-          }
+      await this.#audit(ctx, target, c, sent).catch(() => undefined)
+      if (sent === 'signaled') return 'applied'
+      return {
+        outcome: 'not_applied',
+        errorCode: REFUSED_AS[sent],
+        detail:
+          sent === 'too_late' ? { outcome: sent } : { changedBindings: ['session'], outcome: sent },
+      }
     } finally {
       await session.close()
     }
@@ -538,7 +591,7 @@ abstract class SignalKind implements OperationKind {
     ctx: ExecutionContext,
     target: TargetRecord,
     c: SignalContent,
-    outcome: 'signaled' | 'not_matched',
+    outcome: SignalResult,
   ): Promise<void> {
     const operationId = ctx.operationId
     if (!isId('op', operationId)) return
@@ -565,7 +618,7 @@ abstract class SignalKind implements OperationKind {
           result:
             outcome === 'signaled'
               ? { status: 'succeeded', applyOutcome: 'applied' }
-              : { status: 'failed', applyOutcome: 'not_applied', errorCode: 'PLAN_STALE' },
+              : { status: 'failed', applyOutcome: 'not_applied', errorCode: REFUSED_AS[outcome] },
         },
         { clock: this.deps.clock },
       ),

@@ -405,7 +405,13 @@ Replication and backup sessions are never terminable (policy
   calls `pg_cancel_backend` / `pg_terminate_backend` only on a row it found.
   A signaled row is `applied`; no row is `not_applied` with `PLAN_STALE` and
   `outcome: not_matched` (gone, pid reused, another query, condition gone),
-  never a success. A privilege error is `PERMISSION_DENIED`; an error during
+  never a success. The signal has a deadline: the worker reads the target's
+  clock, then asks whether its lease lasts at least 10 more seconds (else
+  nothing is sent: `not_applied` with `CONTROL_PLANE_DEGRADED` and
+  `outcome: lease_short`), and the statement signals only when it starts
+  within 5 seconds of that clock (it runs for at most 5 more). A statement
+  that arrives later ends nothing: `not_applied` with `TARGET_UNAVAILABLE`
+  and `outcome: too_late`. A privilege error is `PERMISSION_DENIED`; an error during
   the statement is an unknown outcome. The kind audits `connections.cancel`
   / `connections.terminate` with pid, backend start, condition and outcome.
 - **Conditions** of a termination, as in the contract: `stalled` (the
