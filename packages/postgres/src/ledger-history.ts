@@ -1,5 +1,7 @@
 import type { JsonObject, JsonValue } from '@exponetdb/kernel'
 import { TargetError } from './errors.ts'
+import { LEDGER_TABLES } from './ledger.ts'
+import { requireLedger } from './ledger-trust.ts'
 import type { TargetRow } from './rows.ts'
 import type { CatalogReader, TargetSession } from './session.ts'
 import { sql } from './sql.ts'
@@ -153,6 +155,7 @@ function recordOf(row: TargetRow): LedgerRecord {
 
 /** The ledger metadata (one row), or undefined when the ledger has none. */
 export async function readLedgerMeta(reader: CatalogReader): Promise<LedgerMeta | undefined> {
+  await requireLedger(reader, ['ledger_meta'])
   const row = (await reader.query(META))[0]
   if (row === undefined) return undefined
   return {
@@ -163,6 +166,7 @@ export async function readLedgerMeta(reader: CatalogReader): Promise<LedgerMeta 
 }
 
 export async function readLedgerRows(reader: CatalogReader): Promise<LedgerRecord[]> {
+  await requireLedger(reader, ['schema_migrations'])
   return (await reader.query(ROWS)).map(recordOf)
 }
 
@@ -170,6 +174,7 @@ export async function readMigrationEvents(
   reader: CatalogReader,
   filter: { readonly migrationId?: string; readonly operationId?: string } = {},
 ): Promise<MigrationEventRecord[]> {
+  await requireLedger(reader, ['migration_events'])
   const rows = await reader.query(EVENTS, [filter.migrationId ?? null, filter.operationId ?? null])
   return rows.map((r) => ({
     seq: r.text('seq'),
@@ -185,6 +190,7 @@ export async function readVerifications(
   reader: CatalogReader,
   migrationId?: string,
 ): Promise<VerificationRecord[]> {
+  await requireLedger(reader, ['migration_verifications'])
   const rows = await reader.query(VERIFICATIONS, [migrationId ?? null])
   return rows.map((r) => {
     const status = r.text('status')
@@ -211,6 +217,7 @@ export async function readVerifications(
  * Inside the migration transaction: the identity marker, locked `FOR SHARE`
  * so a concurrent re-stamp (restore, placement switch) waits for this
  * transaction or makes it fail, and compared with the expected identity.
+ * Every ledger table is checked first: the transaction goes on to write them.
  */
 export async function lockMarker(
   session: TargetSession,
@@ -221,6 +228,7 @@ export async function lockMarker(
     readonly systemIdentifier: string
   },
 ): Promise<void> {
+  await requireLedger(session.reader(), LEDGER_TABLES, 'write')
   const rows = await session.query(MARKER_FOR_SHARE)
   const row = rows[0]
   if (rows.length !== 1 || row === undefined) {
@@ -321,11 +329,12 @@ export async function insertMigrationEvent(
   ])
 }
 
-/** Appends a verification run (as the migrator; the ledger row must exist). */
+/** Appends a verification run (as the migrator, in a transaction; the ledger row must exist). */
 export async function insertVerification(
   session: TargetSession,
   run: VerificationRecord,
 ): Promise<void> {
+  await requireLedger(session.reader(), ['schema_migrations', 'migration_verifications'], 'write')
   await session.query(INSERT_VERIFICATION, [
     run.verificationId,
     run.migrationId,
@@ -347,6 +356,7 @@ export async function markReverted(
   migrationId: string,
   operationId: string,
 ): Promise<boolean> {
+  await requireLedger(session.reader(), ['schema_migrations'], 'write')
   const rows = await session.query(REVERT, [migrationId, operationId])
   return rows.length === 1
 }

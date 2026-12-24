@@ -167,6 +167,43 @@ mirror's last known `ledger_state_hash` no longer matches.
   addressed by checksum. The ledger holds the checksum. (Storing large SQL in
   every target adds nothing the checksum does not already bind.)
 
+### 2.8 What is checked before the ledger is read
+
+**[DECIDED]** (2026-12-24) A schema called `exponetdb` is not proof that
+ExponetDB made it. Every read of the marker or the ledger, by any role, and
+every transaction that writes them first asks the catalogs, never the tables:
+
+1. The schema and each table to be read belong to `exponetdb_ledger_owner` or
+   to a superuser. Registration only ever creates the first (and does not
+   activate a target where it is otherwise). A superuser is accepted because a
+   dump restored without its owners leaves the tables with the role that
+   restored it.
+2. Each table is as plain as registration makes it: an ordinary table, no
+   partition or inheritance, no row security, no rule, no generated column, no
+   index or extended statistics on an expression or with a predicate, column
+   types of `pg_catalog` only, checks and defaults that call no function (but
+   the clock), and triggers without a condition whose functions belong to the same
+   trusted owners.
+3. The tables are then locked until the transaction ends (`ACCESS SHARE`, or
+   `ROW EXCLUSIVE` where the transaction writes the ledger, so that no trigger
+   can be added either) and looked at once more. The second look also compares the table the
+   name leads to now with the one the catalogs showed, so a table replaced in
+   between is refused. Under the lock nobody can replace, rename or hand over
+   the table; its schema only the trusted owner can rename.
+
+What fails 1 or 2 is not read. Registration refuses it with
+`TARGET_REGISTRATION_REFUSED` (`marker_unreadable`); a registered target
+answers `TARGET_IDENTITY_MISMATCH` and its health is `identity_mismatch`
+([`health.md`](../10-observability/health.md)). The remedy is a
+superuser's: find out how the ownership changed, compare what is attached to
+the five tables and the text of the three functions (`refuse_change`,
+`guard_migration_update`, `guard_identity_update`) with a database registered
+recently, then give the schema, the tables and the functions back to
+`exponetdb_ledger_owner`. The comparison matters: the check trusts the owner
+and does not read what a function of a trusted owner does.
+Implementation: `packages/postgres/src/ledger-trust.ts`; every function that
+reads a ledger table starts with it.
+
 ## 3. Derived values
 
 **[DECIDED]**

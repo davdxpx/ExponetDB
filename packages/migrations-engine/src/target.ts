@@ -15,6 +15,7 @@ import {
   readLedgerRows,
   relationLinks,
   relationSizes,
+  requireLedger,
   snapshotWithin,
   sql,
   TargetError,
@@ -282,6 +283,7 @@ const LAST_GIVEN_UP = sql`SELECT max(e.event_seq)::text AS seq FROM exponetdb.mi
 export async function lastGivenUp(
   tx: Parameters<typeof readLedgerRows>[0],
 ): Promise<string | null> {
+  await requireLedger(tx, ['migration_events'])
   return (await tx.query(LAST_GIVEN_UP))[0]?.textOrNull('seq') ?? null
 }
 
@@ -296,6 +298,7 @@ const INCOMPLETE_NONTX = sql`SELECT DISTINCT e.migration_id FROM exponetdb.migra
 export async function incompleteStarts(
   tx: Parameters<typeof readLedgerRows>[0],
 ): Promise<string[]> {
+  await requireLedger(tx, ['schema_migrations', 'migration_events'])
   return (await tx.query(INCOMPLETE_NONTX)).map((r) => r.text('migration_id'))
 }
 
@@ -324,6 +327,7 @@ export const operationIdOrNull = (id: string): string | null =>
 export async function givenUpStarts(
   tx: Parameters<typeof readLedgerRows>[0],
 ): Promise<ReadonlyMap<string, { readonly operationId: string | null; readonly at: string }>> {
+  await requireLedger(tx, ['migration_events'])
   return new Map(
     (await tx.query(GIVEN_UP_STARTS)).map((r) => [
       r.text('migration_id'),

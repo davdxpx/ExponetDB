@@ -83,6 +83,7 @@ Someone changes what happened: the audit chain or the ledger of a target.
 | The next check fails to finish, or starts behind the finding | it stays until a full check passes | `apps/server/test/server.int.test.ts` "stays when the next check fails to finish or starts behind it, until a full check passes" |
 | A change is to happen without its event | both or none | `packages/audit/test/chain.int.test.ts` "fails the audited change when the audit append fails (same transaction)" |
 | A migration forges a ledger row | rolled back | `packages/migrations-engine/test/ledger-guard.int.test.ts` "refuses dynamic EXECUTE that forges an applied migration and changes the marker" |
+| A database holds a schema that only looks like the ledger of ExponetDB | refused by its owner and shape, before a statement names its tables | `packages/postgres/test/ledger-trust.int.test.ts` "refuses the marker of another role without reading the table" |
 | Handwritten ledger rows are to pass as the proof from staging | no evidence | `packages/migrations-engine/test/ledger-integrity.int.test.ts` "does not take two hand-written rows that quote the genuine operation id as evidence" |
 
 ## 5. Text that instructs an AI

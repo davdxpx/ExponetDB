@@ -291,13 +291,15 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
         const applied = await applyOnce(migrator, server.major, UP, migrationId)
         expect(applied.results.length).toBeGreaterThan(5)
         expect(applied.results.filter((r) => !r.ok)).toEqual([])
-        const rows = await readLedgerRows(migrator.reader())
+        const rows = await migrator.readOnly((tx) => readLedgerRows(tx))
         expect(rows.map((r) => [r.migrationId, r.operationId, r.fingerprintAfter])).toEqual([
           [migrationId, OPERATION, applied.fingerprint],
         ])
         expect(rows[0]?.dependencies).toEqual(['baseline:none'])
         expect(
-          (await readMigrationEvents(migrator.reader(), { migrationId })).map((e) => e.event),
+          (await migrator.readOnly((tx) => readMigrationEvents(tx, { migrationId }))).map(
+            (e) => e.event,
+          ),
         ).toEqual(['applied'])
         // The fingerprint inside the transaction is what a fresh observer sees after commit.
         const observer = await open(server, db, 'observer')
@@ -341,7 +343,7 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
           sql`SELECT pg_catalog.to_regclass('public.leads_id_idx') IS NULL AS absent`,
         )
         expect(index[0]?.bool('absent')).toBe(true)
-        expect(await readLedgerRows(migrator.reader())).toEqual([])
+        expect(await migrator.readOnly((tx) => readLedgerRows(tx))).toEqual([])
       } finally {
         await migrator.close()
         await dropDatabase(server, db)

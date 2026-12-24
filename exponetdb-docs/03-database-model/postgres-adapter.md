@@ -123,7 +123,9 @@ login that is or belongs to a superuser (`superuser_login`), so a later
 `ALTER ROLE … SUPERUSER` is noticed. Guard 4 is the registry connector's:
 a migrator or operator session on a target is handed out only after the
 marker names this installation, target and generation (`marker_missing`,
-`marker_mismatch`). The one exemption is `target.register`, which opens its
+`marker_mismatch`). Every read of the marker or the ledger, by any role, first
+checks whose tables they are (`ledger_not_trusted`,
+[`ledger.md` §2.8](../04-migrations/ledger.md#28-what-is-checked-before-the-ledger-is-read)). The one exemption is `target.register`, which opens its
 migrator session by cluster and database and whose stamp preflight refuses
 a Control Store, another cluster, another database oid and any foreign or
 half-made marker before writing. A session without the pinned identifier

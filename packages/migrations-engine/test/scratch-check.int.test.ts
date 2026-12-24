@@ -467,6 +467,14 @@ CREATE TABLE public.acme_audit (id uuid REFERENCES acme_identity.users (id));
       'ALTER TABLE exponetdb.target_identity_kept RENAME TO target_identity',
       'DROP FUNCTION public.exdb_marker_hijack()',
     ])
+    // The same for an index on an expression: ExponetDB makes none on its tables.
+    await runAsSuperuser(pg17, scratchDb, [
+      'CREATE INDEX odd ON exponetdb.schema_migrations (lower(name))',
+    ])
+    await expect(runAsSuperuser(pg17, scratchDb, [script])).rejects.toMatchObject({
+      message: expect.stringContaining('is not as ExponetDB made it'),
+    })
+    await runAsSuperuser(pg17, scratchDb, ['DROP INDEX exponetdb.odd'])
     await runAsSuperuser(pg17, scratchDb, ['DROP TABLE acme_identity.exdb_hijacked'])
     const publication = await withSuperuser(pg17, scratchDb, (c) =>
       c.query(

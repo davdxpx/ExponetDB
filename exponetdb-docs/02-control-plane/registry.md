@@ -261,7 +261,11 @@ the adoption is applied, node capabilities stay unavailable for it.
   superuser owns (`event_trigger_function_owner`): the ledger is created with
   the rights of its own owner, and a function there runs in that session. A
   superuser's function, such as one that enables row security on new tables,
-  stays allowed. An observed target is written nothing and not asked. A stamp transaction that fails before `COMMIT` was
+  stays allowed. An observed target is written nothing and not asked. An
+  existing marker is read only when the schema and the table belong to the
+  ledger owner or a superuser and are as ExponetDB makes them
+  ([`ledger.md` §2.8](../04-migrations/ledger.md#28-what-is-checked-before-the-ledger-is-read));
+  otherwise it is `marker_unreadable`. A stamp transaction that fails before `COMMIT` was
   rolled back by the server, so the operation is `failed`/`not_applied` with
   `stamp_failed`, and the target and its placement stay `registered` on
   purpose (the remediation says so): planning the same database again with
