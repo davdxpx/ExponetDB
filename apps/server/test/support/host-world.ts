@@ -305,6 +305,8 @@ export interface HostWorldOptions {
   readonly scenario: string
   /** Recreate the disposable cluster first (default true). */
   readonly freshCluster?: boolean
+  /** Lets backup runs start (off by default, as in an installation). */
+  readonly backups?: true
 }
 
 export interface Node {
@@ -729,6 +731,10 @@ export class HostWorld {
       fingerprint: created.fingerprint,
     })
 
+    const execution =
+      options.backups === true
+        ? { backupExecution: { backups: 'nonprod' as const, restores: 'disabled' as const } }
+        : {}
     const serveConfig: ServeConfig = {
       role: 'serve',
       logLevel: 'warn',
@@ -745,6 +751,7 @@ export class HostWorld {
       egressAddresses: [],
       mcpAllowedOrigins: [],
       clientRegistration: 'review',
+      ...execution,
     }
     const logger = createLogger({ role: 'serve', level: 'warn', write: () => undefined })
     const access = composeAccess(
@@ -791,6 +798,7 @@ export class HostWorld {
       role: 'worker',
       controlStoreUrl: this.db.url('exdb_worker'),
       auditExport: { kind: 'none' },
+      ...execution,
     }
     this.startGateway()
     this.startWorker()

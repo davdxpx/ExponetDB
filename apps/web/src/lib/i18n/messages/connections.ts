@@ -5,14 +5,16 @@
 export const connectionsMessages = {
   // Page frame.
   'connections.page.description':
-    'Sessions on this target, grouped by role and application, who blocks whom, and the endpoints with their probe results. Read from the target; ExponetDB changes no session from here.',
+    'Who is connected to this database, what each session does and who holds up whom.',
   'locks.page.description':
     'Which sessions wait for a lock and which session holds them up. Read from the target at the time shown.',
   // Sessions.
   'connections.sessions.title': 'Sessions',
   'connections.sessions.what': 'Sessions',
-  'connections.sessions.caption.application': 'Sessions of the application',
-  'connections.sessions.caption.role': 'Running as',
+  'connections.sessions.idle': '{count} idle sessions',
+  'connections.row.state': '{state} for {duration}',
+  'connections.row.details': 'Details of process {pid}',
+  'connections.row.own': 'ExponetDB itself',
   'connections.sessions.truncated': 'Sessions beyond the first {cap}; the counts are lower bounds',
   'connections.sessions.empty': 'The target reported no sessions other than the observer.',
   'connections.sessions.summary': 'Sessions by state',
@@ -20,11 +22,11 @@ export const connectionsMessages = {
   'connections.group.role': 'Role',
   'connections.group.application': 'Application',
   'connections.group.noApplication': 'No application name',
-  'connections.column.pid': 'Process',
   'connections.column.state': 'State',
   'connections.column.timing': 'Timing',
   'connections.column.wait': 'Waiting for',
   'connections.column.statement': 'Statement',
+  'connections.column.started': 'Session started',
   'connections.column.operation': 'ExponetDB operation',
   'connections.state.active': 'Active',
   'connections.state.idle': 'Idle',
@@ -39,10 +41,14 @@ export const connectionsMessages = {
   'connections.wait.event': '{type}: {event}',
   'connections.wait.none': 'Not waiting',
   'connections.blocking.blockedBy': 'Blocked by process {pids}',
+  'connections.blocking.blocksOne': 'Blocks 1 other session',
   'connections.blocking.blocks': 'Blocks {count} other sessions',
   'connections.statement.none': 'No statement reported',
   'connections.statement.label': 'Statement text',
   'connections.statement.truncated': 'The server cut this statement.',
+  'connections.operation.own': 'None named: a session of ExponetDB itself',
+  'connections.operation.claimed':
+    'Not confirmed: the session is named like one of ExponetDB, but its role is none of its login roles',
   'connections.operation.none': 'Not started by ExponetDB',
   // Live reads that cannot be answered.
   'connections.cannotTell.title': 'Cannot tell what the target is doing',
@@ -51,6 +57,7 @@ export const connectionsMessages = {
   'connections.cannotTell.retry': 'Read again',
   // Blocking and locks.
   'connections.blocking.title': 'Blocking',
+  'connections.blocking.all': 'Open Locks',
   'locks.what': 'Lock waits',
   'locks.empty': 'No session waits for a lock on the target.',
   'locks.truncated': 'Lock waits the server cut; the tree is incomplete',
@@ -77,9 +84,6 @@ export const connectionsMessages = {
   'locks.wait.hours': '{hours} h {minutes} min',
   // Observation.
   'connections.observation': 'Observed',
-  // Cancel and terminate.
-  'connections.operate.what': 'Session cancel and terminate',
-  'connections.operate.reason': 'Cancel and terminate come as planned operations in Wave 9.',
   // Raw statement.
   'raw.open': 'View raw statement',
   'raw.title': 'Raw statement',
@@ -190,6 +194,7 @@ export const connectionsMessages = {
   'connections.card.slots.help': 'Client connections in use against the slots clients may use.',
   'connections.card.slots.capacity': '{used} of {usable} connection slots used',
   'connections.card.slots.value': '{used} of {usable} slots',
+  'connections.card.slots.database': 'At least {used} of {usable}, the limit of this database',
   'connections.card.slots.usedOnly': '{used} slots in use',
   'connections.card.slots.unusedUnknown': 'Slots in use not reported',
   'connections.card.slots.notFlagged': 'Not flagged',
@@ -268,7 +273,6 @@ export const connectionsMessages = {
     'The lock graph was cut by the server, so the blockers view can miss sessions.',
   'connections.filters.blockersMissing':
     '{count} processes in the lock graph are not in this list: they may have ended, or the list was cut.',
-  'connections.flat.caption': 'All shown sessions in one list',
   'connections.flat.title': 'Sessions in one list',
   'connections.column.role': 'Role',
   'connections.column.application': 'Application',
