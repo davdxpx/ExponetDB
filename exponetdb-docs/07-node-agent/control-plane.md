@@ -306,10 +306,10 @@ made, when it is accepted and again under the operation's locks:
 One read is also taken by the node of a member of the cluster, a server with a
 standby ([`registry.md` §4.6](../02-control-plane/registry.md#46-the-members-of-a-cluster)):
 `replication.inspect@1`, asked of that node by name. Everything else about the
-cluster goes to the node of the cluster's server.
+cluster goes to the node of the cluster's server, except a restore drill.
 
-**A drill on another machine** ([ADR-0044](../01-architecture/adr/0044-restore-drills-on-another-machine.md)) is the
-one exception: `restore.drill` goes to the node the cluster's backup policy names (`drillNodeId`).
+**A drill on another machine** ([ADR-0044](../01-architecture/adr/0044-restore-drills-on-another-machine.md)):
+`restore.drill` goes to the node the cluster's backup policy names (`drillNodeId`).
 That node is live, on another server that is not a member of the cluster, and does not report the cluster itself
 (`drill_node_is_source`, `drill_node_holds_cluster`); the job's `cluster` is what the agent on the
 cluster's own server reported last, whether or not it answers now. An agent whose PostgreSQL is down reports no

@@ -544,11 +544,23 @@ describe('production approval of node operations (F2)', () => {
     expect(await nodePolicySubject(store, { serverId: w.serverId })).toEqual({})
   })
 
-  it.each(['membership', 'drill policy'] as const)(
-    'counts a server as production by its %s alone, wherever its tier is asked for',
-    async (reason) => {
+  // Without a target on that cluster: `registry.server_tiers` alone would already know a target's tier.
+  it.each([
+    ['membership', 'prod'],
+    ['membership', null],
+    ['drill policy', 'prod'],
+    ['drill policy', null],
+  ] as const)(
+    'counts a server as production by its %s alone, wherever its tier is asked for (declared %s)',
+    async (reason, declared) => {
       const production = await registryWorld(db)
-      await placeTarget(db, production, 'prod')
+      await asReplica(
+        `UPDATE registry.clusters SET declared_tier = $2::text,
+                declared_tier_at = CASE WHEN $2::text IS NOT NULL THEN now() END,
+                declared_tier_by_operation_id = CASE WHEN $2::text IS NOT NULL THEN created_by_operation_id END
+          WHERE cluster_id = $1`,
+        [production.clusterId, declared],
+      )
       const { w, node } = await setup('nonprod')
       const store = storeOf(db, 'exdb_serve')
       const tiers = async () => [
@@ -578,7 +590,8 @@ describe('production approval of node operations (F2)', () => {
           [production.clusterId, node.nodeId, newId('bpl', Date.now())],
         )
       }
-      expect(await tiers()).toEqual(['prod', 'prod', 'prod'])
+      // The policy keeps a tier nobody gave apart (undefined), and asks for what production asks.
+      expect(await tiers()).toEqual(['prod', 'prod', declared ?? undefined])
       await node.stop()
     },
   )

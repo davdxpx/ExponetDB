@@ -88,7 +88,8 @@ the second and the third):
 | Drills of this cluster run on that node | the cluster's backup policy (`drillNodeId`) | the Control Plane, by the policy's plan | nothing but drills |
 
 A member is not a drill machine by itself, and a drill machine is not a member: it
-holds a copy for the length of a drill only. When one machine is both, the policy
+holds a copy for the length of a drill only. One machine cannot be both yet: a member is refused as
+drill machine (`drill_node_holds_cluster`) until ADR-0044 §4 is built. Then the policy
 names its node and the role is read from the membership, not written a second
 time. The tier of a server counts all three reasons to hold a cluster's data (its
 own cluster, a membership and a drill policy). Two places judge it:

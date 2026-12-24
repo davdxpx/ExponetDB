@@ -821,7 +821,7 @@ export async function planClusterDeclareMemoryLimit(
 // ----- adoption of an external cluster by the node agent (OD-54 option (a)) -----
 
 /** Four missed heartbeats read offline (the nodes package's `OFFLINE_AFTER_MS`). */
-const ADOPTION_OFFLINE_AFTER_MS = 4 * NODE_PROTOCOL_LIMITS.heartbeatIntervalSeconds * 1000
+export const ADOPTION_OFFLINE_AFTER_MS = 4 * NODE_PROTOCOL_LIMITS.heartbeatIntervalSeconds * 1000
 
 /** The node an adoption binds: its server, and the local instance that reports the cluster. */
 export interface AdoptionNode {

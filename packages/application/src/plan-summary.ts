@@ -360,7 +360,11 @@ export async function planSummary(q: Queryable, plan: PlanRecord): Promise<Summa
   }
   // Every other kind: the catalog's title, its subject and the content's own members.
   const label = await subjectLabel(q, plan)
-  const facts = [...eventTriggerFacts(plan), ...(await genericFacts(q, content))]
+  const facts = [
+    ...eventTriggerFacts(plan),
+    ...memberFacts(plan),
+    ...(await genericFacts(q, content)),
+  ]
   return {
     sentence:
       label.kind === 'installation'
@@ -393,6 +397,37 @@ function eventTriggerFacts(plan: PlanRecord): Fact[] {
       data: true,
     },
   ]
+}
+
+/**
+ * What a change of a cluster's members means beyond the record. A removal can lower the
+ * server's tier: whoever decides sees whether the data may still be there, and how old that report is.
+ */
+function memberFacts(plan: PlanRecord): Fact[] {
+  const analysis = plan.body['analysis']
+  if (!isJsonObject(analysis)) return []
+  if (analysis['restoreDrillsRefused'] === true) {
+    return [
+      {
+        name: 'restoreDrillsRefused',
+        label: 'Restore drills',
+        value:
+          'They do not run: the backup policy names this server, which holds the cluster. Name another node in the policy.',
+        data: false,
+      },
+    ]
+  }
+  const seen = analysis['clusterOnServer']
+  if (!isJsonObject(seen)) return []
+  const at = text(seen['reportedAt'])
+  const when = `when it last connected${at === undefined ? '' : ` (${at})`}`
+  const value =
+    seen['state'] === 'reported'
+      ? `Its node reported the cluster ${when}. The removal leaves the data on the server.`
+      : seen['state'] === 'not_reported'
+        ? `Its node did not report the cluster ${when}. That does not prove that the data is gone.`
+        : 'Unknown: no node of the server answers.'
+  return [{ name: 'clusterOnServer', label: 'Cluster still on the server', value, data: false }]
 }
 
 const SUBJECT_LABELS: Readonly<Record<Subject['kind'], string>> = {

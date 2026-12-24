@@ -59,6 +59,51 @@ describe('planSummary of a migration plan', () => {
   })
 })
 
+describe('planSummary of a change of the members of a cluster', () => {
+  const factsOf = async (kind: string, analysis: object) =>
+    (
+      await planSummary(
+        { query: async () => ({ rows: [] }) } as never,
+        {
+          ...migrationPlan([]),
+          kind,
+          body: { subject: { clusterId: 'cls_01M969TV2ZSQF76DTK1NA6PF2X' }, content: {}, analysis },
+        } as unknown as PlanRecord,
+      )
+    ).facts
+
+  it.each([
+    [
+      'reported',
+      '2026-12-24T06:00:00.000Z',
+      'Its node reported the cluster when it last connected (2026-12-24T06:00:00.000Z). The removal leaves the data on the server.',
+    ],
+    [
+      'not_reported',
+      '2026-12-24T06:00:00.000Z',
+      'Its node did not report the cluster when it last connected (2026-12-24T06:00:00.000Z). That does not prove that the data is gone.',
+    ],
+    ['unknown', null, 'Unknown: no node of the server answers.'],
+  ])('says whether the cluster is still on the server (%s)', async (state, reportedAt, value) => {
+    const facts = await factsOf('registry.cluster.member.remove', {
+      clusterOnServer: { state, nodeId: null, reportedAt },
+    })
+    expect(facts).toContainEqual({
+      name: 'clusterOnServer',
+      label: 'Cluster still on the server',
+      value,
+      data: false,
+    })
+  })
+
+  it('says that drills do not run on the new member, when the policy names it', async () => {
+    const names = async (restoreDrillsRefused: boolean) =>
+      (await factsOf('registry.cluster.member.add', { restoreDrillsRefused })).map((f) => f.name)
+    expect(await names(true)).toContain('restoreDrillsRefused')
+    expect(await names(false)).not.toContain('restoreDrillsRefused')
+  })
+})
+
 describe('planSummary of giving up a stopped migration', () => {
   const plan = (cleanup: unknown, stopped: Record<string, unknown>) =>
     ({

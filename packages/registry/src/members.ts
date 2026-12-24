@@ -11,6 +11,7 @@ import { conflict, RegistryError } from './errors.ts'
 import { RegistryKind } from './kind-base.ts'
 import { changedFacts, nodeBindings, reportingNode } from './node-report.ts'
 import {
+  ADOPTION_OFFLINE_AFTER_MS,
   adoptionNode,
   clusterRegistryTier,
   type RegistryPlanContext,
@@ -172,11 +173,24 @@ export async function planClusterMemberAdd(
       node: { nodeId: node.nodeId, localName: node.localName, reportedAt: node.lastHelloAt },
       systemIdentifier: cluster.systemIdentifier,
       serverTier: { before: server.derivedTier, after: raised(server.derivedTier, cluster) },
+      // A server that holds the cluster is no place for its drills (`drill_node_holds_cluster`).
+      restoreDrillsRefused: await drillsRunOn(tx, clusterId, node.nodeId),
       host: 'unchanged: only the registry is written',
       notProven:
         'the same system identifier shows a common origin, not that the server follows the primary',
     },
   })
+}
+
+/** Whether the backup policy of the cluster names this node for its restore drills (ADR-0044). */
+async function drillsRunOn(q: Queryable, clusterId: string, nodeId: string): Promise<boolean> {
+  const { rows } = await q.query(
+    'registry.members.drills',
+    `SELECT 1 FROM backups.policies
+      WHERE cluster_id = $1 AND state = 'active' AND body ->> 'drillNodeId' = $2`,
+    [clusterId, nodeId],
+  )
+  return rows.length > 0
 }
 
 /** The tier of a server once it holds the cluster's data too, by the rule of `server-tier.ts`. */
@@ -185,6 +199,42 @@ function raised(server: Tier | null, cluster: ClusterRecord): Tier | null {
   return server === 'prod' || [derivedTier ?? declaredTier ?? 'prod', declaredTier].includes('prod')
     ? 'prod'
     : (server ?? derivedTier)
+}
+
+/**
+ * Whether the server's live node named the cluster when it last connected
+ * (`reportedAt`; heartbeats do not renew that list). It is for the person who
+ * decides and never refuses: a dead server stays removable. `not_reported`
+ * does not prove that the data is gone: PostgreSQL may have been stopped then,
+ * or started since.
+ */
+async function clusterReport(
+  q: Queryable,
+  serverId: string,
+  systemIdentifier: string | null,
+  nowMs: number,
+) {
+  const { rows } = await q.query(
+    'registry.members.report',
+    `SELECT n.node_id, n.clusters @> jsonb_build_array(jsonb_build_object('systemIdentifier', $2::text)) AS reported,
+            n.last_heartbeat_at, ${ts('n.last_hello_at')}
+       FROM nodes.nodes n WHERE n.server_id = $1 AND ${LIVE_NODE}`,
+    [serverId, systemIdentifier],
+  )
+  const row = rows[0]
+  const heartbeat = row?.dateOrNull('last_heartbeat_at') ?? null
+  if (
+    row === undefined ||
+    heartbeat === null ||
+    nowMs - heartbeat.getTime() > ADOPTION_OFFLINE_AFTER_MS
+  ) {
+    return { state: 'unknown', nodeId: row?.text('node_id') ?? null, reportedAt: null }
+  }
+  return {
+    state: row.boolOrNull('reported') === true ? 'reported' : 'not_reported',
+    nodeId: row.text('node_id'),
+    reportedAt: row.textOrNull('last_hello_at'),
+  }
 }
 
 /** `registry.cluster.member.remove`: the server is no longer a member; its data stays where it is. */
@@ -207,8 +257,14 @@ export async function planClusterMemberRemove(
     expectedState: { membership: added, clusterTier: tier ?? null },
     analysis: {
       primaryServerId: cluster.serverId,
+      clusterOnServer: await clusterReport(
+        tx,
+        serverId,
+        cluster.systemIdentifier,
+        context.policy.clock.nowMs(),
+      ),
       host: 'unchanged: a standby on the server keeps running and keeps the data; remove it there first',
-      serverTier: 'no longer counts the data of this cluster',
+      serverTier: 'no longer counts this membership',
     },
   })
 }

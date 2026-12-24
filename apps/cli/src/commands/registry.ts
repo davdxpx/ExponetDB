@@ -1468,7 +1468,7 @@ export const registryCommands: readonly CommandSpec[] = [
     path: ['cluster', 'member-remove'],
     summary: 'Plan removing a member of a cluster.',
     description:
-      'Only the record ends. A standby on the server keeps running and keeps the data: remove it there first, because the server loses the tier of the cluster. The same rules as for adding a member.',
+      'Only the record ends. A standby on the server keeps running and keeps the data: remove it there first, because the membership no longer counts for the tier of the server. The plan says whether the node of the server reported the cluster when it last connected. The same rules as for adding a member.',
     group: 'registry',
     args: [
       { name: 'cluster', description: 'A cluster id.', required: true },

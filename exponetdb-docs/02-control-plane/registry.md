@@ -629,6 +629,9 @@ changes anything on a host.
   that server whose last report names the cluster's `system_identifier` exactly
   once. The plan binds all of it and the cluster's tier; it is checked again at
   acceptance, at the start and under the row locks (`PLAN_STALE`).
+- **Restore drills.** A server that holds the cluster is no place for its drills
+  (`drill_node_holds_cluster`). When the backup policy names the new member's node, the plan
+  says that they do not run (`restoreDrillsRefused`).
 - **The tier of the server is at least that of the cluster** from the same
   transaction on, in what is shown, in authorization and in every policy
   decision about a node-wide change: `server-tier.ts` in `packages/registry` and
@@ -647,7 +650,11 @@ changes anything on a host.
   directory has it too.
 - **Removing** ends the record, which stays as history; the server can become a
   member again. It works when the node is gone. A standby on the server keeps
-  running and keeps the data, so remove it there first. A server or a cluster
+  running and keeps the data, so remove it there first. The plan says whether the
+  server's node reported the cluster when it last connected, and when that was
+  (`clusterOnServer`: `reported`, `not_reported`, or `unknown` without a live node). It never
+  refuses for that. Heartbeats do not renew the report: restart the agent for a new one. `not_reported` is
+  no proof either, because an agent whose PostgreSQL is stopped reports no cluster. A server or a cluster
   with a live membership is not retired (blocker `cluster_member`).
 - **The Control Store guard.** Bundle `cluster-members` (additive) refuses
   whatever a process sends, also when two transactions meet: the primary as a

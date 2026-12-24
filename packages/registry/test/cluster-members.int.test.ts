@@ -191,6 +191,19 @@ describe('registry.cluster.member.add', () => {
     },
   )
 
+  it('says when the backup policy runs the restore drills of the cluster on that server', async () => {
+    const p = await pair()
+    const stops = async () => (await add(p, p.standby)).body['analysis']
+    expect(await stops()).toMatchObject({ restoreDrillsRefused: false })
+    await seed(
+      `INSERT INTO backups.policies (policy_id, cluster_id, revision, state, body, operation_id)
+       SELECT $3, cluster_id, 1, 'active', jsonb_build_object('drillNodeId', $2::text), created_by_operation_id
+         FROM registry.clusters WHERE cluster_id = $1`,
+      [p.clusterId, p.standbyNode, newId('bpl', Date.now())],
+    )
+    expect(await stops()).toMatchObject({ restoreDrillsRefused: true })
+  })
+
   it('refuses the primary, a member, and what is not an active cluster of the node agent', async () => {
     const p = await pair()
     await expect(add(p, p.primary)).rejects.toMatchObject(conflictOf('member_is_primary'))
@@ -320,6 +333,28 @@ describe('registry.cluster.member.remove', () => {
     await joined(p)
     await expect(accept(h, stale, a)).rejects.toMatchObject({ code: 'PLAN_STALE' })
     expect(await members(p)).toHaveLength(1)
+  })
+
+  it('says whether the node still reports the cluster, and never refuses for it', async () => {
+    const p = await pair()
+    await joined(p)
+    const said = async () => (await remove(p)).body['analysis']
+    const node = (set: string) =>
+      seed(`UPDATE nodes.nodes SET ${set} WHERE node_id = $1`, [p.standbyNode])
+    const nodeId = p.standbyNode
+    expect(await said()).toMatchObject({
+      clusterOnServer: { state: 'reported', nodeId, reportedAt: expect.any(String) },
+    })
+    await node(`clusters = '[{"localName": "17/x", "systemIdentifier": "1"}]'`)
+    expect(await said()).toMatchObject({ clusterOnServer: { state: 'not_reported', nodeId } })
+    // What a silent node said last is not what is there now.
+    await node(`last_heartbeat_at = now() - interval '10 minutes'`)
+    expect(await said()).toMatchObject({
+      clusterOnServer: { state: 'unknown', nodeId, reportedAt: null },
+    })
+    await node(`state = 'revoked'`)
+    expect(await said()).toMatchObject({ clusterOnServer: { state: 'unknown', nodeId: null } })
+    expect((await run(h, a, () => remove(p))).operation.state).toBe('succeeded')
   })
 
   it('needs a person for a production cluster, because the server loses its tier', async () => {
