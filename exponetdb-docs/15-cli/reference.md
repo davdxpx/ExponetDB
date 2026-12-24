@@ -190,6 +190,8 @@ exit codes are in [`README.md`](./README.md).
 | [`drill plan`](#drill-plan) | remote | plan | Plan a restore drill into scratch on a node: the latest backup, an older one, a random point in time, or a named backup or time. |
 | [`drill list`](#drill-list) | remote | read | Drills of a cluster with their outcome, the counted tables and rows, and the measured duration. |
 | [`drill record-offline`](#drill-record-offline) | remote | mutation | Record a drill you ran from the offline runbook with the Control Plane stopped: an attestation, shown as such. |
+| [`product roles`](#product-roles) | remote | read | Roles that reach something in this product: who holds them, who gave them, until when. |
+| [`project roles`](#project-roles) | remote | read | Roles that reach something in this project: who holds them, who gave them, until when. |
 | [`audit list`](#audit-list) | remote | read | Audit events, newest first (actors pseudonymous). |
 | [`audit show`](#audit-show) | remote | read | One audit event by id (searched newest first within the filters). |
 | [`access identities`](#access-identities) | remote | read | Identities (people and service accounts). |
@@ -1791,7 +1793,7 @@ Runs: against the server; effect: plan; action: `node.decommission.plan`; scopes
 
 Enroll a node for a server: plan, apply, reveal the token once into a new private file.
 
-Plans node.enroll for the server, applies it (a fresh confirmation in the browser through a step-up), waits until the token exists, reveals it once and writes it to --token-file (a new 0600 file; nothing is overwritten). The token is never printed. Then follow the instructions on the host.
+Plans node.enroll for the server, applies it (a fresh confirmation in the browser through a step-up), waits until the token exists, reveals it once and writes it to --token-file (a new 0600 file; nothing is overwritten). The token is never printed. Then it shows the line to paste on the new server; the setup there asks for the token.
 
 ```text
 exponetdb node enrollment create <server> [flags]
@@ -3544,6 +3546,40 @@ exponetdb drill record-offline cls_01J… --file drill-record.yaml
 ```
 
 ## Access and audit
+
+### product roles
+
+Roles that reach something in this product: who holds them, who gave them, until when.
+
+```text
+exponetdb product roles <product> [flags]
+```
+
+Runs: against the server; effect: read; action: `product.role.list`; scopes: `access.manage`; output: `ScopeRoleList`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `product` (required) | A product id (prd_…) or slug. |
+| `--limit <number>` | Items to show (1 to 10000). (default 50) |
+| `--all` | Every page (at most 10000 items). |
+| `--cursor <cursor>` | Continue after a previous page. |
+
+### project roles
+
+Roles that reach something in this project: who holds them, who gave them, until when.
+
+```text
+exponetdb project roles <project> [flags]
+```
+
+Runs: against the server; effect: read; action: `project.role.list`; scopes: `access.manage`; output: `ScopeRoleList`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `project` (required) | A project id (prj_…) or path (product/project). |
+| `--limit <number>` | Items to show (1 to 10000). (default 50) |
+| `--all` | Every page (at most 10000 items). |
+| `--cursor <cursor>` | Continue after a previous page. |
 
 ### audit list
 

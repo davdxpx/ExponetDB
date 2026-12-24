@@ -15,17 +15,18 @@ All drills run in throwaway containers or on throwaway test runners, never on a 
 
 ## 1. How the drills work
 
-- **The program is real.** The drills of the Control Plane start the worker as an operating-system
-  process of its own, so it can be killed, frozen or given a wrong clock. What is shown comes from the
-  REST API with the real authorization.
+- **The program is real.** The drills of the Control Plane start the worker, and one file `serve`, as an
+  operating-system process of its own, so it can be killed, frozen or given a wrong clock. What is
+  shown comes from the REST API with the real authorization.
 - **The databases are real** (PostgreSQL 17). A crash kills the server process, a full disk is a small
   file system filled to the last byte.
 - **The network is a proxy** in front of the database. It can cut, silence or refuse a connection,
   before or after one exact statement, or show an expired certificate.
 - **The object storage of the backup drills is a stand-in** that speaks the part of S3 that pgBackRest
-  uses. pgBackRest, PostgreSQL and the node helper are real. The helper runs without systemd there.
-- **The last two groups test the agent without a host**: against a stand-in gateway, and its journal
-  alone. The host scenarios before them run the real agent under systemd.
+  uses. pgBackRest, PostgreSQL and the node helper are real. In the drills 30 to 37 the helper runs
+  without systemd.
+- **The groups of the agent alone run without a host**: against a stand-in gateway, or only its journal.
+  The host scenarios run the real agent under systemd.
 
 After a drill that ended "not applied", another change must go through: nothing may stay blocked.
 
@@ -214,16 +215,81 @@ File: `agent/node/internal/helper/ledger_test.go`
 |---|---|---|
 | 63 | The disk of the root helper is full when it records an effect | `TestAFullDiskHealsTheLedger` |
 
+### Node agent: many jobs under faults
+
+File: `agent/node/internal/agent/load_test.go`
+
+Ten thousand jobs a night, one after the other through the whole agent. The gateway is a stand-in and the
+effect only counts; the journal and the statements are real files.
+
+| No. | Fault | Drill |
+|---|---|---|
+| 64 | Failed deliveries, lost answers, envelopes that come twice, an agent that dies and starts again | `TestManyJobsUnderFaults` |
+
+### Node agent: replaced by another version in the middle of a job
+
+File: `apps/server/test/host/agent-in-place.host.test.ts`
+
+The newest released agent is installed file by file, as its operator did it. Then the agent of this
+commit takes its place on the same host, and the released one comes back, twice. Each time the earlier
+agent is killed at a point of a change. The next one ends that change without running it again, does new
+work, and has forgotten no job, no nonce and no effect.
+
+| No. | Fault | Drill |
+|---|---|---|
+| 65 | An update after the change, before its report | `the new agent takes over a change the released one made and did not report` |
+| 66 | The way back with a report that was never sent | `the released agent takes over a statement the new one stored and did not send` |
+| 67 | An update with a report that was never sent | `the new agent takes over a statement the released one stored and did not send` |
+| 68 | The way back after the change, before its report | `the released agent takes over a change the new one made and did not report` |
+
+### The part of ExponetDB that takes the requests
+
+File: `apps/server/test/drills/requests.drill.test.ts`
+
+`serve` dies or is replaced while it answers a person, who then does not know whether the request
+counted. The next `serve` must show what is true, and the same request sent again must do no harm.
+
+| No. | Fault | Drill |
+|---|---|---|
+| 69 | It dies before a change is accepted | `dies before a change is accepted: nothing runs, and the same request starts it once` |
+| 70 | It dies after a change was accepted, the answer is lost | `dies after a change was accepted, before it said so: the change runs once, and the same request finds it` |
+| 71 | It dies before a cancellation counts | `dies before a cancellation counts: the change is still waiting, and runs` |
+| 72 | It dies after a cancellation counted, the answer is lost | `dies after a cancellation counted, before it said so: nothing runs, and it shows as canceled` |
+| 73 | It is stopped for an update in the middle of a request | `is stopped for an update while it accepts a change: the request still gets its answer` |
+
+### Backup storage, and what ExponetDB shows of it
+
+File: `apps/server/test/host/backup-storage.host.test.ts`
+
+The drills 30 to 37 ask the node. These go through ExponetDB: a real host with the shipped units, the
+real pgBackRest, and an object storage that fails on command. After every fault the backups that
+ExponetDB shows are compared with the ones that lie in the storage.
+
+| No. | Fault | Drill |
+|---|---|---|
+| 74 | Away | `is away: nothing starts, its backups stay listed but count for nothing until it is back` |
+| 75 | The access key is refused | `refuses the access key: unreadable, never shown as empty` |
+| 76 | Away in the middle of a backup | `goes away in the middle of a backup: the backup failed, and none is claimed` |
+| 77 | Full | `is full: the backup failed, and the ones before it are still there` |
+| 78 | Slow | `is slow: the backup is shown as running, and as done only when it lies there` |
+| 79 | Away right after a backup ended | `goes away right after a backup ended: not called done, and found later without a second one` |
+| 80 | Away in the middle of a check | `goes away in the middle of a check: the backup was not read, which is not called damaged` |
+| 81 | Back with an old state | `comes back with an old state: a checked backup that is missing counts for nothing` |
+| 82 | Away while the database keeps writing | `is away while the database writes: the archive is shown as failing until it has caught up` |
+
 ## 3. Running them
 
 ```bash
 # The servers of the integration tests first (local-development.md). The server drills crash and fill
 # their containers, so nothing else may use them meanwhile.
-bun run --cwd apps/server test:drills                  # all, about 17 minutes
+bun run --cwd apps/server test:drills                  # all, about 20 minutes
 bun run --cwd apps/server test:drills connection       # one file
 
 # Backup storage: root, PostgreSQL 17, pgBackRest 2.59.3 or newer.
 cd agent/node && go test -tags pglab -count=1 -timeout 20m -run '^TestDrill' -v ./internal/helper
+
+# Backup storage through ExponetDB: the host scenario `backup-storage`, about 10 minutes. It needs
+# systemd, root and pgBackRest (../12-operations/local-development.md).
 
 # The full disk of the agent: root, because each drill mounts a small filesystem.
 cd agent/node && go test -count=1 -run 'FullDisk|LostRecords' ./internal/agent ./internal/helper
@@ -241,3 +307,33 @@ until it is explained: it is never repeated until it is green, and never switche
   clock from the test; its connection is tested with certificates that are not valid now, which is what a
   wrong clock sees.
 - A state directory copied to another host is not detected ([`enrollment.md` §6](../07-node-agent/enrollment.md#6-edge-cases)).
+
+## 5. Other nightly runs
+
+**Old and new versions together.** The server is updated by itself and an agent by hand, so a host runs an
+older agent for a while, and after a way back the server is the older one. Every night the scenarios of
+`apps/server/test/host` run three more times, with systemd: this commit with the agents of the two
+newest agent releases (one after the other on one runner), and the newest server release with the agent
+of this commit. `tooling/dev/mixed-versions.sh` makes such a checkout from the release tags. The
+scenarios are those of the server's side, so the last pair runs the ones that release had. Only the
+world around them (`test/support/host-world.ts` and `installed-agent.ts`, which fit the agent's
+shipped units to the test) is always the one of this commit, because an old one does not know the units
+of a newer agent. A change to these files must not work around something a released server really lacks.
+
+A scenario may expect less of an older agent only where that agent has no way to say something, up to a
+named version, and then it checks that nothing is claimed, or that the refusal names the reason
+(`EXDB_NODE_AGENT_RELEASE` is set for it). Left out: `update` with agents up to 0.9, which cannot update
+themselves, `agent-in-place` with the older agents, because it makes its own pair (§2), and
+`agent-capabilities.host.test.ts`.
+
+**PostgreSQL servers that start late.** The switchover lab (`agent/node/internal/replica`) runs with every
+server up 3 s later than usual, in PostgreSQL 16, 17 and 18. That shows time limits that are too short, and steps
+that go on beside a start that is still under way. The time passes before the server writes its lock
+file, so a server that is there but does not answer yet is not what this run shows. The one minute that
+most tests have as a whole grows with the delay (`EXDB_SLOW_PG_SECONDS`); the limits of single steps do not. `tooling/dev/slow-postgres.sh` does that for
+any command; nothing outside of it sees the difference. The databases are real; the service manager is `pg_ctl`.
+
+```bash
+tooling/dev/mixed-versions.sh old-agent 1 /srv/mixed   # run what it prints, bun install there, then a host scenario
+cd agent/node && sudo ../../tooling/dev/slow-postgres.sh 3 go test -tags pglab -run TestPglab ./internal/replica
+```

@@ -526,9 +526,9 @@ describe('explain, diffs, tree, diagram and timeline', () => {
     expect(container.querySelector('[data-tier="production"]')).not.toBeNull()
   })
 
-  it('lists the eight markers with their meaning', () => {
+  it('lists the ten markers with their meaning', () => {
     renderDemo('ui-data/migration-timeline/markers')
-    expect(screen.getAllByRole('term')).toHaveLength(8)
+    expect(screen.getAllByRole('term')).toHaveLength(10)
     expect(document.body).toHaveTextContent('This does not mean the bundle is absent.')
   })
 

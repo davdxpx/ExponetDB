@@ -489,7 +489,11 @@ export function pgSettings(over: Record<string, unknown> = {}): Record<string, u
         source: 'configuration file',
       }),
       setting('max_connections', { value: '100', context: 'postmaster' }),
+      // Changed after the start: the running value, and so its source, is still the default.
+      setting('wal_level', { value: 'replica', context: 'postmaster', pendingRestart: true }),
+      setting('search_path', { source: 'read_session' }),
       setting('lock_timeout', { source: 'read_session' }),
+      setting('unix_socket_group', { value: '', source: 'configuration file' }),
       setting('primary_conninfo', {
         category: 'Replication / Standby Servers',
         context: 'sighup',

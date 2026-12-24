@@ -1625,7 +1625,7 @@ export function failureOf(
     // Once a person ended the operation, the fix of an unfinished check (retry it) is over too.
     ((named === general || (errorCode === 'VERIFICATION_ERROR' && state !== 'needs_attention')) &&
     context.kind !== undefined
-      ? verificationAdvice(context.kind, errorCode, state)
+      ? verificationAdvice(context.kind, errorCode, state, reason)
       : undefined) ??
     named
   const stopped =

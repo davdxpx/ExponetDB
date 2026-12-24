@@ -54,6 +54,75 @@ describe('the promotion view', () => {
     expect(world.gets('/migrations')).toHaveLength(0)
   })
 
+  it('shows the only project at once, without a list to pick from', async () => {
+    const world = promotionWorld()
+    world.projects = [project(PROJECT, 'shop/platform')]
+    await openPromotion(world, '/changes/promotion')
+    expect(await screen.findByRole('list', { name: 'Environments in order' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('shop/platform')
+    expect(screen.queryByRole('navigation', { name: 'Projects' })).toBeNull()
+  })
+
+  it('says per environment what to know, in the order the server gives', async () => {
+    const world = promotionWorld()
+    const read = stream()
+    // Ranks that contradict the evidence: the server's order holds everywhere.
+    world.streams.set(PROJECT, {
+      ...read,
+      environments: read.environments.map((environment) => ({
+        ...environment,
+        rank: environment.slug === 'production' ? 0 : 1,
+      })),
+    })
+    await openPromotion(world)
+    const steps = await screen.findByRole('list', { name: 'Environments in order' })
+    const [first, second] = within(steps).getAllByRole('listitem')
+    expect(first?.textContent).toContain('Staging')
+    expect(first?.textContent).toContain('1 applied, no check recorded')
+    expect(first?.textContent).toContain('1 of 2 migrations verified.')
+    // Divergent before unknown: the worst comes first.
+    expect(second?.textContent).toContain('1 needs a look')
+    expect(second?.textContent).toContain('0 of 2 migrations verified.')
+    const columns = [...document.querySelectorAll('[data-environment-index]')]
+    expect(columns.map((c) => c.textContent?.startsWith('Staging'))).toEqual([true, false])
+    const options = within(screen.getByLabelText('Environment')).getAllByRole('option')
+    expect(options[0]).toHaveTextContent('staging')
+  })
+
+  it('shows a discarded and a baseline-checked migration as what they are', async () => {
+    const world = promotionWorld()
+    const read = stream()
+    const cell = read.bundles[0]?.states[0]
+    const at = '2026-12-24T08:00:00.000Z'
+    world.streams.set(PROJECT, {
+      ...read,
+      bundles: read.bundles.map((bundle) => ({
+        ...bundle,
+        ...(bundle.migrationId === M2 ? { discardedAt: at } : {}),
+        states: [
+          {
+            ...cell,
+            environment: 'staging',
+            ...(bundle.migrationId === M2
+              ? { state: 'not_applied', checksumMatches: null }
+              : { verification: { status: 'passed', verifiedAt: at, via: 'baseline:shop' } }),
+          },
+        ],
+      })),
+    } as ReturnType<typeof stream>)
+    await openPromotion(world)
+    const steps = await screen.findByRole('list', { name: 'Environments in order' })
+    const [first] = within(steps).getAllByRole('listitem')
+    expect(first?.textContent).toContain('1 checked by a baseline')
+    expect(first?.textContent).toContain('0 of 1 migration verified.')
+    expect(first?.textContent).toContain('1 discarded, not applied.')
+    const markers = [...(timeline()?.querySelectorAll('[data-marker-state]') ?? [])].map((m) =>
+      m.getAttribute('data-marker-state'),
+    )
+    expect(markers).toContain('covered')
+    expect(markers).toContain('discarded')
+  })
+
   it('ignores a project parameter that is not a project id and requests nothing for it', async () => {
     const world = promotionWorld()
     await openPromotion(world, `/changes/promotion?project=${encodeURIComponent('prj_../x')}`)
@@ -173,6 +242,10 @@ describe('the promotion view', () => {
       await queryClient.refetchQueries({ queryKey: ['projects', 'stream', PROJECT] })
     })
     await waitFor(() => expect(timeline()?.querySelector('[data-state="stale"]')).not.toBeNull())
+    // Said before the first figure, not under it.
+    const notice = timeline()?.querySelector('[data-state="stale"]') as HTMLElement
+    const steps = screen.getByRole('list', { name: 'Environments in order' })
+    expect(steps.compareDocumentPosition(notice) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(0)
     expect(timeline()?.querySelector('[data-marker-state]')).not.toBeNull()
   })
 
@@ -202,7 +275,7 @@ describe('the promotion view: plan bundles on an environment', () => {
     expect(within(root).getByLabelText('Environment')).toHaveValue('production')
     const table = within(root).getByRole('table', { name: 'Bundles not applied on production' })
     const row = table.querySelector(`[data-candidate="${M2}"]`) as HTMLElement
-    expect(within(row).getByText('Not known (the mirror holds no record)')).toBeInTheDocument()
+    expect(within(row).getByText('Not known whether it is applied (no record)')).toBeInTheDocument()
     // Staging has no mirror in this read: the evidence is not known here, and the server decides.
     expect(within(row).getByText(/Not known whether it is verified on staging/)).toBeInTheDocument()
     // create_accounts is divergent on production: it is not offered.
@@ -228,12 +301,10 @@ describe('the promotion view: plan bundles on an environment', () => {
     const root = await panel()
     await user.selectOptions(within(root).getByLabelText('Environment'), 'staging')
     expect(
-      await within(root).findByText(/No bundle in this read is waiting for staging/),
+      await within(root).findByText(/Nothing listed here waits for staging/),
     ).toBeInTheDocument()
-    expect(within(root).getByRole('button', { name: 'Plan on staging' })).toHaveAttribute(
-      'aria-disabled',
-      'true',
-    )
+    // Nothing to choose, so no button that can never be pressed.
+    expect(within(root).queryByRole('button', { name: 'Plan on staging' })).toBeNull()
   })
 
   it('links the compare page of production against its evidence environment', async () => {

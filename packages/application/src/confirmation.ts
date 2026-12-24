@@ -1,4 +1,4 @@
-import { oneStepPlanRefusal, selfApprovalParams } from '@exponetdb/auth'
+import { isPartialRolePlan, oneStepPlanRefusal, selfApprovalParams } from '@exponetdb/auth'
 import { actionDefinition, type ConfirmationRequirements, isActionId } from '@exponetdb/contracts'
 import type { Queryable } from '@exponetdb/control-store'
 import { isJsonArray, isJsonObject } from '@exponetdb/kernel'
@@ -70,8 +70,12 @@ export async function confirmationOf(
         )
   const critical = plan.actionClass === 'critical'
   const { allowed, criticalCoolingSeconds } = await selfApprovalParams(q)
+  // Somebody above the giver approves a role given in one product or project, never the giver.
+  const partial = isPartialRolePlan(plan)
   const selfPossible =
-    plan.actor.kind === 'human' && (plan.actor.client === 'web' || plan.actor.client === 'cli')
+    !partial &&
+    plan.actor.kind === 'human' &&
+    (plan.actor.client === 'web' || plan.actor.client === 'cli')
   const coolingSeconds = critical && approvals > 0 && selfPossible ? criticalCoolingSeconds : null
   const typed: ConfirmationRequirements['typed'] = critical
     ? 'path_and_effect'
@@ -107,6 +111,7 @@ export async function confirmationOf(
     // The planner's own one-step path (D-7): a Web App plan of a person, as the apply checks it.
     selfApproveInOneStep:
       allowed &&
+      !partial &&
       plan.actor.kind === 'human' &&
       plan.actor.client === 'web' &&
       oneStepPlanRefusal(plan) === undefined,

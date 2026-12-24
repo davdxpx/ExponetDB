@@ -40,6 +40,7 @@ export type Requirement =
   | 'node.online'
   | 'od21'
   | 'permission:access.read'
+  | 'permission:access.manage'
   | 'permission:targets.read'
   | 'permission:diagnostics.read'
   | 'permission:migrations.read'
@@ -49,6 +50,9 @@ export type Requirement =
   | 'permission:plans.approve'
   | 'permission:policy.manage'
   | 'permission:nodes.read'
+
+/** Named here because a project's page leads to it as well. */
+export const PROJECT_ROLES = { label: 'Project roles', path: '/access/project-roles' } as const
 
 export type SectionId =
   | 'overview'
@@ -293,6 +297,13 @@ export const GLOBAL_NAV: readonly NavItem[] = [
     path: '/access/review',
     section: 'access',
     requires: ['permission:access.read'],
+  },
+  {
+    // The one page of this section for whoever manages access in a product or project only.
+    id: 'project-roles',
+    ...PROJECT_ROLES,
+    section: 'access',
+    requires: ['permission:access.manage'],
   },
   {
     id: 'service-accounts',
