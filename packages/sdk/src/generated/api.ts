@@ -2459,6 +2459,7 @@ export type Node = {
   readonly agentVersion: string | null
   readonly capabilities: readonly CapabilityRef[]
   readonly clockSkewMs: number | null
+  readonly duplicateIdentitySeenAt?: string
   readonly id: string
   readonly lastHeartbeatAt: string | null
   readonly protocolMajor: number | null
@@ -2643,6 +2644,7 @@ export type NodeStatus = {
     readonly running: boolean
     readonly serverCertificateExpiresAt: string | null
   }>
+  readonly duplicateIdentitySeenAt?: string
   readonly host: ({
     readonly diskUsedPercent: number
     readonly loadAverage1m: number

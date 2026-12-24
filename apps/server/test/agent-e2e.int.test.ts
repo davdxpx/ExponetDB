@@ -1,5 +1,5 @@
 import { type ChildProcess, execFile, spawn } from 'node:child_process'
-import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { chmod, cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { connect, createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -21,7 +21,8 @@ import { runGateway, runWorker } from '../src/roles/roles.ts'
  * clock assumed synchronized) against the real gateway and worker roles and
  * PostgreSQL 17. The agent enrolls with a revealed token over HTTP/2 mTLS,
  * the worker binds it, a signed job runs and its completion verifies, a
- * renewal is observed, and a revoked node is refused at its next request.
+ * renewal is observed, a copy of the host is noticed, and a revoked node is
+ * refused at its next request.
  */
 
 const run = promisify(execFile)
@@ -103,7 +104,7 @@ function startRole(
 }
 
 describe('the Go agent against the gateway and the worker', () => {
-  it('enrolls, is bound, runs a signed job, renews, and is refused once revoked', async () => {
+  it('enrolls, is bound, runs a signed job, renews, is told from a copy of its host, and is refused once revoked', async () => {
     const port = await freePort()
     // The ceremony, with the gateway URL the token will carry.
     const ceremony = await runCommand(
@@ -205,17 +206,19 @@ describe('the Go agent against the gateway and the worker', () => {
     await mkdir(state, { mode: 0o700 })
     await chmod(state, 0o700)
     const configPath = join(dir, 'config.json')
-    await writeFile(
-      configPath,
-      JSON.stringify({
-        schema: 'exponetdb.node-config/v1',
-        stateDirectory: state,
-        helperSocket: '/run/exponetdb-node/helper.sock',
-        disabledCapabilities: [],
-        instances: [],
-      }),
-      { mode: 0o644 },
-    )
+    const configured = (path: string, stateDirectory: string) =>
+      writeFile(
+        path,
+        JSON.stringify({
+          schema: 'exponetdb.node-config/v1',
+          stateDirectory,
+          helperSocket: '/run/exponetdb-node/helper.sock',
+          disabledCapabilities: [],
+          instances: [],
+        }),
+        { mode: 0o644 },
+      )
+    await configured(configPath, state)
     const tokenPath = join(dir, 'token')
     await writeFile(tokenPath, `${revealed.token}\n`, { mode: 0o600 })
     const env = {
@@ -240,11 +243,15 @@ describe('the Go agent against the gateway and the worker', () => {
     ).rejects.toThrow()
 
     const logs: string[] = []
-    const agent: ChildProcess = spawn(agentBinary, ['run', '--config', configPath], { env })
-    agent.stderr?.on('data', (c: Buffer) => logs.push(c.toString('utf8')))
-    stops.push(async () => {
-      agent.kill('SIGTERM')
-    })
+    const startAgent = (config: string, into: string[]): ChildProcess => {
+      const started = spawn(agentBinary, ['run', '--config', config], { env })
+      started.stderr?.on('data', (c: Buffer) => into.push(c.toString('utf8')))
+      stops.push(async () => {
+        started.kill('SIGTERM')
+      })
+      return started
+    }
+    const agent = startAgent(configPath, logs)
 
     // The worker binds the node; the agent says hello.
     await eventually(
@@ -289,6 +296,11 @@ describe('the Go agent against the gateway and the worker', () => {
     })
     expect(judged[0].completion.result.agentVersion).toMatch(/^\d+\.\d+\.\d+/)
 
+    // An image of the host, taken before the renewal.
+    const copyState = join(dir, 'copy')
+    await cp(state, copyState, { recursive: true, preserveTimestamps: true })
+    await chmod(copyState, 0o700)
+
     // Renewal: with a third of the lifetime left, the gateway instructs it.
     const before = await sql('SELECT certificate FROM nodes.nodes WHERE node_id = $1', [nodeId])
     await sql(
@@ -314,6 +326,50 @@ describe('the Go agent against the gateway and the worker', () => {
       expect.arrayContaining(['node.enrolled', 'node.bound', 'node.certificate_renewed']),
     )
 
+    // The renewed agent crashes and comes back an hour later: one identity, no warning.
+    const heartbeatAfter = async (what: string) => {
+      const [{ now }] = await sql('SELECT clock_timestamp() AS now')
+      await eventually(
+        what,
+        () =>
+          sql(
+            'SELECT last_heartbeat_at > $2::timestamptz AS fresh FROM nodes.nodes WHERE node_id = $1',
+            [nodeId, now],
+          ),
+        (rows) => rows[0]?.fresh === true,
+      )
+    }
+    const duplicates = () =>
+      sql('SELECT node_id FROM node_identity.duplicates WHERE node_id = $1', [nodeId])
+    const crashed = new Promise((r) => agent.once('exit', r))
+    agent.kill('SIGKILL')
+    await crashed
+    await sql(
+      `UPDATE node_identity.retired_certificates SET retired_at = retired_at - interval '1 hour' WHERE node_id = $1`,
+      [nodeId],
+    )
+    startAgent(configPath, logs)
+    await heartbeatAfter('a heartbeat after the restart')
+    expect(await duplicates()).toEqual([])
+
+    // The image starts beside it: it is refused and noticed, and the agent works on.
+    const copyConfig = join(dir, 'copy.json')
+    await configured(copyConfig, copyState)
+    const copyLogs: string[] = []
+    // Before the binding a claim is refused with the same code: only what follows counts.
+    const logged = logs.length
+    const copy = startAgent(copyConfig, copyLogs)
+    await eventually('the copy to be noticed', duplicates, (rows) => rows.length === 1)
+    await eventually(
+      'the refusal of the copy',
+      async () => copyLogs.join(''),
+      (text) => text.includes('NODE_CERTIFICATE_REFUSED'),
+      20_000,
+    )
+    await heartbeatAfter('a heartbeat beside the copy')
+    expect(logs.slice(logged).join('')).not.toContain('NODE_CERTIFICATE_REFUSED')
+    copy.kill('SIGTERM')
+
     // Revocation: the gateway refuses the node at its next request.
     const revoke = newId('op', Date.now())
     await sql(
@@ -330,7 +386,7 @@ describe('the Go agent against the gateway and the worker', () => {
     )
     await eventually(
       'the refusal',
-      async () => logs.join(''),
+      async () => logs.slice(logged).join(''),
       (text) => text.includes('NODE_CERTIFICATE_REFUSED'),
       20_000,
     )

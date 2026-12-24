@@ -183,6 +183,7 @@ describe('the nodes in the certificate view and in the connection count', () => 
     expect(await agentConnections(serve)).toEqual({
       enrolled: 0,
       connected: 0,
+      duplicated: 0,
       lastHeartbeatAt: null,
     })
   })

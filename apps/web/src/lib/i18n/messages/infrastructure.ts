@@ -532,6 +532,11 @@ export const infrastructureMessages = {
   'infra.node.status.title': 'Status',
   'infra.node.protocol': '(protocol {major})',
   'infra.node.certificate': 'Node certificate',
+  'infra.node.duplicate.short': 'Seen twice',
+  'infra.node.duplicate.title': 'This agent may be running on two servers',
+  'infra.node.duplicate.body':
+    'A certificate this node had already replaced was used again. Either a copy of its server is running, or the server was restored from an older image. Stop any copy, plan the revocation of this node below, and enroll the right server again. The agent with the current certificate keeps working until then.',
+  'infra.node.duplicate.seen': 'Last seen',
   'infra.node.host': 'Host',
   'infra.node.host.none': 'Not reported',
   'infra.node.host.value': 'Load {load}, {memory} GiB memory used, disk {disk} % used',

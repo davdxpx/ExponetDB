@@ -144,6 +144,20 @@ describe('the nodes page', () => {
 })
 
 describe('the node page', () => {
+  it('says when the identity of the node was seen twice, in the list too', async () => {
+    const world = new World()
+    const seen = { duplicateIdentitySeenAt: '2026-12-24T02:00:00Z' }
+    world.nodes = [node(seen)]
+    world.status = nodeStatus(seen)
+    const list = mountApp('/infrastructure/nodes', world)
+    const table = await screen.findByRole('table', { name: 'Nodes' })
+    expect(table.textContent).toContain('Seen twice')
+    list.unmount()
+    mountApp(DETAIL, world)
+    expect(await screen.findByText('This agent may be running on two servers')).toBeInTheDocument()
+    expect(document.getElementById('node-status')?.textContent).toContain('Stop any copy')
+  })
+
   it('shows status, capabilities, host, clusters and recent jobs, and passes axe', async () => {
     const world = new World()
     world.jobs = [

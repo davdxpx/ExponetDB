@@ -59,6 +59,16 @@ function statusBlocks(n: NodeStatus, now: number): Block[] {
         ['Observed', `${n.source}, ${ago(n.observedAt, now)}`],
       ],
     },
+    ...(n.duplicateIdentitySeenAt === undefined
+      ? []
+      : [
+          {
+            kind: 'text' as const,
+            lines: [
+              `Warning: this node's identity may exist on two hosts. A certificate it had already replaced was presented again, last ${ago(n.duplicateIdentitySeenAt, now)}. Either a copy of its host is running, or the host was restored from an older image. Stop any copy, revoke this node and enroll the intended host again (docs: node-runbook.md, section 13).`,
+            ],
+          },
+        ]),
     {
       kind: 'table',
       columns: [

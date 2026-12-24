@@ -933,3 +933,45 @@ say any more how it went, so its operation needs attention and holds the
 backups and the configuration of the server's clusters. End it with what you
 found: `exponetdb operation force-release <operation> --outcome <outcome>
 --reason "<what you found>"`.
+
+## 13. An identity seen twice
+
+The node's page says "This agent may be running on two servers",
+`exponetdb node show <node>` prints the same warning, and the gateway in the
+installation health reads `node_identity_duplicated`. A certificate the node had
+already replaced was presented again
+([enrollment.md §6.1](../07-node-agent/enrollment.md#61-one-identity-on-two-hosts)).
+Nothing was switched off: the agent with the current certificate works on.
+
+1. Find out what happened. Was the server restored from an image or a snapshot?
+   Is a copy of it running, a clone or a test machine made from its disk? If
+   neither explains it, treat the agent's state directory as stolen
+   ([incident-model.md](./incident-model.md)).
+2. Find out which host is served now; it can be the copy. While both agents run,
+   the refused one says `NODE_CERTIFICATE_REFUSED` in
+   `journalctl -u exponetdb-node --since -10min`, the served one does not. Older
+   lines do not count: every agent logs it between its enrollment and the
+   binding, and a cloned disk brings the old log along.
+3. On the refused host, stop the agent: `systemctl stop exponetdb-node`.
+4. Let running backups and changes of the served host finish, and end an open
+   operation as in §8 first: a new node cannot be asked about it. If the state was
+   stolen, do not wait.
+5. Revoke the node: `exponetdb node revoke <node> --apply`. Without `--apply` the
+   command only makes a plan and nobody is cut off. The revocation cuts off every
+   holder of this identity.
+6. On a copy, stop the agent and move `/var/lib/exponetdb-node` aside: without
+   its state it has no identity, also after a restart.
+7. On the intended server, stop the agent before anything else, or the old process
+   runs on with the revoked identity:
+
+   ```sh
+   systemctl stop exponetdb-node
+   mv /var/lib/exponetdb-node /var/lib/exponetdb-node.revoked
+   systemd-tmpfiles --create
+   ```
+
+   Then enroll with a new token and trust the helper again (§3, steps 2 to 5).
+   Until then its backups and changes through ExponetDB pause; its databases are
+   not affected.
+
+**Verify:** the new node reads `active` (§4), and the warning is gone.

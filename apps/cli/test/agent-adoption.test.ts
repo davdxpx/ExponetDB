@@ -61,6 +61,36 @@ describe('cluster adopt-agent', () => {
   })
 })
 
+describe('node status', () => {
+  const status = (seen: { duplicateIdentitySeenAt?: string }) =>
+    ok('getNode', {
+      id: NOD,
+      serverId: ulid('srv', 3),
+      state: 'active',
+      agentVersion: '0.9.0',
+      protocolMajor: 1,
+      lastHeartbeatAt: T,
+      clockSkewMs: 0,
+      capabilities: [],
+      ...seen,
+      clusters: [],
+      host: null,
+      nodeCertificateExpiresAt: T,
+      source: 'agent_reported',
+      observedAt: T,
+    })
+
+  it('warns when the identity of the node was seen twice, and only then', async () => {
+    api.on('GET', `/nodes/${NOD}`, status({}))
+    expect((await api.cli(['node', 'status', NOD])).stdout).not.toContain('two hosts')
+    api.on('GET', `/nodes/${NOD}`, status({ duplicateIdentitySeenAt: T }))
+    const r = await api.cli(['node', 'status', NOD])
+    expect(r.code, r.stderr).toBe(0)
+    expect(r.stdout.replace(/\s+/g, ' ')).toContain('may exist on two hosts')
+    expect(r.stdout.replace(/\s+/g, ' ')).toContain('node-runbook.md, section 13')
+  })
+})
+
 describe('the enrollment instructions', () => {
   it('lead to the running agent, with the job key the helper has to expect', () => {
     const text = enrollmentInstructions('/tmp/node.token', null, [

@@ -5,6 +5,7 @@ import {
   HelloRequestSchema,
   JobCompleteRequestSchema,
   JobStartRequestSchema,
+  RenewRequestSchema,
 } from '@exponetdb/contracts'
 import type { ControlStore } from '@exponetdb/control-store'
 import { type MigratedTestDatabase, migratedTestDatabase } from '@exponetdb/control-store/testing'
@@ -38,6 +39,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import {
   AgentGateway,
   activateJobKey,
+  agentConnections,
   awaitJob,
   bindPendingNodes,
   createEnrollmentToken,
@@ -77,6 +79,8 @@ let keyring: Keyring
 let pki: GatewayPki
 let gateway: AgentGateway
 let rootFingerprint: string
+/** What the gateway reported about identities seen twice. */
+const noticed: string[] = []
 const clock = { nowMs: () => Date.now() }
 const SERVER_NAME = 'gateway.exdb.internal'
 
@@ -114,6 +118,8 @@ beforeAll(async () => {
     clock,
     installationId: db.installationId,
     sleep: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 50))),
+    onDuplicateIdentity: (nodeId, unrecorded) =>
+      noticed.push(unrecorded === undefined ? nodeId : `unrecorded ${nodeId}`),
   })
 }, 60_000)
 
@@ -1191,6 +1197,192 @@ describe('node agent control plane (control-plane.md)', () => {
         }),
       ),
     ).toBe('NODE_CERTIFICATE_REFUSED')
+  })
+
+  describe('one agent identity on two hosts (enrollment.md §6)', () => {
+    type Keys = ReturnType<typeof agentKeys>
+
+    const enrolledNode = async () => {
+      const keys = agentKeys()
+      const e = await gateway.enroll(
+        enrollRequest((await (await revealedToken(await server())).reveal()).token, keys),
+      )
+      await bindPendingNodes(worker, keyring, clock, db.installationId)
+      const first: Presented = {
+        nodeId: e.nodeId,
+        certificate: Buffer.from(e.certificateChain[0] ?? '', 'base64url'),
+      }
+      await hello(first)
+      return { nodeId: e.nodeId, keys, first }
+    }
+    /** What an agent does with the certificate it holds: a new key, a new certificate. */
+    const renew = async (held: Presented, keys: Keys): Promise<Presented> => {
+      const tls = new Uint8Array(randomBytes(32))
+      const tlsKey = b64u(rawPublicKey(ed25519PrivateKey(tls)))
+      const renewed = await gateway.renew(
+        held,
+        RenewRequestSchema.parse({
+          nodeId: held.nodeId,
+          tlsKey,
+          tlsKeyProof: signCanonical(tls, renewTlsKeyProofValue(held.nodeId, tlsKey)),
+          nodeSignature: signCanonical(keys.nsk, renewSignatureValue(held.nodeId, tlsKey)),
+        }),
+      )
+      return {
+        nodeId: held.nodeId,
+        certificate: Buffer.from(renewed.certificateChain[0] ?? '', 'base64url'),
+      }
+    }
+    /** Every retirement and sighting of the node happened that much earlier. */
+    const later = (nodeId: string, interval: string) =>
+      db.asSuperuser(async (c) => {
+        await c.query(
+          `UPDATE node_identity.retired_certificates SET retired_at = retired_at - $2::interval WHERE node_id = $1`,
+          [nodeId, interval],
+        )
+        await c.query(
+          `UPDATE node_identity.duplicates SET first_seen_at = first_seen_at - $2::interval,
+                  last_seen_at = last_seen_at - $2::interval WHERE node_id = $1`,
+          [nodeId, interval],
+        )
+      })
+    const seenTwice = async (nodeId: string) =>
+      (await getNode(serve, nodeId))?.duplicateIdentitySeenAt
+    const audited = async (nodeId: string) =>
+      (
+        await db.asSuperuser((c) =>
+          c.query(
+            `SELECT count(*)::int AS n FROM audit.audit_events
+              WHERE action = 'node.duplicate_identity' AND event::jsonb->'subject'->>'nodeId' = $1`,
+            [nodeId],
+          ),
+        )
+      ).rows[0]?.n
+
+    it('warns when a copy presents a certificate the node has replaced, and keeps serving the node', async () => {
+      const { nodeId, keys, first: copy } = await enrolledNode()
+      const intended = await renew(copy, keys)
+      await hello(intended)
+      const before = (await agentConnections(serve)).duplicated
+      await later(nodeId, '10 minutes')
+      expect(await refused(hello(copy))).toBe('NODE_CERTIFICATE_REFUSED')
+      const seen = await seenTwice(nodeId)
+      expect(Date.now() - Date.parse(seen ?? '')).toBeLessThan(60_000)
+      expect((await agentConnections(serve)).duplicated).toBe(before + 1)
+      expect(noticed.filter((n) => n === nodeId)).toHaveLength(1)
+
+      // It is recorded once and kept current; the copy gets nothing by asking again.
+      await later(nodeId, '10 minutes')
+      expect(await refused(hello(copy))).toBe('NODE_CERTIFICATE_REFUSED')
+      expect(await refused(renew(copy, keys))).toBe('NODE_CERTIFICATE_REFUSED')
+      expect(Date.now() - Date.parse((await seenTwice(nodeId)) ?? '')).toBeLessThan(60_000)
+      expect(await audited(nodeId)).toBe(1)
+      expect(noticed.filter((n) => n === nodeId)).toHaveLength(1)
+
+      // A warning only: the node is served as before, and renews.
+      expect((await hello(intended)).protocolMajor).toBe(1)
+      expect((await gateway.claim(intended, { nodeId, waitSeconds: 0 })).job).toBeNull()
+      expect((await hello(await renew(intended, keys))).protocolMajor).toBe(1)
+      const row = await db.asSuperuser((c) =>
+        c.query('SELECT state FROM nodes.nodes WHERE node_id = $1', [nodeId]),
+      )
+      expect(row.rows[0]?.state).toBe('active')
+
+      // Revoking it, the way out, ends the warning.
+      await worker.query(
+        'test.revoke',
+        `UPDATE nodes.nodes SET state = 'revoked', state_changed_by_operation_id = $2, state_reason = 'test' WHERE node_id = $1`,
+        [nodeId, await operation()],
+      )
+      expect(await seenTwice(nodeId)).toBeUndefined()
+      expect((await agentConnections(serve)).duplicated).toBe(before)
+    })
+
+    it('records a sighting once when two requests of the copy meet', async () => {
+      const { nodeId, keys, first: copy } = await enrolledNode()
+      await hello(await renew(copy, keys))
+      await later(nodeId, '10 minutes')
+      await Promise.all(Array.from({ length: 6 }, () => refused(hello(copy))))
+      expect(await audited(nodeId)).toBe(1)
+    })
+
+    it('does not warn about a single agent whose renewal answer was lost, however late it tries again', async () => {
+      const { nodeId, keys, first } = await enrolledNode()
+      // The Control Plane issued a certificate; the agent never got it, or crashed before storing it.
+      const lost = await renew(first, keys)
+      await later(nodeId, '3 days')
+      expect((await hello(first)).protocolMajor).toBe(1)
+      await renew(first, keys)
+      const stored = await renew(first, keys)
+      expect((await hello(stored)).protocolMajor).toBe(1)
+      await later(nodeId, '3 days')
+      expect((await hello(stored)).protocolMajor).toBe(1)
+      expect(await seenTwice(nodeId)).toBeUndefined()
+      // A certificate that was never used proves nothing, even when it turns up.
+      expect(await refused(hello(lost))).toBe('NODE_CERTIFICATE_REFUSED')
+      expect(await seenTwice(nodeId)).toBeUndefined()
+      expect(await audited(nodeId)).toBe(0)
+    })
+
+    it('does not warn while requests of before the renewal are still under way', async () => {
+      const { nodeId, keys, first } = await enrolledNode()
+      const next = await renew(first, keys)
+      await hello(next)
+      expect(await refused(hello(first))).toBe('NODE_CERTIFICATE_REFUSED')
+      await later(nodeId, '4 minutes')
+      expect(await refused(hello(first))).toBe('NODE_CERTIFICATE_REFUSED')
+      expect(await seenTwice(nodeId)).toBeUndefined()
+      expect((await hello(next)).protocolMajor).toBe(1)
+    })
+
+    it('does not warn about an agent that is ahead of a restored Control Store', async () => {
+      const { nodeId, keys, first } = await enrolledNode()
+      const second = await renew(first, keys)
+      await hello(second)
+      const third = await renew(second, keys)
+      await hello(third)
+      const fourth = await renew(third, keys)
+      // The backup knows the second certificate as the current one, and nothing after it.
+      await db.asSuperuser(async (c) => {
+        await c.query('BEGIN')
+        await c.query('SET LOCAL session_replication_role = replica')
+        await c.query(
+          'UPDATE nodes.nodes SET certificate = $2, previous_certificate = NULL WHERE node_id = $1',
+          [nodeId, Buffer.from(second.certificate)],
+        )
+        await c.query(
+          'DELETE FROM node_identity.retired_certificates WHERE node_id = $1 AND certificate_sha256 = sha256($2)',
+          [nodeId, Buffer.from(second.certificate)],
+        )
+        await c.query('COMMIT')
+      })
+      await later(nodeId, '10 minutes')
+      for (const held of [third, fourth]) {
+        expect(await refused(hello(held))).toBe('NODE_CERTIFICATE_REFUSED')
+      }
+      expect(await seenTwice(nodeId)).toBeUndefined()
+    })
+
+    it('refuses the copy also when the sighting cannot be recorded, and says so', async () => {
+      const { nodeId, keys, first: copy } = await enrolledNode()
+      await hello(await renew(copy, keys))
+      await later(nodeId, '10 minutes')
+      const setExecute = (verb: string) =>
+        db.asSuperuser((c) =>
+          c.query(
+            `${verb} EXECUTE ON FUNCTION node_identity.note_refused(text, bytea) ${verb === 'GRANT' ? 'TO' : 'FROM'} exdb_gateway`,
+          ),
+        )
+      await setExecute('REVOKE')
+      try {
+        expect(await refused(hello(copy))).toBe('NODE_CERTIFICATE_REFUSED')
+      } finally {
+        await setExecute('GRANT')
+      }
+      expect(noticed).toContain(`unrecorded ${nodeId}`)
+      expect(await refused(hello(copy))).toBe('NODE_CERTIFICATE_REFUSED')
+      expect(await audited(nodeId)).toBe(1)
+    })
   })
 
   it('redeems a token once under concurrency, enrolls one node per server, and refuses an expired token at redemption', async () => {

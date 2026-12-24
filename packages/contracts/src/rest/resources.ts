@@ -2851,6 +2851,10 @@ export const NodeSchema = z
     lastHeartbeatAt: TimestampSchema.nullable(),
     clockSkewMs: z.int().nullable(),
     capabilities: z.array(CapabilityRefSchema),
+    duplicateIdentitySeenAt: TimestampSchema.optional().meta({
+      description:
+        'Present when a certificate this node had already replaced was presented again, with the last time: its identity exists on two hosts, or its host was restored from an older image. A warning only: the node with the current certificate stays served. Revoke the node and enroll the intended host again.',
+    }),
   })
   .meta({ id: 'Node' })
 
@@ -2875,6 +2879,13 @@ export const NodeStatusSchema = NodeSchema.extend({
   source: ObservationSourceSchema,
   observedAt: TimestampSchema,
 }).meta({ id: 'NodeStatus' })
+
+/**
+ * The nodes as MCP serves them, without the sighting of a second identity: only a person can act on
+ * it (no node change is offered through MCP), and the tool list has a bounded size.
+ */
+export const McpNodeSchema = NodeSchema.omit({ duplicateIdentitySeenAt: true })
+export const McpNodeStatusSchema = NodeStatusSchema.omit({ duplicateIdentitySeenAt: true })
 
 /**
  * The one response that carries an enrollment token (control-plane.md §4):

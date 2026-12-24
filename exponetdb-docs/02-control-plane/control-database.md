@@ -838,6 +838,17 @@ the window opened (`EXO11`), whatever the caller checked. No existing table,
 row or privilege changes; a grant recorded before has no window
 ([operations-engine.md §8](./operations-engine.md#8-break-glass)).
 
+**[DECIDED]** (2026-12-24; bundle
+`01MAK0SS95Y751NBV5FR95PZGB_node-duplicate-identity`, depending on
+`node-gateway-admission`.) Schema `node_identity`: `retired_certificates` (the
+hash of a node certificate whose successor was used, removed at the node's first
+renewal after four days, read by no login) and `duplicates` (when one was
+presented again; only `exdb_serve` reads it). `nodes.served_node()` is replaced with the same
+signature, owner and refusals, and keeps the hash where it retires a
+certificate; `node_identity.note_refused()`, for the gateway only, records a
+sighting
+([enrollment.md §6.1](../07-node-agent/enrollment.md#61-one-identity-on-two-hosts)).
+
 ## 6. Self-management boundary
 
 **[DECIDED] V1:**

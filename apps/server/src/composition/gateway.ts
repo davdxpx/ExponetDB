@@ -66,6 +66,10 @@ export function composeGateway(
       clock: runtime.clock,
       installationId: config.installationId,
       agentPackage: await offered(),
+      onDuplicateIdentity: (nodeId, unrecorded) => {
+        if (unrecorded === undefined) log.warn('gateway.node_identity.duplicated', { nodeId })
+        else log.error('gateway.node_identity.unrecorded', { nodeId, err: unrecorded.error })
+      },
     })
     let identity = mintGatewayIdentity(pki, runtime.clock)
     listener = await listenAgentApi({

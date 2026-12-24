@@ -240,6 +240,8 @@ export interface AgentConnections {
   readonly enrolled: number
   /** Of those, active or degraded with a heartbeat within four intervals (the `offline` rule). */
   readonly connected: number
+  /** Of those, served nodes whose identity was seen twice (enrollment.md §6). */
+  readonly duplicated: number
   /** The newest heartbeat any node reported, or `null`. */
   readonly lastHeartbeatAt: string | null
 }
@@ -252,6 +254,10 @@ export async function agentConnections(q: Queryable): Promise<AgentConnections> 
               WHERE state IN ('active', 'degraded')
                 AND last_heartbeat_at > clock_timestamp() - make_interval(secs => $1)
             )::int AS connected,
+            count(*) FILTER (
+              WHERE state IN ('active', 'degraded')
+                AND node_id IN (SELECT d.node_id FROM node_identity.duplicates d)
+            )::int AS duplicated,
             max(last_heartbeat_at) AS last_heartbeat_at
        FROM nodes.nodes WHERE state = ANY($2::text[])`,
     [OFFLINE_AFTER_MS / 1000, CONNECTABLE],
@@ -260,6 +266,7 @@ export async function agentConnections(q: Queryable): Promise<AgentConnections> 
   return {
     enrolled: row?.int('enrolled') ?? 0,
     connected: row?.int('connected') ?? 0,
+    duplicated: row?.int('duplicated') ?? 0,
     lastHeartbeatAt: row?.dateOrNull('last_heartbeat_at')?.toISOString() ?? null,
   }
 }

@@ -129,7 +129,14 @@ function NodeTable({ nodes }: { readonly nodes: readonly Node[] }): ReactNode {
               </span>
             </TableCell>
             <TableCell>
-              <NodeStateBadge state={node.state} />
+              <span className="inline-flex flex-wrap items-center gap-2">
+                <NodeStateBadge state={node.state} />
+                {node.duplicateIdentitySeenAt === undefined ? null : (
+                  <span className="text-xs text-warning-600">
+                    {t('infra.node.duplicate.short')}
+                  </span>
+                )}
+              </span>
             </TableCell>
             <TableCell>
               {node.agentVersion === null ? (

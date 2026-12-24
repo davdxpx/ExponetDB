@@ -199,7 +199,12 @@ function dataReads(
 
 function gateway(
   processes: readonly LiveProcess[],
-  agents: { enrolled: number; connected: number; lastHeartbeatAt: string | null },
+  agents: {
+    enrolled: number
+    connected: number
+    duplicated: number
+    lastHeartbeatAt: string | null
+  },
   nowMs: number,
 ): { component?: Component; unobserved?: string } {
   const live = processes.filter((p) => p.role === 'gateway')
@@ -209,6 +214,7 @@ function gateway(
     liveGateways: live.length,
     enrolledNodes: count(agents.enrolled),
     connectedNodes: count(agents.connected),
+    ...(agents.duplicated === 0 ? {} : { duplicatedNodes: count(agents.duplicated) }),
   }
   if (agents.enrolled === 0) {
     return {
@@ -223,9 +229,19 @@ function gateway(
     }
   }
   const state: State =
-    live.length === 0 ? 'down' : agents.connected === 0 ? 'degraded' : 'operational'
-  const reasons =
-    live.length === 0 ? ['gateway_not_live'] : agents.connected === 0 ? ['no_agent_connected'] : []
+    live.length === 0
+      ? 'down'
+      : agents.connected === 0 || agents.duplicated > 0
+        ? 'degraded'
+        : 'operational'
+  const reasons = [
+    ...(live.length === 0
+      ? ['gateway_not_live']
+      : agents.connected === 0
+        ? ['no_agent_connected']
+        : []),
+    ...(agents.duplicated > 0 ? ['node_identity_duplicated'] : []),
+  ]
   // The newest signal either side gave: a gateway beat or a node's heartbeat.
   const signals = [beat, agents.lastHeartbeatAt].flatMap((t) =>
     t === undefined || t === null ? [] : [Date.parse(t)],

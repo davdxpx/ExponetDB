@@ -49,6 +49,8 @@ Something pretends to be a node, the gateway or the Control Plane.
 | An old enrollment token, or two redemptions at the same time | one node per server, an expired token never | `packages/nodes/test/nodes.int.test.ts` "redeems a token once under concurrency, enrolls one node per server, and refuses an expired token at redemption" |
 | A node without the right proof asks for work | only bound nodes are served | `packages/nodes/test/nodes.int.test.ts` "binds a node with a valid bind proof, fails one without, and serves only bound nodes" |
 | A revoked node comes back with its old certificate | refused | `packages/nodes/test/nodes.int.test.ts` "renews over the current certificate, keeps the old one until the new one is used, and refuses a revoked node" |
+| One agent identity is used on two hosts | the copy with the replaced certificate is refused and the owner is warned; the agent with the current one works on | `packages/nodes/test/nodes.int.test.ts` "warns when a copy presents a certificate the node has replaced, and keeps serving the node" |
+| The disk of a server is copied and its agent started a second time (two real agents) | the same, and the intended agent is never warned about after a crash | `apps/server/test/agent-e2e.int.test.ts` "enrolls, is bound, runs a signed job, renews, is told from a copy of its host, and is refused once revoked" |
 | A gateway in the wrong hands reports results itself | its word is no proof once the job was handed out | `packages/nodes/test/nodes.int.test.ts` "takes a job state the gateway wrote as proof only before the hand-out, and settles a job before its host is judged" |
 | A job that the Control Plane did not sign | the agent refuses it and records nothing as done | `agent/node/internal/agent/agent_test.go` "TestForgedJobIsRefusedAndNotJournaled" |
 | A signed job that was changed, is for another node or carries an unknown member | each has its own refusal | `agent/node/internal/verify/verify_test.go` "TestEveryRejectionReason" |
@@ -126,8 +128,6 @@ in an exact version.
 
 ## 7. Not covered yet
 
-- **[PLANNED]** One agent identity used on two hosts at the same time
-  ([enrollment.md](../07-node-agent/enrollment.md)).
 - **[PLANNED]** A signature that covers the image a server builds itself. What
   has a signed bill of materials today is in
   [versioning.md §8](../12-operations/versioning.md#8-images-and-deployment); no
