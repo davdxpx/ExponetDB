@@ -1,0 +1,9 @@
+{
+  "cluster": {
+    "localName": "17/main",
+    "systemIdentifier": "7291234567890123456"
+  },
+  "epoch": 5,
+  "slot": "exponetdb_standby_4",
+  "lockRole": true
+}

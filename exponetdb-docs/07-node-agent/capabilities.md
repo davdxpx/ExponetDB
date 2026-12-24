@@ -99,6 +99,36 @@ Package allowlist (V1, Ubuntu/PGDG): `postgresql-<major>`, `postgresql-client-<m
 `postgresql-<major>-pgvector`, `postgresql-common`, `postgresql-client-common`,
 the chosen backup engine package, `libpq5`. Anything else is outside scope (C-3).
 
+### Building, stopping and erasing a standby
+
+**[PLANNED]** ([ADR-0043 §7, piece 4b](../01-architecture/adr/0043-second-server-and-switchover.md#7-creating-checking-and-rebuilding-a-standby))
+The contracts are there, **no node agent offers one of these capabilities yet**: what needs one is
+refused with `CAPABILITY_UNAVAILABLE` until the agent's `hello` lists it. Until the first agent does,
+a contract can still change.
+
+| Capability | Kind | Path | Reconcile | Notes |
+|---|---|---|---|---|
+| `standby.source.check@1` | read | agent, helper | — | on the primary: whether a standby can be copied from it: role, timeline, unfinished promotion, tablespaces, what `ALTER SYSTEM` set, free places and slots, the limit of a slot and the space for it, how much WAL it writes, what `pg_hba.conf` answers to a replication connection from the standby's address, extensions and the versions of the sort libraries |
+| `standby.source.open@1` | apply | agent, helper | idempotent | on the primary: the role `exponetdb_replica` with a sealed SCRAM verifier, and the slot of the epoch; answers what a copy has to follow |
+| `standby.source.close@1` | apply | agent, helper | idempotent | on the primary: drops that slot, and locks the role when no standby is left |
+| `standby.check@1` | read | helper | — | on the standby's host: what its data directory holds, its last recorded step and whether it can be exchanged, settings, space, extensions, installed libraries, sort libraries, and whether the primary is reached over TLS with the right certificate |
+| `standby.copy.start@1` | apply | helper | observable | on the standby's host: the base backup beside the data directory, as a supervised run; at most one for each epoch, and none after the epoch's copies were discarded. It first removes what earlier epochs left unfinished |
+| `standby.copy.status@1` | read | helper | — | the run, the space that is left and why it ended |
+| `standby.copy.discard@1` | apply | helper | idempotent | ends the copy of this epoch and of earlier ones and removes them; from then on no late start begins one |
+| `standby.place@1` | apply | helper | idempotent | the complete copy becomes the data directory, the server starts and follows the primary; what was there is kept beside it. It takes a new password when the primary got a new verifier after the copy started |
+| `standby.discard@1` | apply | helper | idempotent | removes one replaced data directory, once the new standby has everything the primary had (**no way back**) |
+| `standby.stop@1` | apply | helper | idempotent | stops the standby; its data stays |
+| `standby.erase@1` | apply | helper | idempotent | removes every directory with data of the cluster (of a stopped standby, those that were replaced, and copies) and the password file (**no way back**), and says how many are left: the server stays a holder of the data until none is; never a server that is or may be a primary |
+
+- The host of the standby allows the cluster in its own `foreign-clusters.json` (use `standby`); no
+  job can add that. The login role, `verify-full` and every file and directory are the host's and
+  never an argument.
+- The Control Plane makes the arguments of the checks: `standby.check@1` connects to an address, so
+  `node.inspect` does not offer it to a caller.
+- Extensions are read from the system catalogs only, as the observer; no table and no function of an
+  application is touched.
+- A running copy is ended with `run.cancel@1`.
+
 ### WAL, backups, restore (WAL status: Wave 5; backups and restore: Wave 9)
 
 | Capability | Kind | Path | Reconcile | Notes |

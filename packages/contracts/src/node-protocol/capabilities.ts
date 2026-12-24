@@ -1932,6 +1932,364 @@ const AgentUpdateConfirmResult = z
     description: 'The version that stays: the one of the helper that recorded the confirmation.',
   })
 
+// ----- a standby (ADR-0043 §7) -----
+//
+// Contracts of piece 4b. No node agent offers these capabilities yet: the Control Plane answers
+// CAPABILITY_UNAVAILABLE to whatever needs one until the node's agent says that it can.
+// "Primary" and "standby" name the server a job is for. A standby's host allows the cluster in its
+// own /etc/exponetdb-node/foreign-clusters.json; no job can add that entry.
+
+const EpochSchema = z.int().min(1).max(Number.MAX_SAFE_INTEGER).meta({
+  description: 'The epoch of the operation; a host refuses a step of an earlier one.',
+})
+const RecordedEpochSchema = z.int().min(1).max(Number.MAX_SAFE_INTEGER).nullable().meta({
+  description: 'The highest epoch this host acted on for the cluster; null: none.',
+})
+const StandbySlotSchema = z
+  .string()
+  .regex(/^exponetdb_[a-z0-9_]{1,53}$/)
+  .meta({ description: 'Names the epoch and is never used again.' })
+
+/** Where a standby reads from. The role, `verify-full` and every file are the host's, never an argument. */
+const StandbyUpstreamSchema = z
+  .strictObject({
+    host: z
+      .string()
+      .regex(/^[A-Za-z0-9]([A-Za-z0-9.:-]{0,251}[A-Za-z0-9])?$/)
+      .meta({ description: 'A name or address in the server certificate of the primary.' }),
+    port: z.int().min(1).max(65535),
+    certificateAuthorities: z
+      .array(
+        z
+          .string()
+          .min(1)
+          .max(8192)
+          .regex(/^[A-Za-z0-9_-]+$/),
+      )
+      .min(1)
+      .max(8)
+      .meta({
+        description: 'DER certificates, base64url, that sign the certificate of the primary.',
+      }),
+  })
+  .meta({ id: 'NodeStandbyUpstream' })
+export type StandbyUpstream = z.infer<typeof StandbyUpstreamSchema>
+
+/** What a standby copied from the primary has to follow. */
+const StandbySourceSchema = z
+  .strictObject({
+    timeline: TimelineSchema,
+    ancestors: z
+      .array(z.strictObject({ timeline: TimelineSchema, lsn: LsnSchema }))
+      .max(1024)
+      .meta({ description: 'The timelines before it and where each ended, oldest first.' }),
+    lsn: LsnSchema.meta({ description: 'A position the primary had already written.' }),
+  })
+  .meta({ id: 'NodeStandbySource' })
+
+/** A standby stops replaying, or does not start, when one of these is lower than on its primary. */
+const standbySettingsShape = {
+  maxConnections: CountSchema,
+  maxWorkerProcesses: CountSchema,
+  maxWalSenders: CountSchema,
+  maxPreparedTransactions: CountSchema,
+  maxLocksPerTransaction: CountSchema,
+}
+/** An address of a host as pg_hba.conf writes one: no zone, and IPv4 never in IPv6 form. */
+const HostAddressSchema = z.string().regex(/^(([0-9]{1,3}\.){3}[0-9]{1,3}|[0-9a-f:]{2,39})$/)
+const VersionNumSchema = z.int().min(160000).max(999999)
+const SettingNamesSchema = z.array(ParameterNameSchema).max(32)
+const LibraryNameSchema = z.string().regex(/^[A-Za-z0-9_$.+-]{1,128}$/)
+const PreloadLibrariesSchema = z
+  .array(LibraryNameSchema)
+  .max(64)
+  .meta({ description: 'shared_preload_libraries, each without its directory and suffix.' })
+const LibraryVersionSchema = z.string().regex(/^[0-9A-Za-z.+~-]{1,32}$/)
+const ArchitectureSchema = z
+  .string()
+  .regex(/^[a-z0-9_]{1,16}$/)
+  .meta({ description: 'Of the PostgreSQL server, for example amd64.' })
+/** Sort orders come from these; an index built under another version can miss rows. */
+const SortLibrariesSchema = z
+  .strictObject({
+    libc: LibraryVersionSchema.meta({
+      description: 'The version of the C library, without the package revision.',
+    }),
+    icu: LibraryVersionSchema.nullable().meta({
+      description: 'The version of the ICU library PostgreSQL uses; null: built without it.',
+    }),
+  })
+  .meta({ id: 'NodeSortLibraries' })
+
+const StandbySourceCheckArgs = z
+  .strictObject({
+    cluster: ClusterRefSchema,
+    standbyAddress: HostAddressSchema.nullable().meta({
+      description:
+        'The address the standby connects from, as standby.check reported it; null: it reported none.',
+    }),
+  })
+  .meta({ id: 'NodeCapStandbySourceCheckArgs' })
+export const StandbySourceCheckResultSchema = z
+  .strictObject({
+    readAt: TimestampSchema,
+    epoch: RecordedEpochSchema,
+    versionNum: VersionNumSchema,
+    architecture: ArchitectureSchema,
+    role: z.enum(['primary', 'standby']),
+    timeline: TimelineSchema,
+    timelineSettled: z
+      .boolean()
+      .meta({ description: 'false: the last promotion of the server is not finished.' }),
+    tablespaces: CountSchema.meta({ description: 'Without the two built-in ones.' }),
+    // What ALTER SYSTEM set comes along with the copy and beats the files of the standby.
+    refusedAutomaticSettings: SettingNamesSchema.meta({
+      description: 'In postgresql.auto.conf, and a standby must not have them.',
+    }),
+    automaticSettings: z
+      .array(ParameterNameSchema)
+      .max(512)
+      .meta({ description: 'Every other name in postgresql.auto.conf.' }),
+    automaticValues: z
+      .strictObject({
+        maxConnections: CountSchema.nullable(),
+        maxWorkerProcesses: CountSchema.nullable(),
+        maxWalSenders: CountSchema.nullable(),
+        maxPreparedTransactions: CountSchema.nullable(),
+        maxLocksPerTransaction: CountSchema.nullable(),
+      })
+      .meta({ description: 'The settings a standby needs, where postgresql.auto.conf has them.' }),
+    settings: z.strictObject({
+      ...standbySettingsShape,
+      walLevel: untrustedText(16, 'wal_level'),
+      maxReplicationSlots: CountSchema,
+      maxSlotWalKeepBytes: BytesSchema.nullable().meta({ description: 'null: no limit.' }),
+      maxWalSizeBytes: BytesSchema,
+    }),
+    walSendersInUse: CountSchema,
+    replicationSlotsInUse: CountSchema,
+    baseBackupsRunning: CountSchema,
+    clusterBytes: BytesSchema.meta({ description: 'All databases together, without WAL.' }),
+    walBytes: BytesSchema.meta({ description: 'The size of pg_wal now.' }),
+    walAvailableBytes: BytesSchema.meta({ description: 'Free where the WAL lies.' }),
+    walBytesPerSecond: BytesSchema.nullable().meta({
+      description:
+        'What the primary wrote on average since its WAL statistics were reset, at least an hour ago; null: not known.',
+    }),
+    access: z.enum(['allowed', 'refused', 'uncertain']).nullable().meta({
+      description:
+        'What pg_hba.conf answers to a replication connection of exponetdb_replica from standbyAddress over TLS. allowed: with scram-sha-256. null: without an address.',
+    }),
+    replicaRole: z.enum(['absent', 'fits', 'has_other_rights']).meta({
+      description: 'The role exponetdb_replica: it may log in and replicate, and nothing else.',
+    }),
+    extensions: z
+      .array(z.strictObject({ name: ExtensionNameSchema, version: ExtensionVersionSchema }))
+      .max(1024)
+      .meta({
+        description:
+          'Installed in any database, with the version the host offers. Read from the system catalogs only.',
+      }),
+    preloadLibraries: PreloadLibrariesSchema.meta({
+      description:
+        'shared_preload_libraries as the server runs with it, each without its directory and suffix.',
+    }),
+    automaticPreloadLibraries: PreloadLibrariesSchema.nullable().meta({
+      description:
+        'The same setting in postgresql.auto.conf, which the copy brings along; null: not set there.',
+    }),
+    sortLibraries: SortLibrariesSchema,
+  })
+  .meta({ id: 'NodeCapStandbySourceCheckResult' })
+export type StandbySourceCheckResult = z.infer<typeof StandbySourceCheckResultSchema>
+
+const StandbyCheckArgs = z
+  .strictObject({ cluster: ClusterRefSchema, upstream: StandbyUpstreamSchema })
+  .meta({ id: 'NodeCapStandbyCheckArgs' })
+export const StandbyCheckResultSchema = z
+  .strictObject({
+    readAt: TimestampSchema,
+    epoch: RecordedEpochSchema,
+    versionNum: VersionNumSchema,
+    architecture: ArchitectureSchema,
+    lastStep: z.enum(['none', 'standby', 'fenced', 'promoted']).meta({
+      description:
+        'The part the server had in the last epoch this host recorded. standby: also one that a version upgrade is building, because it takes no write before its promotion. promoted: also when nobody knows how a promotion ended.',
+    }),
+    recordedTimeline: TimelineSchema.nullable().meta({
+      description: 'The timeline the server belonged to in that epoch.',
+    }),
+    place: z
+      .enum(['empty', 'standby', 'may_be_primary', 'other_cluster', 'other_files'])
+      .meta({ description: 'What the data directory of the instance holds.' }),
+    running: z.boolean(),
+    exchange: z.enum(['possible', 'mount_point', 'not_supported']).meta({
+      description: 'Whether the data directory can be exchanged for another in one step.',
+    }),
+    connectionFileRead: z.boolean().meta({
+      description: "The server's configuration includes ExponetDB's connection file.",
+    }),
+    refusedSettings: SettingNamesSchema.meta({
+      description:
+        "In the server's own files, without its postgresql.auto.conf, and a standby must not have them.",
+    }),
+    settings: z.strictObject(standbySettingsShape).meta({
+      description:
+        "As the server's own files set them, without its postgresql.auto.conf: a copy replaces that.",
+    }),
+    availableBytes: BytesSchema.meta({ description: 'Free beside the data directory.' }),
+    unfinishedCopies: z.strictObject({ count: CountSchema, bytes: BytesSchema }).meta({
+      description:
+        'What the next standby.copy.start removes before it copies: copies that never took their place.',
+    }),
+    replacedEpochs: z
+      .array(z.int().min(1).max(Number.MAX_SAFE_INTEGER))
+      .max(64)
+      .meta({ description: 'Replaced data directories that are still there, by epoch.' }),
+    extensions: z
+      .array(z.strictObject({ name: ExtensionNameSchema, version: ExtensionVersionSchema }))
+      .max(1024)
+      .meta({ description: 'What the host offers.' }),
+    preloadLibraries: PreloadLibrariesSchema,
+    installedLibraries: z.array(LibraryNameSchema).max(2048).meta({
+      description: 'What the server could load, each without its directory and suffix.',
+    }),
+    sortLibraries: SortLibrariesSchema,
+    upstream: z.strictObject({
+      reached: z.enum(['yes', 'no_answer', 'no_tls', 'certificate_refused']).meta({
+        description: 'A TLS connection to the primary without a login.',
+      }),
+      fromAddress: HostAddressSchema.nullable().meta({
+        description:
+          'The address of this host on that connection; null when pg_hba.conf cannot name it.',
+      }),
+    }),
+  })
+  .meta({ id: 'NodeCapStandbyCheckResult' })
+export type StandbyCheckResult = z.infer<typeof StandbyCheckResultSchema>
+
+const StandbySourceOpenArgs = z
+  .strictObject({
+    cluster: ClusterRefSchema,
+    epoch: EpochSchema,
+    slot: StandbySlotSchema,
+    verifier: SealedValueSchema.meta({
+      description: 'The SCRAM verifier of exponetdb_replica, never its password.',
+    }),
+  })
+  .meta({ id: 'NodeCapStandbySourceOpenArgs' })
+const StandbySourceOpenResult = z
+  .strictObject({ slot: StandbySlotSchema, source: StandbySourceSchema })
+  .meta({ id: 'NodeCapStandbySourceOpenResult' })
+
+const StandbySourceCloseArgs = z
+  .strictObject({
+    cluster: ClusterRefSchema,
+    epoch: EpochSchema,
+    slot: StandbySlotSchema,
+    lockRole: z.boolean().meta({ description: 'No standby is left: the role may not log in.' }),
+  })
+  .meta({ id: 'NodeCapStandbySourceCloseArgs' })
+const StandbySourceCloseResult = z
+  .strictObject({
+    slotDropped: z.boolean().meta({ description: 'false: it was not there.' }),
+    roleLocked: z.boolean(),
+  })
+  .meta({ id: 'NodeCapStandbySourceCloseResult' })
+
+const StandbyCopyStartArgs = z
+  .strictObject({
+    cluster: ClusterRefSchema,
+    epoch: EpochSchema,
+    runId: RunIdSchema,
+    slot: StandbySlotSchema,
+    upstream: StandbyUpstreamSchema,
+    password: SealedValueSchema.meta({ description: 'Of exponetdb_replica.' }),
+    maxBytesPerSecond: z.int().min(10_000_000).max(200_000_000),
+    reserveBytes: BytesSchema.meta({
+      description: 'The run ends before less than this is free beside the data directory.',
+    }),
+  })
+  .meta({ id: 'NodeCapStandbyCopyStartArgs' })
+
+const StandbyCopyStatusResult = z
+  .strictObject({
+    runId: RunIdSchema,
+    startJobId: runStatusShape.startJobId,
+    startArgsHash: runStatusShape.startArgsHash,
+    state: runStatusShape.state,
+    startedAt: runStatusShape.startedAt,
+    finishedAt: runStatusShape.finishedAt,
+    exitCode: runStatusShape.exitCode,
+    writtenBytes: BytesSchema.nullable(),
+    availableBytes: BytesSchema.nullable(),
+    endedBy: z.enum(['engine', 'reserve', 'time_limit', 'canceled']).nullable().meta({
+      description: 'Why a run did not succeed. null: it did, it still runs, or nobody can tell.',
+    }),
+    excerpt: runStatusShape.excerpt,
+  })
+  .meta({ id: 'NodeCapStandbyCopyStatusResult' })
+
+const StandbyStepArgs = (id: string) =>
+  z.strictObject({ cluster: ClusterRefSchema, epoch: EpochSchema }).meta({ id })
+
+const StandbyCopyDiscardResult = z
+  .strictObject({
+    removed: z.boolean().meta({ description: 'false: there was no copy.' }),
+    wasRunning: z.boolean(),
+  })
+  .meta({ id: 'NodeCapStandbyCopyDiscardResult' })
+
+const StandbyPlaceArgs = z
+  .strictObject({
+    cluster: ClusterRefSchema,
+    epoch: EpochSchema,
+    slot: StandbySlotSchema,
+    upstream: StandbyUpstreamSchema,
+    source: StandbySourceSchema,
+    password: SealedValueSchema.nullable().meta({
+      description:
+        'Replaces the one the copy brought, when the primary got a new verifier since; null: keep it.',
+    }),
+  })
+  .meta({ id: 'NodeCapStandbyPlaceArgs' })
+const StandbyPlaceResult = z
+  .strictObject({
+    timeline: TimelineSchema,
+    replayedLsn: LsnSchema,
+    replacedKept: z.boolean().meta({
+      description: 'The data directory that was there lies beside it (standby.discard removes it).',
+    }),
+  })
+  .meta({ id: 'NodeCapStandbyPlaceResult' })
+
+const StandbyStopResult = z
+  .strictObject({ wasRunning: z.boolean() })
+  .meta({ id: 'NodeCapStandbyStopResult' })
+
+const StandbyDiscardArgs = z
+  .strictObject({
+    cluster: ClusterRefSchema,
+    epoch: EpochSchema,
+    replacedEpoch: z.int().min(1).max(Number.MAX_SAFE_INTEGER),
+    primary: z
+      .strictObject({ timeline: TimelineSchema, lsn: LsnSchema })
+      .meta({ description: 'Read from the primary after the standby took its place.' }),
+  })
+  .meta({ id: 'NodeCapStandbyDiscardArgs' })
+const StandbyDiscardResult = z
+  .strictObject({ removed: z.boolean().meta({ description: 'false: it was not there.' }) })
+  .meta({ id: 'NodeCapStandbyDiscardResult' })
+const StandbyEraseResult = z
+  .strictObject({
+    removed: z.boolean().meta({ description: 'false: nothing was there.' }),
+    remaining: CountSchema.meta({
+      description:
+        'Directories with data of the cluster that are still there. The server stays a holder of the data until this is 0.',
+    }),
+  })
+  .meta({ id: 'NodeCapStandbyEraseResult' })
+
 // ----- the catalog -----
 
 export const CAPABILITY_KINDS = ['read', 'plan', 'apply'] as const
@@ -2390,6 +2748,110 @@ export const NODE_CAPABILITIES = {
     AgentUpdateConfirmArgs,
     AgentUpdateConfirmResult,
     { reconcile: 'idempotent', effectStep: 'confirm', settleSeconds: 240 },
+  ),
+  // Building, stopping and erasing a standby (ADR-0043 §7): on the primary `standby.source.*`,
+  // the others on the host of the standby. A copy is ended with run.cancel@1.
+  'standby.source.check@1': capability(
+    'standby.source.check',
+    'read',
+    'agent_and_helper',
+    StandbySourceCheckArgs,
+    StandbySourceCheckResultSchema,
+  ),
+  'standby.source.open@1': capability(
+    'standby.source.open',
+    'apply',
+    'agent_and_helper',
+    StandbySourceOpenArgs,
+    StandbySourceOpenResult,
+    {
+      reconcile: 'idempotent',
+      effectStep: 'open',
+      sealedFields: [{ path: 'verifier', field: 'verifier' }],
+    },
+  ),
+  'standby.source.close@1': capability(
+    'standby.source.close',
+    'apply',
+    'agent_and_helper',
+    StandbySourceCloseArgs,
+    StandbySourceCloseResult,
+    { reconcile: 'idempotent', effectStep: 'close' },
+  ),
+  'standby.check@1': capability(
+    'standby.check',
+    'read',
+    'helper',
+    StandbyCheckArgs,
+    StandbyCheckResultSchema,
+  ),
+  'standby.copy.start@1': capability(
+    'standby.copy.start',
+    'apply',
+    'helper',
+    StandbyCopyStartArgs,
+    StartedRunResult,
+    {
+      reconcile: 'observable',
+      effectStep: 'start_run',
+      sealedFields: [{ path: 'password', field: 'password' }],
+      runSeconds: 120,
+    },
+  ),
+  'standby.copy.status@1': capability(
+    'standby.copy.status',
+    'read',
+    'helper',
+    z
+      .strictObject({ cluster: ClusterRefSchema, epoch: EpochSchema, runId: RunIdSchema })
+      .meta({ id: 'NodeCapStandbyCopyStatusArgs' }),
+    StandbyCopyStatusResult,
+  ),
+  'standby.copy.discard@1': capability(
+    'standby.copy.discard',
+    'apply',
+    'helper',
+    StandbyStepArgs('NodeCapStandbyCopyDiscardArgs'),
+    StandbyCopyDiscardResult,
+    { reconcile: 'idempotent', effectStep: 'discard', runSeconds: 720, settleSeconds: 635 },
+  ),
+  'standby.place@1': capability(
+    'standby.place',
+    'apply',
+    'helper',
+    StandbyPlaceArgs,
+    StandbyPlaceResult,
+    {
+      reconcile: 'idempotent',
+      effectStep: 'place',
+      sealedFields: [{ path: 'password', field: 'password' }],
+      runSeconds: 720,
+      settleSeconds: 635,
+    },
+  ),
+  'standby.discard@1': capability(
+    'standby.discard',
+    'apply',
+    'helper',
+    StandbyDiscardArgs,
+    StandbyDiscardResult,
+    { reconcile: 'idempotent', effectStep: 'discard', runSeconds: 720, settleSeconds: 635 },
+  ),
+  'standby.stop@1': capability(
+    'standby.stop',
+    'apply',
+    'helper',
+    StandbyStepArgs('NodeCapStandbyStopArgs'),
+    StandbyStopResult,
+    { reconcile: 'idempotent', effectStep: 'stop', runSeconds: 720, settleSeconds: 635 },
+  ),
+  'standby.erase@1': capability(
+    'standby.erase',
+    'apply',
+    'helper',
+    StandbyStepArgs('NodeCapStandbyEraseArgs'),
+    StandbyEraseResult,
+    { reconcile: 'idempotent', effectStep: 'erase', runSeconds: 720, settleSeconds: 635 },
   ),
 } as const satisfies Record<string, NodeCapabilityDefinition>
 

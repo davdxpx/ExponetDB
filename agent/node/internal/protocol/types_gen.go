@@ -1572,6 +1572,370 @@ type CapServiceStatusResultUnit struct {
 	Unit string `json:"unit"`
 }
 
+// CapStandbyCheckArgs is part of an exponetdb.node/v1 message.
+type CapStandbyCheckArgs struct {
+	Cluster  ClusterRef      `json:"cluster"`
+	Upstream StandbyUpstream `json:"upstream"`
+}
+
+// CapStandbyCheckResult is part of an exponetdb.node/v1 message.
+type CapStandbyCheckResult struct {
+	// Of the PostgreSQL server, for example amd64.
+	Architecture string `json:"architecture"`
+	// Free beside the data directory.
+	AvailableBytes int64 `json:"availableBytes"`
+	// The server's configuration includes ExponetDB's connection file.
+	ConnectionFileRead bool `json:"connectionFileRead"`
+	// The highest epoch this host acted on for the cluster; null: none.
+	Epoch *int64 `json:"epoch"`
+	// Whether the data directory can be exchanged for another in one step. One
+	// of: "possible", "mount_point", "not_supported".
+	Exchange string `json:"exchange"`
+	// What the host offers.
+	Extensions []CapStandbyCheckResultExtension `json:"extensions"`
+	// What the server could load, each without its directory and suffix.
+	InstalledLibraries []string `json:"installedLibraries"`
+	// The part the server had in the last epoch this host recorded. standby: also
+	// one that a version upgrade is building, because it takes no write before
+	// its promotion. promoted: also when nobody knows how a promotion ended. One
+	// of: "none", "standby", "fenced", "promoted".
+	LastStep string `json:"lastStep"`
+	// What the data directory of the instance holds. One of: "empty", "standby",
+	// "may_be_primary", "other_cluster", "other_files".
+	Place string `json:"place"`
+	// shared_preload_libraries, each without its directory and suffix.
+	PreloadLibraries []string `json:"preloadLibraries"`
+	// RFC 3339, UTC (Z).
+	ReadAt string `json:"readAt"`
+	// The timeline the server belonged to in that epoch.
+	RecordedTimeline *int64 `json:"recordedTimeline"`
+	// In the server's own files, without its postgresql.auto.conf, and a standby
+	// must not have them.
+	RefusedSettings []string `json:"refusedSettings"`
+	// Replaced data directories that are still there, by epoch.
+	ReplacedEpochs []int64 `json:"replacedEpochs"`
+	Running        bool    `json:"running"`
+	// As the server's own files set them, without its postgresql.auto.conf: a
+	// copy replaces that.
+	Settings      CapStandbyCheckResultSettings `json:"settings"`
+	SortLibraries SortLibraries                 `json:"sortLibraries"`
+	// What the next standby.copy.start removes before it copies: copies that
+	// never took their place.
+	UnfinishedCopies CapStandbyCheckResultUnfinishedCopies `json:"unfinishedCopies"`
+	Upstream         CapStandbyCheckResultUpstream         `json:"upstream"`
+	VersionNum       int64                                 `json:"versionNum"`
+}
+
+// CapStandbyCheckResultExtension is part of an exponetdb.node/v1 message.
+type CapStandbyCheckResultExtension struct {
+	// Pattern: ^[a-z_][a-z0-9_-]{0,62}$
+	Name string `json:"name"`
+	// Pattern: ^[0-9A-Za-z][0-9A-Za-z._-]{0,31}$
+	Version string `json:"version"`
+}
+
+// CapStandbyCheckResultSettings is part of an exponetdb.node/v1 message. As
+// the server's own files set them, without its postgresql.auto.conf: a copy
+// replaces that.
+type CapStandbyCheckResultSettings struct {
+	MaxConnections          int64 `json:"maxConnections"`
+	MaxLocksPerTransaction  int64 `json:"maxLocksPerTransaction"`
+	MaxPreparedTransactions int64 `json:"maxPreparedTransactions"`
+	MaxWALSenders           int64 `json:"maxWalSenders"`
+	MaxWorkerProcesses      int64 `json:"maxWorkerProcesses"`
+}
+
+// CapStandbyCheckResultUnfinishedCopies is part of an exponetdb.node/v1
+// message. What the next standby.copy.start removes before it copies: copies
+// that never took their place.
+type CapStandbyCheckResultUnfinishedCopies struct {
+	Bytes int64 `json:"bytes"`
+	Count int64 `json:"count"`
+}
+
+// CapStandbyCheckResultUpstream is part of an exponetdb.node/v1 message.
+type CapStandbyCheckResultUpstream struct {
+	// The address of this host on that connection; null when pg_hba.conf cannot
+	// name it.
+	FromAddress *string `json:"fromAddress"`
+	// A TLS connection to the primary without a login. One of: "yes",
+	// "no_answer", "no_tls", "certificate_refused".
+	Reached string `json:"reached"`
+}
+
+// CapStandbyCopyDiscardArgs is part of an exponetdb.node/v1 message.
+type CapStandbyCopyDiscardArgs struct {
+	Cluster ClusterRef `json:"cluster"`
+	// The epoch of the operation; a host refuses a step of an earlier one.
+	Epoch int64 `json:"epoch"`
+}
+
+// CapStandbyCopyDiscardResult is part of an exponetdb.node/v1 message.
+type CapStandbyCopyDiscardResult struct {
+	// false: there was no copy.
+	Removed    bool `json:"removed"`
+	WasRunning bool `json:"wasRunning"`
+}
+
+// CapStandbyCopyStartArgs is part of an exponetdb.node/v1 message.
+type CapStandbyCopyStartArgs struct {
+	Cluster ClusterRef `json:"cluster"`
+	// The epoch of the operation; a host refuses a step of an earlier one.
+	Epoch             int64 `json:"epoch"`
+	MaxBytesPerSecond int64 `json:"maxBytesPerSecond"`
+	// Of exponetdb_replica.
+	Password SealedValue `json:"password"`
+	// The run ends before less than this is free beside the data directory.
+	ReserveBytes int64 `json:"reserveBytes"`
+	// Pattern: ^run_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+	RunID string `json:"runId"`
+	// Names the epoch and is never used again.
+	Slot     string          `json:"slot"`
+	Upstream StandbyUpstream `json:"upstream"`
+}
+
+// CapStandbyCopyStatusArgs is part of an exponetdb.node/v1 message.
+type CapStandbyCopyStatusArgs struct {
+	Cluster ClusterRef `json:"cluster"`
+	// The epoch of the operation; a host refuses a step of an earlier one.
+	Epoch int64 `json:"epoch"`
+	// Pattern: ^run_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+	RunID string `json:"runId"`
+}
+
+// CapStandbyCopyStatusResult is part of an exponetdb.node/v1 message.
+type CapStandbyCopyStatusResult struct {
+	AvailableBytes *int64 `json:"availableBytes"`
+	// Why a run did not succeed. null: it did, it still runs, or nobody can tell.
+	// One of: "engine", "reserve", "time_limit", "canceled".
+	EndedBy *string `json:"endedBy"`
+	// The engine output, redacted on the host, last lines only.
+	Excerpt  string `json:"excerpt"`
+	ExitCode *int64 `json:"exitCode"`
+	// RFC 3339, UTC (Z).
+	FinishedAt *string `json:"finishedAt"`
+	// Pattern: ^run_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+	RunID string `json:"runId"`
+	// Pattern: ^sha256:[0-9a-f]{64}$
+	StartArgsHash *string `json:"startArgsHash"`
+	// Pattern: ^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+	StartJobID *string `json:"startJobId"`
+	// RFC 3339, UTC (Z).
+	StartedAt *string `json:"startedAt"`
+	// One of: "starting", "running", "succeeded", "failed", "canceled", "lost",
+	// "not_found".
+	State        string `json:"state"`
+	WrittenBytes *int64 `json:"writtenBytes"`
+}
+
+// CapStandbyDiscardArgs is part of an exponetdb.node/v1 message.
+type CapStandbyDiscardArgs struct {
+	Cluster ClusterRef `json:"cluster"`
+	// The epoch of the operation; a host refuses a step of an earlier one.
+	Epoch int64 `json:"epoch"`
+	// Read from the primary after the standby took its place.
+	Primary       CapStandbyDiscardArgsPrimary `json:"primary"`
+	ReplacedEpoch int64                        `json:"replacedEpoch"`
+}
+
+// CapStandbyDiscardArgsPrimary is part of an exponetdb.node/v1 message. Read
+// from the primary after the standby took its place.
+type CapStandbyDiscardArgsPrimary struct {
+	// Pattern: ^[0-9A-F]{1,8}\/[0-9A-F]{1,8}$
+	Lsn      string `json:"lsn"`
+	Timeline int64  `json:"timeline"`
+}
+
+// CapStandbyDiscardResult is part of an exponetdb.node/v1 message.
+type CapStandbyDiscardResult struct {
+	// false: it was not there.
+	Removed bool `json:"removed"`
+}
+
+// CapStandbyEraseArgs is part of an exponetdb.node/v1 message.
+type CapStandbyEraseArgs struct {
+	Cluster ClusterRef `json:"cluster"`
+	// The epoch of the operation; a host refuses a step of an earlier one.
+	Epoch int64 `json:"epoch"`
+}
+
+// CapStandbyEraseResult is part of an exponetdb.node/v1 message.
+type CapStandbyEraseResult struct {
+	// Directories with data of the cluster that are still there. The server stays
+	// a holder of the data until this is 0.
+	Remaining int64 `json:"remaining"`
+	// false: nothing was there.
+	Removed bool `json:"removed"`
+}
+
+// CapStandbyPlaceArgs is part of an exponetdb.node/v1 message.
+type CapStandbyPlaceArgs struct {
+	Cluster ClusterRef `json:"cluster"`
+	// The epoch of the operation; a host refuses a step of an earlier one.
+	Epoch int64 `json:"epoch"`
+	// Replaces the one the copy brought, when the primary got a new verifier
+	// since; null: keep it.
+	Password *SealedValue `json:"password"`
+	// Names the epoch and is never used again.
+	Slot     string          `json:"slot"`
+	Source   StandbySource   `json:"source"`
+	Upstream StandbyUpstream `json:"upstream"`
+}
+
+// CapStandbyPlaceResult is part of an exponetdb.node/v1 message.
+type CapStandbyPlaceResult struct {
+	// The data directory that was there lies beside it (standby.discard removes
+	// it).
+	ReplacedKept bool `json:"replacedKept"`
+	// Pattern: ^[0-9A-F]{1,8}\/[0-9A-F]{1,8}$
+	ReplayedLsn string `json:"replayedLsn"`
+	Timeline    int64  `json:"timeline"`
+}
+
+// CapStandbySourceCheckArgs is part of an exponetdb.node/v1 message.
+type CapStandbySourceCheckArgs struct {
+	Cluster ClusterRef `json:"cluster"`
+	// The address the standby connects from, as standby.check reported it; null:
+	// it reported none.
+	StandbyAddress *string `json:"standbyAddress"`
+}
+
+// CapStandbySourceCheckResult is part of an exponetdb.node/v1 message.
+type CapStandbySourceCheckResult struct {
+	// What pg_hba.conf answers to a replication connection of exponetdb_replica
+	// from standbyAddress over TLS. allowed: with scram-sha-256. null: without an
+	// address. One of: "allowed", "refused", "uncertain".
+	Access *string `json:"access"`
+	// Of the PostgreSQL server, for example amd64.
+	Architecture string `json:"architecture"`
+	// The same setting in postgresql.auto.conf, which the copy brings along;
+	// null: not set there.
+	AutomaticPreloadLibraries []string `json:"automaticPreloadLibraries"`
+	// Every other name in postgresql.auto.conf.
+	AutomaticSettings []string `json:"automaticSettings"`
+	// The settings a standby needs, where postgresql.auto.conf has them.
+	AutomaticValues    CapStandbySourceCheckResultAutomaticValues `json:"automaticValues"`
+	BaseBackupsRunning int64                                      `json:"baseBackupsRunning"`
+	// All databases together, without WAL.
+	ClusterBytes int64 `json:"clusterBytes"`
+	// The highest epoch this host acted on for the cluster; null: none.
+	Epoch *int64 `json:"epoch"`
+	// Installed in any database, with the version the host offers. Read from the
+	// system catalogs only.
+	Extensions []CapStandbySourceCheckResultExtension `json:"extensions"`
+	// shared_preload_libraries as the server runs with it, each without its
+	// directory and suffix.
+	PreloadLibraries []string `json:"preloadLibraries"`
+	// RFC 3339, UTC (Z).
+	ReadAt string `json:"readAt"`
+	// In postgresql.auto.conf, and a standby must not have them.
+	RefusedAutomaticSettings []string `json:"refusedAutomaticSettings"`
+	// The role exponetdb_replica: it may log in and replicate, and nothing else.
+	// One of: "absent", "fits", "has_other_rights".
+	ReplicaRole           string `json:"replicaRole"`
+	ReplicationSlotsInUse int64  `json:"replicationSlotsInUse"`
+	// One of: "primary", "standby".
+	Role          string                              `json:"role"`
+	Settings      CapStandbySourceCheckResultSettings `json:"settings"`
+	SortLibraries SortLibraries                       `json:"sortLibraries"`
+	// Without the two built-in ones.
+	Tablespaces int64 `json:"tablespaces"`
+	Timeline    int64 `json:"timeline"`
+	// false: the last promotion of the server is not finished.
+	TimelineSettled bool  `json:"timelineSettled"`
+	VersionNum      int64 `json:"versionNum"`
+	// Free where the WAL lies.
+	WALAvailableBytes int64 `json:"walAvailableBytes"`
+	// The size of pg_wal now.
+	WALBytes int64 `json:"walBytes"`
+	// What the primary wrote on average since its WAL statistics were reset, at
+	// least an hour ago; null: not known.
+	WALBytesPerSecond *int64 `json:"walBytesPerSecond"`
+	WALSendersInUse   int64  `json:"walSendersInUse"`
+}
+
+// CapStandbySourceCheckResultAutomaticValues is part of an exponetdb.node/v1
+// message. The settings a standby needs, where postgresql.auto.conf has them.
+type CapStandbySourceCheckResultAutomaticValues struct {
+	MaxConnections          *int64 `json:"maxConnections"`
+	MaxLocksPerTransaction  *int64 `json:"maxLocksPerTransaction"`
+	MaxPreparedTransactions *int64 `json:"maxPreparedTransactions"`
+	MaxWALSenders           *int64 `json:"maxWalSenders"`
+	MaxWorkerProcesses      *int64 `json:"maxWorkerProcesses"`
+}
+
+// CapStandbySourceCheckResultExtension is part of an exponetdb.node/v1
+// message.
+type CapStandbySourceCheckResultExtension struct {
+	// Pattern: ^[a-z_][a-z0-9_-]{0,62}$
+	Name string `json:"name"`
+	// Pattern: ^[0-9A-Za-z][0-9A-Za-z._-]{0,31}$
+	Version string `json:"version"`
+}
+
+// CapStandbySourceCheckResultSettings is part of an exponetdb.node/v1 message.
+type CapStandbySourceCheckResultSettings struct {
+	MaxConnections          int64 `json:"maxConnections"`
+	MaxLocksPerTransaction  int64 `json:"maxLocksPerTransaction"`
+	MaxPreparedTransactions int64 `json:"maxPreparedTransactions"`
+	MaxReplicationSlots     int64 `json:"maxReplicationSlots"`
+	// null: no limit.
+	MaxSlotWALKeepBytes *int64 `json:"maxSlotWalKeepBytes"`
+	MaxWALSenders       int64  `json:"maxWalSenders"`
+	MaxWALSizeBytes     int64  `json:"maxWalSizeBytes"`
+	MaxWorkerProcesses  int64  `json:"maxWorkerProcesses"`
+	// wal_level
+	WALLevel string `json:"walLevel"`
+}
+
+// CapStandbySourceCloseArgs is part of an exponetdb.node/v1 message.
+type CapStandbySourceCloseArgs struct {
+	Cluster ClusterRef `json:"cluster"`
+	// The epoch of the operation; a host refuses a step of an earlier one.
+	Epoch int64 `json:"epoch"`
+	// No standby is left: the role may not log in.
+	LockRole bool `json:"lockRole"`
+	// Names the epoch and is never used again.
+	Slot string `json:"slot"`
+}
+
+// CapStandbySourceCloseResult is part of an exponetdb.node/v1 message.
+type CapStandbySourceCloseResult struct {
+	RoleLocked bool `json:"roleLocked"`
+	// false: it was not there.
+	SlotDropped bool `json:"slotDropped"`
+}
+
+// CapStandbySourceOpenArgs is part of an exponetdb.node/v1 message.
+type CapStandbySourceOpenArgs struct {
+	Cluster ClusterRef `json:"cluster"`
+	// The epoch of the operation; a host refuses a step of an earlier one.
+	Epoch int64 `json:"epoch"`
+	// Names the epoch and is never used again.
+	Slot string `json:"slot"`
+	// The SCRAM verifier of exponetdb_replica, never its password.
+	Verifier SealedValue `json:"verifier"`
+}
+
+// CapStandbySourceOpenResult is part of an exponetdb.node/v1 message.
+type CapStandbySourceOpenResult struct {
+	// Names the epoch and is never used again.
+	Slot   string        `json:"slot"`
+	Source StandbySource `json:"source"`
+}
+
+// CapStandbyStopArgs is part of an exponetdb.node/v1 message.
+type CapStandbyStopArgs struct {
+	Cluster ClusterRef `json:"cluster"`
+	// The epoch of the operation; a host refuses a step of an earlier one.
+	Epoch int64 `json:"epoch"`
+}
+
+// CapStandbyStopResult is part of an exponetdb.node/v1 message.
+type CapStandbyStopResult struct {
+	WasRunning bool `json:"wasRunning"`
+}
+
 // CapSystemHealthArgs is part of an exponetdb.node/v1 message.
 type CapSystemHealthArgs struct {
 }
@@ -2283,6 +2647,39 @@ type ShownFileError struct {
 	Sourceline *int64  `json:"sourceline"`
 }
 
+// SortLibraries is part of an exponetdb.node/v1 message.
+type SortLibraries struct {
+	// The version of the ICU library PostgreSQL uses; null: built without it.
+	Icu *string `json:"icu"`
+	// The version of the C library, without the package revision.
+	Libc string `json:"libc"`
+}
+
+// StandbySource is part of an exponetdb.node/v1 message.
+type StandbySource struct {
+	// The timelines before it and where each ended, oldest first.
+	Ancestors []StandbySourceAncestor `json:"ancestors"`
+	// A position the primary had already written.
+	Lsn      string `json:"lsn"`
+	Timeline int64  `json:"timeline"`
+}
+
+// StandbySourceAncestor is part of an exponetdb.node/v1 message.
+type StandbySourceAncestor struct {
+	// Pattern: ^[0-9A-F]{1,8}\/[0-9A-F]{1,8}$
+	Lsn      string `json:"lsn"`
+	Timeline int64  `json:"timeline"`
+}
+
+// StandbyUpstream is part of an exponetdb.node/v1 message.
+type StandbyUpstream struct {
+	// DER certificates, base64url, that sign the certificate of the primary.
+	CertificateAuthorities []string `json:"certificateAuthorities"`
+	// A name or address in the server certificate of the primary.
+	Host string `json:"host"`
+	Port int64  `json:"port"`
+}
+
 // NewMessage returns a new value of the message type with the given name, the
 // key used for fixtures and generated files.
 func NewMessage(name string) (any, bool) {
@@ -2381,6 +2778,17 @@ var CapabilityKeys = []string{
 	"run.status@1",
 	"run.status@2",
 	"service.status@1",
+	"standby.check@1",
+	"standby.copy.discard@1",
+	"standby.copy.start@1",
+	"standby.copy.status@1",
+	"standby.discard@1",
+	"standby.erase@1",
+	"standby.place@1",
+	"standby.source.check@1",
+	"standby.source.close@1",
+	"standby.source.open@1",
+	"standby.stop@1",
 	"system.health@1",
 	"system.reboot_required@1",
 	"wal.archive_status@1",
@@ -2487,6 +2895,28 @@ func NewCapabilityArgs(key string) (any, bool) {
 		return &CapRunStatusArgs{}, true
 	case "service.status@1":
 		return &CapServiceStatusArgs{}, true
+	case "standby.check@1":
+		return &CapStandbyCheckArgs{}, true
+	case "standby.copy.discard@1":
+		return &CapStandbyCopyDiscardArgs{}, true
+	case "standby.copy.start@1":
+		return &CapStandbyCopyStartArgs{}, true
+	case "standby.copy.status@1":
+		return &CapStandbyCopyStatusArgs{}, true
+	case "standby.discard@1":
+		return &CapStandbyDiscardArgs{}, true
+	case "standby.erase@1":
+		return &CapStandbyEraseArgs{}, true
+	case "standby.place@1":
+		return &CapStandbyPlaceArgs{}, true
+	case "standby.source.check@1":
+		return &CapStandbySourceCheckArgs{}, true
+	case "standby.source.close@1":
+		return &CapStandbySourceCloseArgs{}, true
+	case "standby.source.open@1":
+		return &CapStandbySourceOpenArgs{}, true
+	case "standby.stop@1":
+		return &CapStandbyStopArgs{}, true
 	case "system.health@1":
 		return &CapSystemHealthArgs{}, true
 	case "system.reboot_required@1":
@@ -2599,6 +3029,28 @@ func NewCapabilityResult(key string) (any, bool) {
 		return &CapRunStatusResult2{}, true
 	case "service.status@1":
 		return &CapServiceStatusResult{}, true
+	case "standby.check@1":
+		return &CapStandbyCheckResult{}, true
+	case "standby.copy.discard@1":
+		return &CapStandbyCopyDiscardResult{}, true
+	case "standby.copy.start@1":
+		return &CapRunStartedResult{}, true
+	case "standby.copy.status@1":
+		return &CapStandbyCopyStatusResult{}, true
+	case "standby.discard@1":
+		return &CapStandbyDiscardResult{}, true
+	case "standby.erase@1":
+		return &CapStandbyEraseResult{}, true
+	case "standby.place@1":
+		return &CapStandbyPlaceResult{}, true
+	case "standby.source.check@1":
+		return &CapStandbySourceCheckResult{}, true
+	case "standby.source.close@1":
+		return &CapStandbySourceCloseResult{}, true
+	case "standby.source.open@1":
+		return &CapStandbySourceOpenResult{}, true
+	case "standby.stop@1":
+		return &CapStandbyStopResult{}, true
 	case "system.health@1":
 		return &CapSystemHealthResult{}, true
 	case "system.reboot_required@1":

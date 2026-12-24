@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { type Application, type Caller, operationView } from '@exponetdb/application'
 import { remediationOf } from '@exponetdb/contracts'
 import { type MigratedTestDatabase, migratedTestDatabase } from '@exponetdb/control-store/testing'
@@ -10,7 +11,14 @@ import {
   type OAuthClientId,
   systemClock,
 } from '@exponetdb/kernel'
-import { initPki, mapDrillNode, nodePolicySubject, planNodeOperation } from '@exponetdb/nodes'
+import {
+  argsHashOf,
+  initPki,
+  mapDrillNode,
+  nodePolicySubject,
+  planNodeOperation,
+  standbyPreCheck,
+} from '@exponetdb/nodes'
 import { createLogger, MetricsRegistry } from '@exponetdb/observability'
 import {
   claimNextOperation,
@@ -1107,6 +1115,152 @@ describe('what a server is in a pair (ADR-0043)', () => {
     expect(refused.body.details).toEqual({ reason: 'capability_unsupported' })
     expect(refused.body.remediation).toContain('install the current node agent')
     await node.stop()
+  })
+})
+
+describe('the pre-check of a standby (ADR-0043 §7)', () => {
+  const UPSTREAM = {
+    host: 'db-primary.internal',
+    port: 5432,
+    certificateAuthorities: ['MIIBfake'],
+  }
+  const answerOf = (capability: string) =>
+    JSON.parse(
+      readFileSync(
+        new URL(
+          `../../../tooling/fixtures/node-capabilities/${capability}.result.json`,
+          import.meta.url,
+        ),
+        'utf8',
+      ),
+    ) as JsonObject
+  const primaryOf = async (options: Parameters<typeof simulatedNode>[4] = {}) => {
+    const w = await registryWorld(db)
+    await placeTarget(db, w, 'prod')
+    return { w, node: await simulatedNode(db, keyring, w, respond, options) }
+  }
+  const emptyServer = async (options: Parameters<typeof simulatedNode>[4] = {}) => {
+    const w = await registryWorld(db)
+    return {
+      w,
+      node: await simulatedNode(db, keyring, w, respond, { holdsNoCluster: true, ...options }),
+    }
+  }
+  const preCheck = (
+    clusterId: string,
+    nodeId: string,
+    how: 'create' | 'rebuild' = 'create',
+    nowMs = Date.now(),
+  ) =>
+    standbyPreCheck(
+      storeOf(db, 'exdb_serve'),
+      { how, clusterId, nodeId, upstream: UPSTREAM, maxBytesPerSecond: 50_000_000 },
+      nowMs,
+    )
+  const refusal = (code: string, details?: JsonObject) => expect.objectContaining({ code, details })
+
+  it('is refused while the agent of one of the two servers cannot build a standby, as none can yet', async () => {
+    const unsupported = refusal('CAPABILITY_UNAVAILABLE', { reason: 'capability_unsupported' })
+    const today = await primaryOf()
+    const later = await primaryOf({ buildsStandby: true })
+    const second = await emptyServer()
+    const able = await emptyServer({ buildsStandby: true })
+    await expect(preCheck(today.w.clusterId, able.node.nodeId)).rejects.toEqual(unsupported)
+    await expect(preCheck(later.w.clusterId, second.node.nodeId)).rejects.toEqual(unsupported)
+    // Able alone is not enough: both have to have answered lately.
+    await expect(preCheck(later.w.clusterId, able.node.nodeId)).rejects.toEqual(
+      refusal('NODE_OBSERVATION_STALE', { capability: 'standby.check@1' }),
+    )
+  })
+
+  it('is no question a caller can ask with an address of their own', async () => {
+    const { w, node } = await primaryOf({ buildsStandby: true })
+    for (const capability of [
+      'standby.check@1',
+      'standby.source.check@1',
+      'standby.copy.status@1',
+    ]) {
+      const asked = await owner.browser.call('POST', `/api/v1/nodes/${node.nodeId}/inspections`, {
+        capability,
+        clusterId: w.clusterId,
+        args: {},
+      })
+      expect([asked.status, asked.body?.code], capability).toEqual([422, 'VALIDATION_FAILED'])
+    }
+  })
+
+  it('judges the last answers of both, for the address the standby connects from', async () => {
+    const { w, node } = await primaryOf({ buildsStandby: true })
+    const second = await emptyServer({ buildsStandby: true })
+    const operation = `(SELECT operation_id FROM operations.operations ORDER BY created_at DESC LIMIT 1)`
+    const say = (nodeId: string, capability: string, args: JsonObject, over: JsonObject = {}) =>
+      asReplica(
+        `INSERT INTO nodes.observations (job_id, node_id, cluster_id, capability, args_hash, operation_id, result, observed_at)
+         VALUES ($1, $2, $3, $4, $5, ${operation}, $6::jsonb, clock_timestamp())`,
+        [
+          newId('job', Date.now()),
+          nodeId,
+          w.clusterId,
+          capability,
+          argsHashOf(args),
+          JSON.stringify({ ...answerOf(capability), ...over }),
+        ],
+      )
+    const cluster = { localName: '17/main', systemIdentifier: w.systemIdentifier }
+    const from = (standbyAddress: string | null) => ({ cluster, standbyAddress })
+    // The standby's host tried another primary: that says nothing about this one.
+    await say(second.node.nodeId, 'standby.check@1', {
+      cluster,
+      upstream: { ...UPSTREAM, port: 5433 },
+    })
+    await expect(preCheck(w.clusterId, second.node.nodeId)).rejects.toEqual(
+      refusal('NODE_OBSERVATION_STALE', { capability: 'standby.check@1' }),
+    )
+    await say(second.node.nodeId, 'standby.check@1', { cluster, upstream: UPSTREAM })
+    // The primary judged another address: that says nothing about this standby.
+    await say(node.nodeId, 'standby.source.check@1', from('10.0.0.9'))
+    await expect(preCheck(w.clusterId, second.node.nodeId)).rejects.toEqual(
+      refusal('NODE_OBSERVATION_STALE', { capability: 'standby.source.check@1' }),
+    )
+    await say(node.nodeId, 'standby.source.check@1', from('10.0.0.3'), { access: 'refused' })
+    expect(await preCheck(w.clusterId, second.node.nodeId)).toMatchObject({
+      refusals: [{ server: 'primary', code: 'access_refused' }],
+      epochAbove: 3,
+    })
+
+    // A primary nobody reaches is said to be that, with everything else that is wrong.
+    await say(
+      second.node.nodeId,
+      'standby.check@1',
+      { cluster, upstream: UPSTREAM },
+      {
+        upstream: { reached: 'no_answer', fromAddress: null },
+      },
+    )
+    await say(node.nodeId, 'standby.source.check@1', from(null), { access: null, tablespaces: 1 })
+    expect((await preCheck(w.clusterId, second.node.nodeId)).refusals).toMatchObject([
+      { server: 'primary', code: 'tablespaces' },
+      { server: 'standby', code: 'upstream_no_answer' },
+    ])
+    await say(second.node.nodeId, 'standby.check@1', { cluster, upstream: UPSTREAM })
+
+    const reason = (value: string) => refusal('REGISTRY_CONFLICT', { reason: value })
+    await expect(preCheck(w.clusterId, node.nodeId)).rejects.toEqual(reason('member_is_primary'))
+    await expect(preCheck(w.clusterId, second.node.nodeId, 'rebuild')).rejects.toEqual(
+      reason('member_not_found'),
+    )
+    await asReplica(
+      `INSERT INTO registry.cluster_members (added_by_operation_id, cluster_id, server_id, added_at)
+       VALUES (${operation}, $1, $2, now())`,
+      [w.clusterId, second.w.serverId],
+    )
+    await expect(preCheck(w.clusterId, second.node.nodeId)).rejects.toEqual(
+      reason('cluster_has_member'),
+    )
+    // A member whose place is empty is built again: there is no other way out for it.
+    expect((await preCheck(w.clusterId, second.node.nodeId, 'rebuild')).refusals).toMatchObject([
+      { code: 'access_refused' },
+    ])
   })
 })
 

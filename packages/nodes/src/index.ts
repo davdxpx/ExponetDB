@@ -169,6 +169,15 @@ export {
 } from './runner.ts'
 export { generatedPassword, scramVerifier } from './scram.ts'
 export {
+  checkStandby,
+  mapStandby,
+  STANDBY_BUILD_RUNS,
+  type StandbyBuild,
+  type StandbyPreCheck,
+  type StandbyRefusal,
+  standbyPreCheck,
+} from './standby-check.ts'
+export {
   createEnrollmentToken,
   type NewToken,
   REVEAL_WINDOW_MS,

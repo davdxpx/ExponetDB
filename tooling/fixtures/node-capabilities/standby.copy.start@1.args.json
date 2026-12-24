@@ -1,0 +1,22 @@
+{
+  "cluster": {
+    "localName": "17/main",
+    "systemIdentifier": "7291234567890123456"
+  },
+  "epoch": 4,
+  "runId": "run_01M60000000000000000000002",
+  "slot": "exponetdb_standby_4",
+  "upstream": {
+    "host": "db-primary.internal",
+    "port": 5432,
+    "certificateAuthorities": ["MIIBfake"]
+  },
+  "password": {
+    "ns1": {
+      "enc": "N_2jVnvb1ijohmjDyNfpfR0SU7bU6m1EwVD3QfG_RDE",
+      "ct": "NCgIvHWPOLyERlcbVAHo-BoSo06UQH0qQwznzloi565Yy5sJQQak1k1vS9MqxP7iuBC3NtB11T79PoYgwgeU1qUgtTJf1hDhPAOa0ZYxw01CyTLcIf5Q6oE5lT18Wwxv-RWbdn2f3TYgerAcuyW2t-tdcmNF4hh9fNlAjx7bF2aL6Kg4w_cbld0mBHKbPw"
+    }
+  },
+  "maxBytesPerSecond": 50000000,
+  "reserveBytes": 21474836480
+}

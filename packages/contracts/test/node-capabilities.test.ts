@@ -107,6 +107,22 @@ describe('node capability catalog (capabilities.md, G5 record §2)', () => {
     }
   })
 
+  it('calls a capability planned as long as the agent does not have it (capabilities.md, a standby)', () => {
+    const planned = section(
+      readDoc('07-node-agent/capabilities.md'),
+      '### Building, stopping and erasing a standby',
+    )
+    expect(planned).toContain('no node agent offers one of these capabilities yet')
+    const agent = readRepoFile('agent/node/internal/capabilities/catalog.go')
+    const names = tableRows(planned).flatMap((row) => namesIn(row[0] ?? ''))
+    expect(names.sort()).toEqual(
+      NODE_CAPABILITY_KEYS.map((k) => NODE_CAPABILITIES[k].name)
+        .filter((name) => name.startsWith('standby.'))
+        .sort(),
+    )
+    for (const name of names) expect(agent).not.toContain(`"${name}@`)
+  })
+
   it('holds exactly the capabilities the scope matrices of G5, G9, ADR-0042 and ADR-0043 name', () => {
     const matrix = [
       section(readDoc('14-roadmap/gates/5.md'), '## 2. Capability scope matrix'),

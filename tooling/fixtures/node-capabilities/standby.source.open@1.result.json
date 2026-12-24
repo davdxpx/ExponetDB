@@ -1,0 +1,17 @@
+{
+  "slot": "exponetdb_standby_4",
+  "source": {
+    "timeline": 3,
+    "ancestors": [
+      {
+        "timeline": 1,
+        "lsn": "0/3000158"
+      },
+      {
+        "timeline": 2,
+        "lsn": "0/50000A0"
+      }
+    ],
+    "lsn": "0/6000060"
+  }
+}

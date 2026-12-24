@@ -1,0 +1,13 @@
+{
+  "runId": "run_01M60000000000000000000002",
+  "startJobId": "job_01M60000000000000000000003",
+  "startArgsHash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "state": "running",
+  "startedAt": "2026-12-24T10:05:00Z",
+  "finishedAt": null,
+  "exitCode": null,
+  "writtenBytes": 1073741824,
+  "availableBytes": 213674622976,
+  "endedBy": null,
+  "excerpt": ""
+}

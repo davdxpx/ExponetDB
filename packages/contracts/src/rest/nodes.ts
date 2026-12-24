@@ -37,11 +37,17 @@ import { KeyIdSchema } from '../node-protocol/primitives.ts'
 /**
  * Capabilities `node.inspect` may run: every read and plan capability except
  * `postgres.tls.plan@1`, which stages a key on the host and runs only inside
- * `postgres.tls.rotate`.
+ * `postgres.tls.rotate`, and the reads of `standby.*`: the Control Plane makes
+ * their arguments, because one lets the host connect to an address.
  */
 export const INSPECTABLE_CAPABILITIES = (
   Object.keys(NODE_CAPABILITIES) as NodeCapabilityKey[]
-).filter((k) => NODE_CAPABILITIES[k].kind !== 'apply' && k !== 'postgres.tls.plan@1')
+).filter(
+  (k) =>
+    NODE_CAPABILITIES[k].kind !== 'apply' &&
+    k !== 'postgres.tls.plan@1' &&
+    !k.startsWith('standby.'),
+)
 
 export const InspectableCapabilitySchema = z
   .enum(INSPECTABLE_CAPABILITIES as [NodeCapabilityKey, ...NodeCapabilityKey[]])

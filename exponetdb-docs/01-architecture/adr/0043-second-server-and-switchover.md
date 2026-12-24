@@ -384,8 +384,31 @@ heard of the takeover, is [OD-103](../../00-product/open-decisions.md#od-103-an-
   data stays, and the server stays a member (`stopped`) and production. There is no slot any
   more after it: who wants the standby back builds it again, and the plan says so before.
   **Erase** deletes the data later and ends the membership; there is no way back from it.
-- Extensions and collations are compared from the system catalogs only, as the observer. No
-  table and no function of an application is touched.
+- **The pre-check** (`packages/nodes/src/standby-check.ts`) judges the last answers of both servers
+  (`standby.source.check@1`, `standby.check@1`, at most ten minutes old, for exactly this primary
+  address and this standby address) and names every reason at once, with the server to change it on.
+  It refuses among others: a `pg_hba.conf` that does not let the standby in over TLS with a password,
+  a place that holds anything but nothing or, for a rebuild, a standby, a server whose last step
+  was a promotion or an open fence, another architecture, an older PostgreSQL, lower settings of the
+  list below, missing extensions or preloaded libraries, and too little space. Not seen by it: an
+  address that is translated on the way (NAT), because the primary sees another one then.
+- **The space.** On the primary, WAL can grow to `max_slot_wal_keep_size` plus `max_wal_size` when the
+  standby is gone, because PostgreSQL enforces the limit at a checkpoint only. On the standby, the
+  copy keeps all WAL that is written while it runs, and no setting limits that: the pre-check
+  estimates it from what the primary writes on average, twice, and the run ends before the reserve
+  is used up. **[PLANNED]** The factors and the smallest `max_slot_wal_keep_size` (1 GiB) are
+  proposals until piece 4b-10 measures them.
+- What `ALTER SYSTEM` set on the primary comes along and beats the standby's own files. So the
+  settings are compared as they will be, and names that belong to the primary's host (`port`,
+  `listen_addresses`, the paths of files) are refused there.
+- **[DECIDED]** (2026-12-24) The hosts must have the same versions of the C library and of ICU:
+  PostgreSQL's indexes on text are sorted by them, and under another version a standby can miss
+  rows without an error.
+- **[PLANNED]** The access rule for the standby is a line of the operator's in `pg_hba.conf`, which
+  the pre-check spells out. `postgres.hba.apply@2` cannot write it: it quotes every name except
+  `all`, and a quoted `"replication"` is a database of that name.
+- Extensions are read from the system catalogs only, as the observer. No table and no function of an
+  application is touched.
 - Every standby reads through its own slot. The slot is dropped when its owner
   becomes a standby itself. `max_slot_wal_keep_size` must be set: a dead
   standby must never fill the primary's disk.
@@ -432,7 +455,7 @@ Each can be merged by itself.
 | 2b | The same as a page in the Web App and as text in the CLI, both servers side by side (`GET /clusters/{id}/replication`, `cluster replication`) | built |
 | 3 | Members of a cluster in the Control Store (a new, additive bundle), registration and removal through a plan, `replication.inspect@1` on a member's node, REST and CLI | built |
 | 4a | The host-side steps that make a standby from a copy, rebuild it and drop its slot, and their lab | built |
-| 4b | Create, check, rebuild, stop and erase a standby: capabilities, the supervised copy, operations and plans | the Control Store's records are built ([`registry.md` §4.7](../../02-control-plane/registry.md#47-the-records-of-building-a-standby)); the rest planned |
+| 4b | Create, check, rebuild, stop and erase a standby: capabilities, the supervised copy, operations and plans | the Control Store's records ([`registry.md` §4.7](../../02-control-plane/registry.md#47-the-records-of-building-a-standby)), the contracts of the capabilities and the pre-check are built; no agent has the capabilities yet, and no interface offers a plan |
 | 5 | The switchover: capabilities, operation, pre-check, giving up | planned |
 | 6 | Web App and CLI, both under the same names | planned |
 | 7 | The forced takeover (after OD-103) | planned |
@@ -446,6 +469,9 @@ What the pieces add to the node agent's catalog; the contract test
 | Capability | In the catalog | Notes |
 |---|---|---|
 | `replication.inspect` | yes | piece 2a; reads only |
+| `standby.source.check`, `.open`, `.close` | yes | piece 4b, on the primary; contracts only, no agent offers them yet |
+| `standby.copy.start`, `.status`, `.discard` | yes | piece 4b, on the standby's host; contracts only |
+| `standby.check`, `.place`, `.discard`, `.stop`, `.erase` | yes | piece 4b, on the standby's host; contracts only |
 
 A guided upgrade to a new major version of PostgreSQL has its own decision,
 [ADR-0045](./0045-major-version-upgrade.md); physical replication does not cross major versions.

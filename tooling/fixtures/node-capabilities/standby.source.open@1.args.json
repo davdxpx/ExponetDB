@@ -1,0 +1,14 @@
+{
+  "cluster": {
+    "localName": "17/main",
+    "systemIdentifier": "7291234567890123456"
+  },
+  "epoch": 4,
+  "slot": "exponetdb_standby_4",
+  "verifier": {
+    "ns1": {
+      "enc": "N_2jVnvb1ijohmjDyNfpfR0SU7bU6m1EwVD3QfG_RDE",
+      "ct": "NCgIvHWPOLyERlcbVAHo-BoSo06UQH0qQwznzloi565Yy5sJQQak1k1vS9MqxP7iuBC3NtB11T79PoYgwgeU1qUgtTJf1hDhPAOa0ZYxw01CyTLcIf5Q6oE5lT18Wwxv-RWbdn2f3TYgerAcuyW2t-tdcmNF4hh9fNlAjx7bF2aL6Kg4w_cbld0mBHKbPw"
+    }
+  }
+}

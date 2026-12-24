@@ -1,0 +1,42 @@
+{
+  "readAt": "2026-12-24T10:00:01Z",
+  "epoch": null,
+  "versionNum": 170005,
+  "place": "empty",
+  "running": false,
+  "exchange": "possible",
+  "connectionFileRead": true,
+  "refusedSettings": [],
+  "settings": {
+    "maxConnections": 200,
+    "maxWorkerProcesses": 8,
+    "maxWalSenders": 10,
+    "maxPreparedTransactions": 0,
+    "maxLocksPerTransaction": 64
+  },
+  "availableBytes": 214748364800,
+  "unfinishedCopies": {
+    "count": 0,
+    "bytes": 0
+  },
+  "replacedEpochs": [],
+  "extensions": [
+    {
+      "name": "pg_trgm",
+      "version": "1.6"
+    }
+  ],
+  "preloadLibraries": ["pg_stat_statements"],
+  "sortLibraries": {
+    "libc": "2.39",
+    "icu": "74.2"
+  },
+  "upstream": {
+    "reached": "yes",
+    "fromAddress": "10.0.0.3"
+  },
+  "architecture": "amd64",
+  "lastStep": "none",
+  "recordedTimeline": null,
+  "installedLibraries": ["pg_stat_statements", "pg_trgm"]
+}

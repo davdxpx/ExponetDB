@@ -436,6 +436,8 @@ type Completion = Parameters<AgentGateway['complete']>[2]
 export interface SimulatedNodeOptions {
   /** Capability keys the node does not offer (an older agent). */
   readonly without?: readonly string[]
+  /** It can build a standby, which no released agent can yet (ADR-0043 §8, 4b). */
+  readonly buildsStandby?: boolean
   /** Its host has no PostgreSQL cluster. */
   readonly holdsNoCluster?: boolean
   /** The reason the node rejects a job with before it starts it, as an agent that cannot run any. */
@@ -456,7 +458,7 @@ export interface SimulatedNode {
 /**
  * Enrolls a simulated node for the world's server (a token revealed to an
  * identity, the gateway's enrollment with the agent's proofs, the worker's
- * binding), says hello with every current capability and the world's
+ * binding), says hello with every capability of a current agent and the world's
  * cluster, and sends a heartbeat.
  */
 export async function simulatedNode(
@@ -546,12 +548,14 @@ export async function simulatedNode(
       nodeId,
       agentVersion: '1.0.0',
       protocolMajors: [1],
-      capabilities: NODE_CAPABILITY_KEYS.filter((key) => !options.without?.includes(key)).map(
-        (key) => {
-          const [name, major] = key.split('@')
-          return { name, major: Number(major) }
-        },
-      ),
+      capabilities: NODE_CAPABILITY_KEYS.filter(
+        (key) =>
+          !options.without?.includes(key) &&
+          (options.buildsStandby === true || !key.startsWith('standby.')),
+      ).map((key) => {
+        const [name, major] = key.split('@')
+        return { name, major: Number(major) }
+      }),
       clusters:
         options.holdsNoCluster === true
           ? []

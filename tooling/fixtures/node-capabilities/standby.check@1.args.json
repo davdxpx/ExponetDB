@@ -1,0 +1,11 @@
+{
+  "cluster": {
+    "localName": "17/main",
+    "systemIdentifier": "7291234567890123456"
+  },
+  "upstream": {
+    "host": "db-primary.internal",
+    "port": 5432,
+    "certificateAuthorities": ["MIIBfake"]
+  }
+}

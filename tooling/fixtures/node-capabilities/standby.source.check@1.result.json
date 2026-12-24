@@ -1,0 +1,51 @@
+{
+  "readAt": "2026-12-24T10:00:00Z",
+  "epoch": 3,
+  "versionNum": 170005,
+  "role": "primary",
+  "timelineSettled": true,
+  "tablespaces": 0,
+  "automaticSettings": [],
+  "settings": {
+    "maxConnections": 200,
+    "maxWorkerProcesses": 8,
+    "maxWalSenders": 10,
+    "maxPreparedTransactions": 0,
+    "maxLocksPerTransaction": 64,
+    "walLevel": "replica",
+    "maxReplicationSlots": 10,
+    "maxSlotWalKeepBytes": 21474836480,
+    "maxWalSizeBytes": 1073741824
+  },
+  "walSendersInUse": 0,
+  "replicationSlotsInUse": 0,
+  "baseBackupsRunning": 0,
+  "clusterBytes": 53687091200,
+  "walAvailableBytes": 107374182400,
+  "access": "allowed",
+  "replicaRole": "absent",
+  "extensions": [
+    {
+      "name": "pg_trgm",
+      "version": "1.6"
+    }
+  ],
+  "preloadLibraries": ["pg_stat_statements"],
+  "sortLibraries": {
+    "libc": "2.39",
+    "icu": "74.2"
+  },
+  "architecture": "amd64",
+  "timeline": 3,
+  "refusedAutomaticSettings": [],
+  "automaticValues": {
+    "maxConnections": null,
+    "maxWorkerProcesses": null,
+    "maxWalSenders": null,
+    "maxPreparedTransactions": null,
+    "maxLocksPerTransaction": null
+  },
+  "walBytes": 1073741824,
+  "walBytesPerSecond": 1048576,
+  "automaticPreloadLibraries": null
+}
