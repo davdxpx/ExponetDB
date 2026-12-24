@@ -813,6 +813,49 @@
         },
         "type": "object"
       },
+      "AgentSetup": {
+        "properties": {
+          "command": {
+            "anyOf": [
+              {
+                "maxLength": 4096,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "One shell line to paste on the new server: it downloads the release, checks its digests and starts the setup, which asks for the enrollment token."
+          },
+          "state": {
+            "description": "available: command is there; no_release: this Control Plane carries no signed agent release; too_old: its release has no setup command; unreadable: its release could not be read.",
+            "enum": [
+              "available",
+              "no_release",
+              "too_old",
+              "unreadable"
+            ],
+            "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "state",
+          "version",
+          "command"
+        ],
+        "type": "object"
+      },
       "ApiKey": {
         "properties": {
           "createdAt": {
@@ -10567,6 +10610,10 @@
       },
       "EnrollmentTokenStatusList": {
         "properties": {
+          "agentSetup": {
+            "$ref": "#/components/schemas/AgentSetup",
+            "description": "How to set a new server up; absent from releases that do not know it."
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/EnrollmentTokenStatus"

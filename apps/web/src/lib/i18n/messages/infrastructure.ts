@@ -231,7 +231,17 @@ export const infrastructureMessages = {
   'infra.enroll.token.copyFailed': 'Could not copy the token. Select it and copy it by hand.',
   'infra.enroll.commands.title': 'On the host',
   'infra.enroll.commands.body':
-    'Put the token into a file of mode 0600, never onto a command line, enroll as the agent user, then remove the file.',
+    'Put the token into a file of mode 0600, never onto a command line, enroll as the agent user, and remove the file at the end. For JOB_KEY_FINGERPRINT, run "exponetdb node enrollment instructions" with a file that holds the token on your computer.',
+  'infra.enroll.setup.title': 'Paste this line on the new server',
+  'infra.enroll.setup.body':
+    'It installs node agent {version}. It asks for the token above, lists what it will change, and goes on only when you type yes. The server needs systemd and a running PostgreSQL. As root on a server without sudo, leave the word sudo out.',
+  'infra.enroll.setup.copy': 'Copy line',
+  'infra.enroll.setup.copied': 'Line copied',
+  'infra.enroll.setup.copyFailed': 'Could not copy the line. Select it and copy it by hand.',
+  'infra.enroll.setup.none':
+    'This ExponetDB carries no signed agent release that sets a server up with one line. Use the package of a release (node runbook, section 2.1, "Without the line"), or install the agent by hand (section 2.2) and enroll it with these commands.',
+  'infra.enroll.setup.unread':
+    'Could not read whether there is one line for this. This page asks again by itself; do not reload it, or the token is gone. Without the line: node runbook, section 2.1.',
 
   // Clusters.
   'infra.clusters.title': 'Clusters',
