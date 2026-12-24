@@ -461,15 +461,21 @@ describe('secret-bearing catalogs (Wave 7 review)', () => {
     ).toMatchObject({ ok: false, reason: 'relation_secret', construct: 'pg_catalog.pg_authid' })
   })
 
-  it('still admits the ordinary catalogs and a CTE that only shares the name', () => {
+  it('still admits the ordinary catalogs', () => {
     for (const text of [
       'SELECT rolname FROM pg_catalog.pg_roles',
       'SELECT relname FROM pg_catalog.pg_class',
       'SELECT * FROM information_schema.columns',
-      'WITH pg_authid AS (SELECT 1 AS x) SELECT * FROM pg_authid',
     ]) {
       expect(admitReadSync(17, text), text).toMatchObject({ ok: true })
     }
+  })
+
+  it('keeps these names reserved in a data read, for a CTE too', () => {
+    const text = 'WITH pg_authid AS (SELECT true AS ok) SELECT x.ok AS ok FROM pg_authid x'
+    expect(admitReadSync(17, text)).toMatchObject({ ok: false, reason: 'relation_secret' })
+    // An applied verify text stays verifiable (Profile).
+    expect(admitVerifySync(17, text)).toMatchObject({ ok: true, relations: [] })
   })
 })
 
@@ -512,6 +518,14 @@ describe('settings reads (SEC-01)', () => {
     'SELECT * FROM (SELECT * FROM pg_catalog.pg_roles) s',
     "EXPLAIN SELECT current_setting('app.x')",
     'EXPLAIN SELECT rolconfig FROM pg_catalog.pg_roles',
+    // A whole row in any spelling, and joins, are held to the same rule.
+    'SELECT r.to_jsonb FROM pg_catalog.pg_roles r',
+    'SELECT r.concat FROM pg_catalog.pg_roles r',
+    'SELECT pg_catalog.pg_user.row_to_json FROM pg_catalog.pg_user',
+    'SELECT s.x FROM (SELECT r.json_agg AS x FROM pg_catalog.pg_roles r) s',
+    'SELECT j FROM pg_catalog.pg_roles a JOIN pg_catalog.pg_roles b USING (rolname) AS j',
+    'SELECT a.rolname FROM pg_catalog.pg_roles a JOIN pg_catalog.pg_roles b USING (oid, rolconfig)',
+    'SELECT a.rolname FROM pg_catalog.pg_roles a NATURAL JOIN pg_catalog.pg_roles b',
     // REV-SEC R-01: a column alias list renames rolconfig (12th) or useconfig (9th) by position.
     'SELECT x FROM pg_catalog.pg_roles AS r(a,b,c,d,e,f,g,h,i,j,k,x)',
     'SELECT x FROM pg_catalog.pg_roles r(a,b,c,d,e,f,g,h,i,j,k,x) WHERE r.a = current_user',
@@ -608,6 +622,110 @@ describe('settings reads (SEC-01)', () => {
       expect(
         admitVerifySync(major, 'SELECT count(*) > 0 AS ok FROM pg_catalog.pg_db_role_setting'),
       ).toMatchObject({ ok: false, reason: 'relation_secret' })
+    }
+  })
+})
+
+describe('columns of system relations that a data read may not see', () => {
+  const REFUSED: readonly string[] = [
+    'SELECT tgname, tgargs FROM pg_catalog.pg_trigger',
+    'SELECT t.tgname FROM pg_catalog.pg_trigger t WHERE t.tgargs IS NOT NULL',
+    'SELECT count(*) FROM pg_catalog.pg_trigger ORDER BY max(tgargs)',
+    'SELECT * FROM pg_catalog.pg_trigger',
+    'TABLE pg_catalog.pg_trigger',
+    'SELECT t.* FROM pg_catalog.pg_trigger t',
+    'SELECT t FROM pg_catalog.pg_trigger t',
+    'SELECT to_jsonb(pg_trigger) FROM pg_catalog.pg_trigger',
+    'SELECT t.to_jsonb FROM pg_catalog.pg_trigger t',
+    'SELECT pg_catalog.pg_trigger.row_to_json FROM pg_catalog.pg_trigger',
+    'SELECT x FROM (SELECT t.json_agg AS x FROM pg_catalog.pg_trigger t) s',
+    'SELECT s.v FROM pg_catalog.pg_trigger t, LATERAL (SELECT to_jsonb(t) AS v) s',
+    'SELECT * FROM (SELECT * FROM pg_catalog.pg_trigger) s',
+    'WITH x AS (SELECT * FROM pg_catalog.pg_trigger) SELECT tgname FROM x',
+    'SELECT 1::oid UNION ALL SELECT * FROM pg_catalog.pg_trigger',
+    'SELECT * FROM public.a JOIN (public.b CROSS JOIN pg_catalog.pg_trigger) ON true',
+    'SELECT j.* FROM (public.a CROSS JOIN pg_catalog.pg_trigger) j',
+    'SELECT j FROM (public.a CROSS JOIN pg_catalog.pg_trigger) j',
+    'SELECT x FROM pg_catalog.pg_trigger AS t(a, b, c, x)',
+    'SELECT j.x FROM (pg_catalog.pg_trigger t CROSS JOIN public.a) AS j(a, x)',
+    'SELECT a.oid FROM pg_catalog.pg_trigger a NATURAL JOIN pg_catalog.pg_trigger b',
+    'SELECT a.oid FROM pg_catalog.pg_trigger a JOIN pg_catalog.pg_trigger b USING (tgargs)',
+    'SELECT pg_get_triggerdef(oid) FROM pg_catalog.pg_trigger',
+    'SELECT pg_catalog.pg_get_triggerdef(1::oid, true)',
+    'EXPLAIN SELECT tgargs FROM pg_catalog.pg_trigger',
+    'SELECT action_statement FROM information_schema.triggers',
+    'SELECT * FROM information_schema.triggers',
+    'SELECT srvname, srvoptions FROM pg_catalog.pg_foreign_server',
+    'SELECT fdwoptions FROM pg_catalog.pg_foreign_data_wrapper',
+    'SELECT ftoptions FROM pg_catalog.pg_foreign_table',
+    'SELECT o.option_value FROM pg_catalog.pg_foreign_server s, LATERAL pg_catalog.pg_options_to_table(s.srvoptions) AS o(option_name, option_value)',
+    'SELECT attmissingval FROM pg_catalog.pg_attribute',
+    'SELECT attfdwoptions FROM pg_catalog.pg_attribute',
+    'SELECT pid, query FROM pg_catalog.pg_stat_activity',
+    'SELECT * FROM pg_catalog.pg_stat_activity',
+    "SELECT pid FROM pg_catalog.pg_stat_activity WHERE query LIKE '%x%'",
+    'SELECT query FROM pg_catalog.pg_stat_statements',
+    'SELECT conninfo FROM pg_catalog.pg_stat_wal_receiver',
+  ]
+  const RELATIONS: readonly string[] = [
+    'SELECT data FROM pg_catalog.pg_largeobject',
+    'SELECT option_name FROM information_schema.foreign_server_options',
+    'SELECT option_name FROM information_schema.foreign_table_options',
+    'SELECT option_name FROM information_schema.foreign_data_wrapper_options',
+    'SELECT option_name FROM information_schema.column_options',
+    'SELECT srvoptions FROM information_schema._pg_foreign_servers',
+  ]
+  const ADMITTED: readonly string[] = [
+    'SELECT tgname, tgenabled FROM pg_catalog.pg_trigger',
+    'SELECT count(*) FROM pg_catalog.pg_trigger',
+    'SELECT * FROM (SELECT tgname FROM pg_catalog.pg_trigger) s',
+    'SELECT s.*, to_jsonb(s) FROM (SELECT tgname FROM pg_catalog.pg_trigger) s',
+    'WITH x(a) AS (SELECT attname FROM pg_catalog.pg_attribute) SELECT * FROM x',
+    'SELECT c.*, a.attname FROM pg_catalog.pg_class c JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid',
+    'SELECT * FROM public.a WHERE EXISTS (SELECT 1 FROM pg_catalog.pg_stat_activity)',
+    'SELECT state, count(*) FROM pg_catalog.pg_stat_activity GROUP BY state',
+    'SELECT trigger_name, action_timing FROM information_schema.triggers',
+    'SELECT srvname FROM pg_catalog.pg_foreign_server',
+    // The names count only beside the system relation.
+    'SELECT query, tgargs, conninfo FROM public.notes',
+    'SELECT * FROM other.pg_trigger',
+    'SELECT * FROM public.triggers',
+  ]
+  const each = (texts: readonly string[]) =>
+    SUPPORTED_MAJORS.flatMap((m) => texts.map((t) => [m, t] as const))
+
+  it.each(each(REFUSED))('refuses on %i: %s', (major, text) => {
+    expect(admitReadSync(major, text)).toMatchObject({
+      ok: false,
+      code: 'QUERY_CONSTRUCT_UNSUPPORTED',
+      reason: 'column_secret',
+    })
+  })
+
+  it.each(each(RELATIONS))('refuses the relation on %i: %s', (major, text) => {
+    expect(admitReadSync(major, text)).toMatchObject({ ok: false, reason: 'relation_secret' })
+  })
+
+  it.each(each(ADMITTED))('admits on %i: %s', (major, text) => {
+    expect(admitReadSync(major, text)).toMatchObject({ ok: true })
+  })
+
+  it('says which column to leave out', () => {
+    expect(admitReadSync(17, 'SELECT * FROM pg_catalog.pg_stat_activity')).toMatchObject({
+      construct: '*: name the columns, without query',
+    })
+    expect(admitReadSync(17, 'SELECT query FROM pg_catalog.pg_stat_activity')).toMatchObject({
+      construct: 'query: not shown to a data read',
+    })
+  })
+
+  it('leaves the verify.sql profile as it was', () => {
+    for (const text of [
+      "SELECT pg_get_triggerdef(oid) LIKE '%x%' AS ok FROM pg_catalog.pg_trigger",
+      'SELECT bool_and(tgargs IS NOT NULL) AS ok FROM pg_catalog.pg_trigger',
+      'SELECT count(*) = 0 AS ok FROM information_schema.foreign_table_options',
+    ]) {
+      expect(admitVerifySync(17, text)).toMatchObject({ ok: true })
     }
   })
 })
@@ -800,5 +918,70 @@ describe('verify.sql admission', () => {
     expect(
       admitVerifySync(17, 'SELECT count(*) > 0 AS ok FROM t', { unqualifiedRelations: true }),
     ).toMatchObject({ ok: true })
+  })
+})
+
+describe('names of common table expressions', () => {
+  /** [statement, the relations it reads]; `session.int.test.ts` compares generated ones with PostgreSQL. */
+  const SCOPES: readonly (readonly [string, readonly string[]])[] = [
+    ['WITH a AS (SELECT true AS ok) SELECT ok FROM a', []],
+    ['WITH a AS (SELECT true AS ok), b AS (SELECT ok FROM a) SELECT ok FROM b', []],
+    ['WITH b AS (SELECT ok FROM a), a AS (SELECT true AS ok) SELECT ok FROM b', ['a']],
+    ['WITH a AS (SELECT ok FROM a) SELECT ok FROM a', ['a']],
+    ['WITH RECURSIVE a AS (SELECT true AS ok UNION SELECT ok FROM a) SELECT ok FROM a', []],
+    ['WITH RECURSIVE b AS (SELECT ok FROM a), a AS (SELECT true AS ok) SELECT ok FROM b', []],
+    ['WITH a AS (SELECT true AS ok) SELECT ok FROM (SELECT ok FROM a) s', []],
+    ['WITH a AS (SELECT true AS ok) SELECT ok FROM a UNION SELECT ok FROM a', []],
+    ['(WITH a AS (SELECT true AS ok) SELECT ok FROM a) UNION SELECT ok FROM a', ['a']],
+    ['SELECT s.ok FROM (WITH a AS (SELECT true AS ok) SELECT ok FROM a) s, a', ['a']],
+    ['SELECT EXISTS (WITH a AS (SELECT true AS ok) SELECT ok FROM a) AS ok FROM a', ['a']],
+    ['WITH a AS (SELECT true AS ok) SELECT ok FROM public.a', ['public.a']],
+  ]
+
+  it.each(SUPPORTED_MAJORS.flatMap((m) => SCOPES.map((s) => [m, ...s] as const)))(
+    'follow the scope of their WITH on %i: %s',
+    (major, text, relations) => {
+      const verify = admitVerifySync(major, `SELECT EXISTS (${text}) AS ok`, {
+        unqualifiedRelations: true,
+      })
+      expect(verify).toMatchObject({
+        ok: true,
+        relations: relations.map((r) => {
+          const [name, schema = null] = r.split('.').reverse()
+          return { schema, name }
+        }),
+      })
+      const read = admitReadSync(major, text)
+      if (relations.includes('a')) {
+        expect(read).toMatchObject({ ok: false, reason: 'relation_unqualified' })
+      } else {
+        expect(read).toMatchObject({ ok: true })
+      }
+    },
+  )
+})
+
+describe('long statements', () => {
+  it.each(SUPPORTED_MAJORS)('of one deep expression are admitted as before on %i', (major) => {
+    expect(admitReadSync(major, `SELECT ${'1+'.repeat(1_800)}1`)).toMatchObject({ ok: true })
+  })
+})
+
+describe('the arms of a set operation', () => {
+  it.each(SUPPORTED_MAJORS)('are held to the rules of a plain SELECT on %i', (major) => {
+    for (const [text, reason] of [
+      ['SELECT 1 INTO x UNION SELECT 2', 'select_into'],
+      ['(SELECT id FROM public.t FOR UPDATE) UNION ALL SELECT 2', 'locking_clause'],
+      [
+        'SELECT 1 UNION ALL (SELECT 2 UNION ALL (SELECT id FROM public.t FOR SHARE))',
+        'locking_clause',
+      ],
+    ] as const) {
+      expect(admitReadSync(major, text), text).toMatchObject({
+        ok: false,
+        code: 'QUERY_NOT_READ_ONLY',
+        reason,
+      })
+    }
   })
 })

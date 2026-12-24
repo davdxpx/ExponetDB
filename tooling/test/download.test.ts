@@ -31,7 +31,12 @@ describe('download.sh', () => {
     writeFileSync(command, `echo try >> "${dir}/tries"\n${body}\n`)
     const result = spawnSync('bash', [SCRIPT, limits, 'bash', command, 'an argument'], {
       encoding: 'utf8',
-      env: { ...process.env, PATH: `${dir}:${process.env['PATH']}` },
+      env: {
+        ...process.env,
+        PATH: `${dir}:${process.env['PATH']}`,
+        // Never the machine's own list.
+        APT_MIRRORS: join(dir, 'mirrors.txt'),
+      },
     })
     const tries = existsSync(`${dir}/tries`)
       ? readFileSync(`${dir}/tries`, 'utf8').trim().split('\n').length
@@ -73,6 +78,24 @@ describe('download.sh', () => {
   it('takes a command that was killed before its limit for failed, not for slow', () => {
     // For example out of memory.
     expect(run('30 30', 'exit 137')).toMatchObject({ status: 137, tries: 1 })
+  })
+
+  it('lets apt ask its first mirror last after a try that ran out of time, and only then', () => {
+    const others =
+      'https://archive.example/ubuntu/\tpriority:2\nhttps://security.example/ubuntu/\tpriority:3\n'
+    const first = `http://near.example/ubuntu/\tpriority:1\n${others}`
+    const list = join(dir, 'mirrors.txt')
+    writeFileSync(list, first)
+    expect(run('30 30', 'exit 7').status).toBe(7)
+    expect(readFileSync(list, 'utf8')).toBe(first)
+    rmSync(join(dir, 'tries'))
+    const { status, output } = run(
+      '3 30',
+      `if [ "$(wc -l < "${dir}/tries")" = 1 ]; then sleep 60; fi`,
+    )
+    expect(status).toBe(0)
+    expect(output).toContain('apt now asks this mirror last: http://near.example/ubuntu/')
+    expect(readFileSync(list, 'utf8')).toBe(`http://near.example/ubuntu/\tpriority:9\n${others}`)
   })
 
   it('as root, waits for the dpkg that outlived the first try before the second', () => {

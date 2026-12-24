@@ -94,6 +94,58 @@ it is.
    `_pg_user_mappings` (`SECRET_CATALOG_RELATIONS` in
    `packages/postgres/src/parser/admission.ts`; for `data.read` and
    `verify.sql` alike).
+   **[DECIDED]** (2026-12-24) Other system relations stay readable for a data
+   read except for the columns that hold what somebody passed to PostgreSQL,
+   or a copy of a row's value (`packages/postgres/src/parser/withheld.ts`):
+
+   | Relation | Withheld |
+   |---|---|
+   | `pg_trigger` | `tgargs` (the arguments of a trigger, for example the token of a web hook); `information_schema.triggers.action_statement` and the function `pg_get_triggerdef()` show the same |
+   | `pg_foreign_data_wrapper`, `pg_foreign_server`, `pg_foreign_table` | `fdwoptions`, `srvoptions`, `ftoptions`; the `information_schema` views of these options are refused as a whole |
+   | `pg_attribute` | `attfdwoptions`, and `attmissingval` (a value of the table's rows, which column masking does not reach) |
+   | `pg_stat_activity`, `pg_stat_statements` | `query`: the text of a statement is shown by the audited view of [statement-redaction.md §4](./statement-redaction.md) |
+   | `pg_stat_wal_receiver` | `conninfo` |
+   | `pg_largeobject` | the whole relation: application data no column mask can name |
+
+   In a statement that reads one of these relations its withheld columns are
+   refused by name, wherever the name appears; so are a `*` or a whole row
+   that contains such a relation, a column alias list on it or on a join, a
+   `NATURAL` join and a `USING` list that names such a column (joins anywhere
+   in the statement). A `*` over a subquery or a CTE stays possible, since what
+   is in it was checked there, unless the CTE has the name of one of these
+   relations. The
+   refusal is `QUERY_CONSTRUCT_UNSUPPORTED` with the audit reason
+   `column_secret` (`relation_secret` for a whole relation), and its
+   `construct` says which columns to leave out. `verify.sql` keeps the rules
+   it had, for the reason given for the settings below. The schema pages read
+   the catalogs as the observer and do not change.
+   `packages/diagnostics/test/catalog-secrets.int.test.ts` puts one word into
+   these places on PostgreSQL 16, 17 and 18 and then reads every
+   admitted column of every relation of `pg_catalog` and
+   `information_schema` as the reader; the function, `pg_stat_statements` and
+   `pg_stat_wal_receiver` are covered by
+   `packages/postgres/test/admission.test.ts`.
+   [OBSERVED] Residual: what a definition itself says stays readable, because
+   reading definitions is what these catalogs are for: the source of a
+   function and its own settings (`pg_proc.proconfig`, below), a view, a rule,
+   a default, a check, an index, a policy, a publication filter, the condition
+   of a trigger, a comment, and the bounds of a partition
+   (`pg_class.relpartbound`), which name values of the partition key. So do
+   the names a client or an owner chose, such as `application_name` and the
+   version of a foreign server.
+   A secret does not belong there, and a sensitive column should not be a
+   partition key.
+   **[DECIDED]** (2026-12-24) A name without a schema is a CTE only inside
+   the scope PostgreSQL gives its `WITH` (`cteReferences` in
+   `packages/postgres/src/parser/cte-scope.ts`): the statement the `WITH`
+   belongs to and what is nested in it; without `RECURSIVE` an entry sees
+   only the entries before it. Every other name is a relation and is checked
+   and reported as one. `packages/postgres/test/session.int.test.ts` compares
+   the reported relations with the ones PostgreSQL 16, 17 and 18 resolve, on
+   generated statements. A data read may not give a CTE the name of one of
+   these catalogs or of a settings view below; an applied `verify.sql` that
+   does stays valid, under the scope rule. The arms of a set operation are
+   held to the statement rules of item 3 like the statement itself.
    **[DECIDED]** (maturation initiative SEC-01, 2026-12-05) **Settings are
    read only from an allowlist.** A database- or role-level setting (`ALTER
    DATABASE … SET`, `ALTER ROLE … [IN DATABASE …] SET`) reaches the reader's
@@ -130,7 +182,12 @@ it is.
      subquery alias with columns, a CTE column list): before this,
      `SELECT x FROM pg_catalog.pg_roles AS r(a,b,c,d,e,f,g,h,i,j,k,x)`
      returned every global `ALTER ROLE … SET` value (reproduced on 16, 17 and
-     18).
+     18). **[DECIDED]** (2026-12-24) A whole row is refused there in every
+     spelling (`readsWholeRow` in
+     `packages/postgres/src/parser/column-refs.ts`): `*`, the bare name of a
+     `FROM` item, the alias of a `USING` list, and `r.f`, which PostgreSQL
+     reads as the call `f(r)` when `r` has no column `f`. A `NATURAL` join and
+     a `USING` list that names a role-settings column are refused too.
    **[OPEN: D-SEC-4]** (maturation review REV-SEC R-06, 2026-12-05; built, a
    provisional [decision](../14-roadmap/maturation/decisions.md) the owner confirms) These
    settings rules apply to the `data.read` profile only; `verify.sql` keeps
@@ -155,7 +212,7 @@ it is.
    with its schema, because the session's `search_path` is empty by design (a
    fixed search path would make the meaning of a bare name depend on state the
    caller cannot see). System views are readable when qualified:
-   `pg_catalog.pg_stat_activity`, `pg_catalog.pg_stat_database`, `public.<table>`
+   `pg_catalog.pg_stat_activity` (without `query`), `pg_catalog.pg_stat_database`, `public.<table>`
    (`pg_catalog.pg_settings` was readable here until SEC-01 denied it, below);
    a table in another schema that bears a system view's name is its own relation.
    A bare name is refused with `QUERY_CONSTRUCT_UNSUPPORTED` (audit reason
@@ -211,20 +268,23 @@ it is.
      or an extended-statistics expression, whose constant calls the planner
      folds when it loads them for any statement on the table (an index
      `WHERE x > f(1)` runs `f` from `SELECT count(*) FROM t WHERE x = 1`);
-     and through a range type's `subtype_diff`, which the planner calls to
-     estimate `&&`. The target-side step refuses every read on a database
+     through a range type's `subtype_diff`, which the planner calls to
+     estimate `&&`; and (2026-12-24) through a constraint of a domain, which
+     PostgreSQL checks whenever a value becomes one of the domain, in a read
+     too (there a built-in counts as well when it is volatile or runs SQL
+     text). The target-side step refuses every read on a database
      that has such an object (refusal `user_code`, construct
      `<type> <identity>`, for example `cast (public.e AS pg_catalog.text)`).
      Table `CHECK` constraints run only under constraint exclusion, which
      every read-only session pins off (`constraint_exclusion = off`);
-     column defaults, generated columns and domain constraints run on writes.
+     column defaults and generated columns run on writes.
      Each refused path is proven to run as the reader on PostgreSQL 16, 17
      and 18 (`session.int.test.ts`). Extension objects in C (pgvector,
      hstore) stay admitted. **[ASSUMPTION]** The rule is deliberately
      coarse: an expression index whose user function takes a column
      (`lower_unaccent(email)`, never run by a read) or an extension with SQL
-     casts also makes the database unreadable through `data.read`. A finer
-     rule (only calls whose arguments are constants are folded) needs an ADR
+     casts or an SQL function in a domain constraint (`earthdistance`) also
+     makes the database unreadable through `data.read`. A finer rule (only calls whose arguments are constants are folded) needs an ADR
      and its own adversarial tests; failing closed is the intended default
      until then.
 5. Optional **cost preflight**: plain `EXPLAIN (FORMAT JSON)` first; if the
@@ -374,9 +434,26 @@ values.
   CTE, a set operation, `DISTINCT`, a whole-row reference, `*` below the
   top level, or (REV-SEC R-01, 2026-12-05) a column alias list anywhere in
   the statement, which would rename a masked column by position past these
-  checks by name (`sensitiveReference` in
+  checks by name. **[DECIDED]** (2026-12-24) A whole row counts in every
+  spelling, `t.f` for the call `f(t)` and the output name of a whole row
+  included, so a qualified column of a table that shares its name with a
+  function taking a row (`t.count`) is refused outside the output of such a
+  statement (the same reference to a subquery or a CTE is not: such a row
+  holds only what was checked when it was selected); a position counts inside `ROLLUP`, `CUBE` and `GROUPING SETS` too
+  (`sensitiveReference` in
   `packages/postgres/src/parser/sensitive.ts`; the names of the masked
   columns come from the relations the statement reads).
+  **[DECIDED]** (2026-12-24) A pattern counts for a table when it names the
+  table itself, a partition or inheritance child whose rows a read of the
+  table returns, or any relation above one of those (`masksOf` in
+  `packages/diagnostics/src/data-read/executor.ts`). A masked value does
+  not leave the server: the worker lets it describe the statement, then runs
+  it as a subquery with `NULL` in place of the masked columns, so neither a
+  truncation nor `QUERY_RESULT_TOO_LARGE` depends on one. Masking does not follow a copy: a materialized view
+  or a generated column that holds a masked value needs a pattern of its own.
+  Where the database is not in UTF-8, a statement with a name outside ASCII
+  is refused on a target with masked columns: the server may cut or fold
+  such a name differently from the parser.
   A comment-based marking (`[SENSITIVE]`) is not read.
 - **Restricted agent reads.** **[DECIDED]** (2026-12-22, ADR-0028 amendment)
   Under the mode `agents_restricted` the worker takes the role

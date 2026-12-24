@@ -139,7 +139,7 @@ export {
   SECRET_FUNCTIONS,
   secretSpans,
 } from './reveal.ts'
-export { sensitiveReference } from './sensitive.ts'
+export { ambiguousName, sensitiveReference } from './sensitive.ts'
 export type { StoredCodeCatalog, StoredItem } from './stored-code.ts'
 export {
   analyzeVerifyFile,

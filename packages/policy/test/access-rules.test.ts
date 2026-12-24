@@ -23,6 +23,11 @@ const base = {
   activeOwners: 1,
   removesOwner: false,
   lowersSafety: null as boolean | null,
+  managesPartly: false,
+  insideReach: true,
+  targetIsService: false,
+  outlastsActor: false,
+  needsApprovalAbove: false,
 }
 
 function engine(access?: Partial<typeof base> | 'malformed'): PolicyEngine {
@@ -92,6 +97,40 @@ describe('access rules', () => {
       decision: 'allow',
       failed: [],
     })
+  })
+
+  it('keeps who manages access for a part inside that part (authorization.md §3.4)', async () => {
+    const part = { managesPartly: true, roleId: 'viewer' }
+    for (const kind of ['access.role_binding.create', 'access.role_binding.delete']) {
+      expect(await decision(kind, part), kind).toEqual({ decision: 'allow', failed: [] })
+      for (const wrong of [
+        { insideReach: false },
+        { targetIsSelf: true },
+        { targetIsService: true },
+        { grantsNotHeld: ['data.read'] },
+        { outlastsActor: true },
+      ]) {
+        const result = await decision(kind, { ...part, ...wrong })
+        expect(result.decision, `${kind} ${JSON.stringify(wrong)}`).toBe('deny')
+        expect(result.failed).toContain('access.within-reach')
+      }
+      // Whoever manages access everywhere is bound by the other rules only.
+      expect(await decision(kind, { targetIsService: true })).toEqual({
+        decision: 'allow',
+        failed: [],
+      })
+      // Without these facts nobody can tell: refused.
+      expect((await decision(kind, { insideReach: undefined as never })).decision).toBe('deny')
+    }
+  })
+
+  it('asks for an approval from above, which no setting takes away', async () => {
+    const kind = 'access.role_binding.create'
+    expect(await decision(kind, { managesPartly: true, needsApprovalAbove: true })).toEqual({
+      decision: 'require',
+      failed: ['access.approval-above'],
+    })
+    expect(ACCESS_RULES.find((r) => r.id === 'access.approval-above')?.defaults).toEqual({})
   })
 
   it('keeps owner changes to owners (no owner bypass for admins, no bypass of other rules for owners)', async () => {
