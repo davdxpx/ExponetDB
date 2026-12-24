@@ -79,11 +79,19 @@ async function violations(): Promise<string[]> {
   return found.map((v) => `${v.id}: ${v.nodes.join(' | ')}`)
 }
 
-/** The colors move to a new theme; they are measured and pictured where they end. */
+/**
+ * The colors move to a new theme; they are measured and pictured where they end. An animation that
+ * the page cancels meanwhile (a new style, an element that goes) rejects its `finished`: that is an
+ * end too, and what replaced it is waited for. One that never ends is not.
+ */
 async function settled(): Promise<void> {
-  await page.evaluate(
-    'Promise.all(document.getAnimations().map((a) => a.finished)).then(() => undefined)',
-  )
+  await page.evaluate(`(async () => {
+    const running = () => document.getAnimations().filter((a) =>
+      a.playState === 'running' && Number.isFinite(a.effect?.getComputedTiming().endTime))
+    for (let now = running(); now.length > 0; now = running()) {
+      await Promise.allSettled(now.map((a) => a.finished))
+    }
+  })()`)
 }
 
 /** The page scrolls inside the shell: a window as tall as the page shows all of it in one picture. */
@@ -235,6 +243,21 @@ describe('the page "Database access" over a real database', () => {
     )
     await look('one-table')
     expect(problems).toEqual([])
+  })
+
+  it('measures colors where they end, also when the page cancels a change of them', async () => {
+    await page.evaluate(`
+      const fade = (ms) => document.body.animate([{ opacity: 0.5 }, { opacity: 1 }], ms)
+      const first = fade(60_000)
+      fade({ duration: 100, iterations: Infinity }).id = 'endless'
+      setTimeout(() => {
+        first.cancel()
+        fade(200).finished.then(() => { window.replaced = true })
+      }, 100)
+    `)
+    await settled()
+    expect(await page.evaluate('window.replaced')).toBe(true)
+    await page.evaluate("document.getAnimations().find((a) => a.id === 'endless').cancel()")
   })
 
   it('is reached from the detail of a table and from the page of the roles', async () => {
