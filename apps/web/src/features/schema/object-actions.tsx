@@ -6,8 +6,10 @@ import { type MessageKey, t } from '../../lib/i18n/i18n.ts'
 import type { TargetRoute } from '../target/params.ts'
 import { queryTableSql } from './browse-sql.ts'
 import { draftHref, LINK_MAX_CHARS, sqlHref } from './links.ts'
-import { isBrowsableKind, objectKeyOfRef, qualifiedName } from './schema-model.ts'
-import { objectHref, type PanelState, withPanelState } from './search.ts'
+import { isBrowsableKind } from './object-key.ts'
+import { objectKeyOfRef, qualifiedName } from './schema-model.ts'
+import { objectHref, type PanelState, rowsHref, withPanelState } from './search.ts'
+import { useMayReadRows } from './table-link.tsx'
 
 type CopyState = 'idle' | 'name' | 'link' | 'failed'
 
@@ -37,6 +39,7 @@ export function ObjectActions(props: {
   const key = objectKeyOfRef(object.ref)
   const name = qualifiedName(key)
   const link = objectHref(target, key, withPanelState({}, props.state))
+  const rows = useMayReadRows() ? rowsHref(target, key) : undefined
   const queryLabel = QUERY_LABEL[object.ref.kind]
   const query =
     queryLabel === undefined || !isBrowsableKind(object.ref.kind)
@@ -77,6 +80,11 @@ export function ObjectActions(props: {
           >
             {t('schema.actions.copyLink')}
           </Button>
+        )}
+        {rows === undefined ? null : (
+          <Link href={rows} className="text-sm underline">
+            {t('schema.actions.rows')}
+          </Link>
         )}
         {query === undefined || queryLabel === undefined ? null : (
           <Link href={query} className="text-sm underline">

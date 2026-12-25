@@ -165,6 +165,16 @@ describe('what a person is told', () => {
       version: '0.9.0',
       command: null,
     })
+    for (const missing of ['amd64', 'arm64']) {
+      const download = { ...release.download, [missing]: null }
+      const incomplete = async (version = VERSION) => ({ ...release, version, download })
+      expect(await agentSetup(() => incomplete())).toEqual({
+        state: 'incomplete',
+        version: VERSION,
+        command: null,
+      })
+      expect((await agentSetup(() => incomplete('0.9.0'))).state).toBe('too_old')
+    }
     for (const none of [undefined, async () => undefined]) {
       expect((await agentSetup(none)).state).toBe('no_release')
     }

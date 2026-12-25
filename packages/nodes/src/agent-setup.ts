@@ -27,7 +27,7 @@ export function setupCommand(release: AgentRelease): string {
   const { amd64, arm64, manifest, signature } = download
   if (
     !VERSION.test(version) ||
-    ![amd64, arm64, manifest, signature].every((digest) => DIGEST.test(digest))
+    ![amd64, arm64, manifest, signature].every((digest) => digest !== null && DIGEST.test(digest))
   ) {
     throw new Error('agent package: the release cannot be named in a command')
   }
@@ -65,11 +65,16 @@ export async function agentSetup(offered: OfferedAgentRelease | undefined): Prom
   try {
     const release = await offered?.()
     if (release === undefined) return { state: 'no_release', version: null, command: null }
-    const { version } = release
+    const { version, download } = release
     if (!VERSION.test(version)) return { state: 'unreadable', version: null, command: null }
-    return newerVersion(version, LAST_WITHOUT_SETUP)
-      ? { state: 'available', version, command: setupCommand(release) }
-      : { state: 'too_old', version, command: null }
+    if (!newerVersion(version, LAST_WITHOUT_SETUP)) {
+      return { state: 'too_old', version, command: null }
+    }
+    // The line serves both architectures; agents of the one that is there still update.
+    if (download.amd64 === null || download.arm64 === null) {
+      return { state: 'incomplete', version, command: null }
+    }
+    return { state: 'available', version, command: setupCommand(release) }
   } catch {
     // The rest of the answer does not depend on the image's release.
     return { state: 'unreadable', version: null, command: null }
