@@ -10,7 +10,7 @@ import {
 import { newId } from '@exponetdb/kernel'
 import { dropDatabase, matrix, runAsSuperuser, withSuperuser } from '@exponetdb/testkit'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { open, prepareDatabase } from '../../postgres/test/targets.ts'
+import { open, prepareDatabase, prepareServer } from '../../postgres/test/targets.ts'
 import {
   type AccessFacts,
   type RelationFact,
@@ -264,6 +264,7 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
   (major, server) => {
     const cleanups: (() => Promise<void>)[] = []
     const privileges = privilegesFor(major)
+    prepareServer(server)
 
     afterAll(async () => {
       for (const cleanup of cleanups) await cleanup()
