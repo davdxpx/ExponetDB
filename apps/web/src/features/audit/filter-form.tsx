@@ -5,8 +5,9 @@ import { type FormEvent, type ReactNode, useId, useState } from 'react'
 import { useApi } from '../../lib/api/context.tsx'
 import { type MessageKey, t } from '../../lib/i18n/i18n.ts'
 import { useMe } from '../../lib/session/guard.tsx'
+import { holdsForAll } from '../../lib/session/holds-at.ts'
 import { ChoiceSelect } from '../access/choice-select.tsx'
-import { Field, holds, NativeSelect } from '../access/fields.tsx'
+import { Field, NativeSelect } from '../access/fields.tsx'
 import { tierLabel } from '../access/model.ts'
 import { identityName, identityStateLabel } from '../access/people-model.ts'
 import {
@@ -80,7 +81,7 @@ export function FilterForm({ search }: { readonly search: AuditSearch }): ReactN
   const id = useId()
   const targets = useQuery(targetChoicesQuery(client))
   // Choosing a person by name needs to read the identities; without the permission the ID is typed.
-  const canReadPeople = holds(me, 'access.read')
+  const canReadPeople = holdsForAll(me, 'access.read')
   const people = useQuery(identityChoicesQuery(client, canReadPeople))
   const [actor, setActor] = useState<string>(search.actor ?? '')
   const [result, setResult] = useState<string>(search.result ?? '')

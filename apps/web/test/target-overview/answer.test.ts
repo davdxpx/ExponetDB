@@ -162,7 +162,7 @@ describe('the causes of a sample', () => {
       { condition: 'identity_mismatch', severity: 'critical' },
       { condition: 'long_running', severity: 'info' },
     ]
-    expect(seriousConditions(sample('suspended', { conditions }))).toEqual([
+    expect(seriousConditions(sample('suspended', { conditions })).map((c) => c.condition)).toEqual([
       'identity_mismatch',
       'probe_simple_failed',
       'lock_waits',

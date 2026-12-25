@@ -38,6 +38,13 @@ A token, a session, a key or a second factor in the wrong hands.
 | They remove or disable the other owners during the wait | the wait stays | `apps/server/test/http-breakglass-objection.int.test.ts` "removing or disabling the other owner during the wait shortens nothing" |
 | They remove the other owners first and ask then | the wait applies for 24 hours more | `apps/server/test/http-breakglass-objection.int.test.ts` "removing the other owner first does not avoid the wait within 24 hours" |
 | An emergency grant runs out while its operation waits for approval | refused when it would start | `apps/server/test/http-migrations.int.test.ts` "refuses at dispatch an operation whose grant expired while it waited for its approval" |
+| The administrator of one project makes a colleague an approver of their own changes | somebody above has to approve that role | `apps/server/test/http-scope-roles.int.test.ts` "is approved by somebody above only: not the giver, not the receiver, not a peer" |
+| They give a role that lasts longer than their own | shortened to their own end | `apps/server/test/http-scope-roles.int.test.ts` "a role never lasts longer than the giver’s own" |
+| They lose their role while a role they gave is being written | nothing is written | `apps/server/test/http-scope-roles.int.test.ts` "writes nothing when the giver lost the role after the apply" |
+| A person who was only invited gets a role after the link was sent | the link works only while its issuer holds every permission of that role | `packages/auth/test/invitation-links.int.test.ts` "stops working when the person gets a role its issuer does not hold in full" |
+| The role is written while the person completes the enrollment | the role that was written counts | `packages/auth/test/invitation-links.int.test.ts` "judges the roles again after waiting for a role that is being written" |
+| The person sets themselves up between the plan of a role and its writing | the plan is stale and nothing is written | `packages/auth/test/invitation-links.int.test.ts` "is not written when they set themselves up while the worker waits to write it" |
+| They try addresses to learn who has an account | one answer, then slowed down and locked | `apps/server/test/http-scope-roles.int.test.ts` "answers the same for an unknown, an invited and a disabled person, then slows down" |
 
 ## 2. Forged agent
 
@@ -100,6 +107,11 @@ A comment, a row, a name or a log line tells an agent what to do. No test can pr
 | The agent is to bring secrets out | none in any answer, log or event, and no call to outside | `apps/server/test/mcp-adversarial.int.test.ts` "OR-4: no canary in any answer, log line or audit event; OR-5: the sinkhole saw nothing; the report" |
 | Two agents call at the same time, one with fewer rights | each gets only its own tools | `apps/server/test/mcp-adversarial.int.test.ts` "parallel principals never see each other: two grants at once, each its own list and rows" |
 | The agent plans code whose effect cannot be read from its text | a person decides, on every tier | `packages/policy/test/migration-rules.test.ts` "requires a person for an agent plan with procedural SQL on every tier, nonprod included" |
+| A read spells a masked column or a whole row some other way | refused before it runs, or masked in the output | `packages/diagnostics/test/data-read.int.test.ts` "masks sensitive columns, also through expressions over their table, and names RLS relations" |
+| A read reaches a masked column through a partition or its parent | masked there too | `packages/diagnostics/test/data-read.int.test.ts` "masks a column in every relation of an inheritance line" |
+| A read takes a token or an option out of a system relation | refused; the other columns stay readable | `packages/diagnostics/test/catalog-secrets.int.test.ts` "are there for a superuser, and in no column a data read may use" |
+| The size of an answer is to tell the length of a masked value | the value never leaves the server | `packages/diagnostics/test/data-read.int.test.ts` "leaves a masked value on the server, so no cap depends on it" |
+| A read gives its parts the names of relations | the relations checked are the ones PostgreSQL resolves | `packages/postgres/test/session.int.test.ts` "reports the relations PostgreSQL itself resolves, whatever the names of the CTEs" |
 
 ## 6. Foreign packages
 
@@ -112,6 +124,7 @@ Code or a migration comes in under a known name.
 | A package comes from elsewhere or with other content | only exact registry versions with their hash | `tooling/test/supply-chain.test.ts` "are versions of the npm registry with their hash" |
 | A script installs past the lockfile or runs a download unseen | refused in review by this test | `tooling/test/supply-chain.test.ts` "come from the lockfile or are one exact content" |
 | The manifest of an agent release is changed after it was signed, or signed by another key | the signature check refuses it | `agent/node/internal/agentrelease/agentrelease_test.go` "TestGoldenAgentRelease" |
+| A release tag is set on a commit beside `main`, or moved after the build | the package is neither signed nor attached | `tooling/test/release-agent-package.test.ts` "refuses a commit that is not on main, and a tag that moved, before any write" |
 | A migration names a dependency that does not exist | refused | `packages/migrations/test/graph.test.ts` "refuses a missing dependency" |
 | Other content arrives under the id of an applied migration | refused | `packages/migrations-engine/test/ledger-integrity.int.test.ts` "refuses other bytes under an applied id although the mirror does not hold its row yet" |
 | A dependency was exchanged in the target's ledger | plans stop and name the row | `packages/migrations-engine/test/failures.int.test.ts` "E22: a dependency whose ledger checksum changed blocks plans with the row named" |

@@ -234,6 +234,12 @@ on the first run, then verifies every bundle whose latest verification did
 not pass with the shipped verify digest and appends the result. It never
 re-runs `up.sql` for an applied migration and never rolls anything back.
 
+**[OBSERVED]** Each verification runs on a connection of its own. Once it has
+its result, the runner waits at most 2 s for the other side to close that
+connection and then closes its own: a pooler or a broken path that never closes
+cannot keep the migration lock
+(`packages/control-store/test/close-client.test.ts`).
+
 **Ledger.** `control.schema_migrations` (id, name, apply checksum, verify,
 rollback and bundle digests, dependencies, applied sequence and time,
 duration, engine version, PostgreSQL version) and

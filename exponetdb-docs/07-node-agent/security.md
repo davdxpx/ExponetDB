@@ -104,7 +104,9 @@ OS user. This is accepted because:
 - keeping superuser **off the network** is the meaningful boundary (C-21);
 - its sessions run only what the node compiled in: the
   `local_preload_libraries`, role and search path configured for a database and,
-  from PostgreSQL 17 on, its event triggers take no part ([capabilities.md §5](./capabilities.md#5-implementation-wave-5-phase-5)).
+  from PostgreSQL 17 on, its event triggers take no part ([capabilities.md §5](./capabilities.md#5-implementation-wave-5-phase-5));
+- the sessions of the setup and the removal, as the cluster's owner, begin with
+  the same settings.
 
 Hardening options for later: replace superuser with granular privileges where
 PostgreSQL offers them (`GRANT ALTER SYSTEM ON PARAMETER …` since PostgreSQL 15, if

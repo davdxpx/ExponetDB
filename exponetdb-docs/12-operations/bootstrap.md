@@ -233,7 +233,7 @@ moves to `db-01` in Wave 11 (OD-7b).
 | Credential | How |
 |---|---|
 | ExponetDB's PostgreSQL roles on managed clusters | `credential.rotate`: new SCRAM verifier applied via `postgres.roles.apply` (node); single-password rotation (existing sessions stay valid, new sessions use the new password); new secret version activated after a verified test login ([`../03-database-model/credentials-and-roles.md` §5](../03-database-model/credentials-and-roles.md#5-exponetdbs-own-credentials-lifecycle)) |
-| Control Store process-role passwords | rotate in Coolify and in the Control Store (`ALTER ROLE … PASSWORD` with a verifier, executed by `exdb_migrate` in a maintenance job), redeploy |
+| Control Store process-role passwords | each login changes its own, or the superuser of the Control Store does; then redeploy the role: §8.1. With a short interruption of that role |
 | Keyring | three steps, so that no role stops being ready: add, activate, remove ([`../08-auth-and-security/secrets.md` §3.1](../08-auth-and-security/secrets.md#31-changing-the-master-key-without-an-outage)) |
 | Issuing CA | new intermediate from the offline root (ceremony §4), overlap |
 | Job-signing key | signed `config.update` announcing the new key, overlap 7 days |
@@ -242,6 +242,42 @@ moves to `db-01` in Wave 11 (OD-7b).
 | OAuth refresh tokens | rotate on every use; reuse revokes the grant |
 | Service-account client keys (Wave 3B) | register the new public key next to the old one (at most four), switch the service to it, remove the old one; replacing the keys keeps the grant |
 | API keys (Wave 3B) | create a new key, switch the consumer, revoke the old key; every key expires (default 90 days, at most 365) |
+
+### 8.1 Changing a password of the Control Store
+
+**[OBSERVED]** (2026-12-24, rehearsed on PostgreSQL 17) A login can change its own password and no other
+(`exdb_migrate` neither: no login of ExponetDB has `CREATEROLE`). The superuser of the Control Store can change
+all of them. Work inside Coolify's network, one login at a time, at a quiet moment:
+
+1. Generate a password of at least 32 random letters and digits (they need no escaping in the URL). Put it into
+   `EXPONETDB_CONTROL_STORE_URL` of the resource that uses the login, and next to the old one into the offline
+   copy. Do not deploy yet.
+2. In `psql`, signed in as that login or as the superuser: `\password exdb_serve` (or `exdb_worker`,
+   `exdb_gateway`, `exdb_audit_maint`, `exdb_migrate`). `psql` sends a SCRAM verifier, so the password reaches no log.
+3. `serve`, `worker` or `gateway`: redeploy the role at once and wait until it is ready. `exdb_migrate` and
+   `exdb_audit_maint` serve single commands: only their stored URL changes. Do not start their resources for this, that
+   would run a migration or the retention.
+4. Keep the old password offline, marked with its last day, for as long as a dump from before the change is kept: a restored dump
+   brings the old passwords back ([control-store-runbook.md §4](./control-store-runbook.md#4-rb-10-control-store-down)).
+
+**The interruption.** PostgreSQL keeps one password per login. Between steps 2 and 3 the running process keeps its open
+connections, but every new one is refused, and an idle connection closes after 30 seconds: the role then reports
+`control_store_unavailable` until it is redeployed.
+
+**Going back.** Set the old password again with step 2, and put it back into the URL. A process that was not redeployed goes on
+without a deploy.
+
+**All five at once**, for example when the credentials file may be known to others: `exponetdb control-store bootstrap-sql` with a new
+credentials file writes a script, run as in [control-store-runbook.md §2](./control-store-runbook.md#2-first-rollout) by the superuser. On the
+existing Control Store it gives all five logins their new passwords and keeps the database and its data. The three roles are
+interrupted until they are redeployed.
+
+**When somebody else may know a password**, a new one does not end sessions that are already open. After the change, while no
+operation runs, end them as the superuser; the redeployed roles connect again by themselves:
+
+```sql
+SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename LIKE 'exdb\_%';
+```
 
 ## 9. Bootstrap checklist (completed step by step from Wave 2 to Wave 7)
 

@@ -1,7 +1,14 @@
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { attachPackage, packageState, signPackage } from './agent-package.ts'
+import {
+  agentVersion,
+  attachPackage,
+  newerAgentRelease,
+  newestAgentRelease,
+  packageState,
+  signPackage,
+} from './agent-package.ts'
 import { SECRET_NAME } from './agent-release-keys.ts'
 import { releaseKeys } from './agent-signature.ts'
 import {
@@ -58,7 +65,7 @@ import {
  *   bun run release sign-agent <tag> <commit> <dir> <signature dir>
  *                                                  sign the package built for a tag with the
  *                                                  release key (environment AGENT_RELEASE_KEY)
- *   bun run release attach-agent <tag> <dir> [--dry-run]
+ *   bun run release attach-agent <tag> <commit> <dir> [--dry-run]
  *                                                  attach the package built for a tag
  *   bun run release server-sbom <dir> [<tag>]      write the bill of materials of an exponetdb
  *                                                  release from its tag; without a tag, of the
@@ -916,7 +923,24 @@ export async function main(
         const has = (tag: string, path: string) =>
           ctx.git.run(['ls-tree', '--name-only', `refs/tags/${tag}`, path]).trim() !== ''
         const hasKeys = releaseKeys(ctx.root).length > 0
-        const { due, sign, without } = packageState(await gh.listReleases(), (tag) => {
+        const main = ctx.git.resolve(remoteMain(ctx))
+        // A tag beside main is no release of this train: it is not built, and hides no other.
+        const beside: string[] = []
+        const releases = (await gh.listReleases()).filter(({ tag_name: tag, draft }) => {
+          if (draft || agentVersion(tag) === undefined || !hasTag(ctx, tag)) return true
+          const at = ctx.git.run(['rev-parse', `refs/tags/${tag}^{commit}`]).trim()
+          if (ctx.git.isAncestor(at, main)) return true
+          beside.push(tag)
+          return false
+        })
+        const newest = newestAgentRelease(releases)
+        for (const tag of beside) {
+          const text = `the release ${tag} is not on main: ignored`
+          // An old one stays what it is; one above every release of main needs a person.
+          if (newerAgentRelease(tag, newest)) notice(ctx, 'warning', text)
+          else log(ctx, `- ${text}`)
+        }
+        const { due, sign, without } = packageState(releases, (tag) => {
           if (!hasTag(ctx, tag)) throw new ReleaseError(`the published release ${tag} has no tag`)
           if (!has(tag, 'agent/node/packaging/verify-release.sh')) return undefined
           const manifest = has(tag, 'agent/node/packaging/manifest')
@@ -957,16 +981,18 @@ export async function main(
         return 0
       }
       case 'attach-agent': {
-        const [tag, dir] = args
-        if (tag === undefined || dir === undefined) {
-          throw new ReleaseError('attach-agent needs a tag and a directory')
+        const [tag, commit, dir] = args
+        if (tag === undefined || commit === undefined || dir === undefined) {
+          throw new ReleaseError('attach-agent needs a tag, its commit and a directory')
         }
         if (gh === undefined) throw new ReleaseError('attach-agent needs a token')
         log(ctx, `## Package of ${tag}`)
         log(ctx)
         try {
           const keys = releaseKeys(ctx.root)
-          for (const line of await attachPackage(gh, tag, dir, keys, dryRun)) log(ctx, `- ${line}`)
+          const release = { tag, commit }
+          for (const line of await attachPackage(gh, release, dir, keys, dryRun))
+            log(ctx, `- ${line}`)
         } catch (e) {
           if (e instanceof GitHubError) throw e
           throw new ReleaseError(e instanceof Error ? e.message : String(e))

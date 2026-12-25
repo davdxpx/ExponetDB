@@ -26,6 +26,15 @@ async function closeTooltip(user: ReturnType<typeof userEvent.setup>): Promise<v
   await waitFor(() => expect(screen.queryByRole('tooltip')).toBeNull())
 }
 
+const READS = ['nodes.read', 'targets.read', 'backups.read'] as const
+
+/** Somebody whose role reads the installation: the rail offers a section only to who can use it. */
+function reader(): World {
+  const world = new World()
+  world.permissions = [...READS]
+  return world
+}
+
 describe('the tooltips of the icon rail', () => {
   async function railLink(name: string): Promise<HTMLElement> {
     const rail = await screen.findByRole('navigation', { name: 'Main navigation' })
@@ -35,7 +44,7 @@ describe('the tooltips of the icon rail', () => {
   it('name the section and its keys from the registry while the rail is collapsed', async () => {
     const user = userEvent.setup()
     setSidebarMode('collapsed')
-    mountApp('/audit', new World())
+    mountApp('/audit', reader())
     await screen.findByRole('heading', { level: 1, name: 'Audit' })
     await user.hover(await railLink('Databases'))
     const tip = await screen.findByRole('tooltip')
@@ -65,7 +74,7 @@ describe('the tooltips of the icon rail', () => {
     setSidebarMode('collapsed')
     const world = new World()
     // An auditor's permission: the rail offers Audit only to someone who can read it (F-9).
-    world.permissions = ['audit.read', 'nodes.read']
+    world.permissions = ['audit.read', ...READS]
     mountApp('/audit', world)
     await screen.findByRole('heading', { level: 1, name: 'Audit' })
     const keys: Record<string, string> = {
@@ -90,7 +99,7 @@ describe('the tooltips of the icon rail', () => {
     const user = userEvent.setup()
     setSidebarMode('collapsed')
     setLetterShortcuts(false)
-    mountApp('/audit', new World())
+    mountApp('/audit', reader())
     await screen.findByRole('heading', { level: 1, name: 'Audit' })
     await user.hover(await railLink('Databases'))
     const tip = await screen.findByRole('tooltip')
@@ -101,7 +110,7 @@ describe('the tooltips of the icon rail', () => {
   it('are not shown while the rail is expanded, which shows the labels itself', async () => {
     const user = userEvent.setup()
     setSidebarMode('open')
-    mountApp('/audit', new World())
+    mountApp('/audit', reader())
     await screen.findByRole('heading', { level: 1, name: 'Audit' })
     await user.hover(await railLink('Databases'))
     await new Promise((resolve) => setTimeout(resolve, 450))
@@ -111,7 +120,7 @@ describe('the tooltips of the icon rail', () => {
   it('have no accessibility violations with a tooltip open', async () => {
     const user = userEvent.setup()
     setSidebarMode('collapsed')
-    mountApp('/audit', new World())
+    mountApp('/audit', reader())
     await screen.findByRole('heading', { level: 1, name: 'Audit' })
     await user.hover(await railLink('Settings'))
     await screen.findByRole('tooltip')
@@ -164,7 +173,7 @@ describe('the page starts at its top', () => {
   })
 
   it('scrolls to the top on a page without a section menu too', async () => {
-    const { router } = mountApp('/audit', new World())
+    const { router } = mountApp('/audit', reader())
     await screen.findByRole('heading', { level: 1, name: 'Audit' })
     scrollTo(document.documentElement, 500)
     await act(() => router.navigate({ href: '/account' }))
@@ -241,7 +250,7 @@ describe("the recent databases when a person's page opens", () => {
   it('removes the lists of other people and keeps the own', async () => {
     rememberTarget(IDENTITY, 'shop/platform/staging')
     rememberTarget(OTHER, 'billing/api/live')
-    mountApp('/audit', new World())
+    mountApp('/audit', reader())
     await screen.findByRole('heading', { level: 1, name: 'Audit' })
     await waitFor(() =>
       expect(window.localStorage.getItem(`${RECENT_TARGETS_PREFIX}${OTHER}`)).toBeNull(),

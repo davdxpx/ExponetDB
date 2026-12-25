@@ -465,7 +465,7 @@ export class ExecutionRoleBindingSetKind extends RegistryKind {
     if (Object.values(roles).some((role) => typeof role !== 'string')) {
       throw new RegistryError('INTERNAL')
     }
-    return this.effect(async (tx) => {
+    return this.effect(ctx, async (tx) => {
       const current = await environmentRoleBindings(tx, projectId, environmentId)
       // Nothing is deleted: a binding that is dropped or changes ends; a new or changed one is inserted.
       for (const [alias, role] of Object.entries(current)) {
@@ -531,7 +531,7 @@ export class ExecutionRoleExceptionDeclareKind extends RegistryKind {
   }
 
   async run(ctx: ExecutionContext, c: Body) {
-    return this.effect(async (tx) => {
+    return this.effect(ctx, async (tx) => {
       await tx.query(
         'registry.kind.execution_role_exception.insert',
         `INSERT INTO registry.execution_role_exceptions
@@ -595,7 +595,7 @@ export class ExecutionRoleExceptionRevokeKind extends RegistryKind {
   }
 
   async run(ctx: ExecutionContext, c: Body) {
-    return this.effect(async (tx) => {
+    return this.effect(ctx, async (tx) => {
       const { rowCount } = await tx.query(
         'registry.kind.execution_role_exception.revoke',
         `UPDATE registry.execution_role_exceptions

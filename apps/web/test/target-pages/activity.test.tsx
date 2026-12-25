@@ -202,6 +202,35 @@ describe('the activity page', () => {
     expect(root.querySelector('[data-state="partial"]')).not.toBeNull()
   })
 
+  it('says one cause that every part shares once, and different ones one to a line', async () => {
+    const w = world()
+    for (const read of [OPERATIONS, FINDINGS, HEALTH]) w.fail('GET', read, 503, 'INTERNAL_ERROR')
+    mountOps(PAGE, w)
+    const once = await screen.findByRole(
+      'alert',
+      { name: 'Could not read history' },
+      { timeout: 15_000 },
+    )
+    expect(once.textContent).not.toMatch(/Changes:|Problems:|Health:/)
+    const reason = once.querySelector('p')?.textContent ?? ''
+    expect(reason).not.toBe('')
+    expect(once.textContent?.split(reason)).toHaveLength(2)
+    expect(once).toHaveTextContent('Error code INTERNAL_ERROR')
+    cleanup()
+    w.fail('GET', HEALTH, 403, 'PERMISSION_DENIED')
+    mountOps(PAGE, w)
+    const each = await screen.findByRole(
+      'alert',
+      { name: 'Could not read history' },
+      { timeout: 15_000 },
+    )
+    const lines = [...each.querySelectorAll('p')].flatMap((p) => p.textContent?.split('\n') ?? [])
+    expect(lines).toContain('Health: you do not have the permission diagnostics.read.')
+    expect(
+      lines.filter((line) => /^(Changes|Problems): could not be read\./.test(line)),
+    ).toHaveLength(2)
+  })
+
   it('asks only for what the chosen part shows', async () => {
     const w = world()
     w.fail('GET', FINDINGS, 500, 'INTERNAL_ERROR')

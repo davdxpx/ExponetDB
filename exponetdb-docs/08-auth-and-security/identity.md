@@ -359,7 +359,9 @@ the server and, where the Control Store can, by its guards as well
   credential is checked, except the identity bucket at the second step,
   which fails like a wrong code. A lock of an identity's bucket notifies
   the person and every other active owner (§2). Failures are audited in aggregate (`auth.login.failures`,
-  `auth.reauth.failures`, `auth.enrollment.failures`): at 5, at every
+  `auth.reauth.failures`, `auth.enrollment.failures`, `access.person_lookup.failures`
+  for addresses without an account when a role is given,
+  [authorization.md §3.4](./authorization.md#34-roles-given-in-one-product-or-project)): at 5, at every
   doubling and at the lock, with the bucket kind and count, never the
   address. A successful sign-in clears the account and identity buckets.
 - The client address is the TCP peer, or the address reported by a
@@ -389,6 +391,18 @@ recovery codes once. A first owner becomes owner only through the Control
 Store function that re-checks every precondition under the owner lock; an
 invited person gets no role. Redeeming a recovery link ends every session
 of the identity and deletes all its old factors.
+
+**An invitation and roles** **[OBSERVED]**. A role may be bound before the
+person has set themselves up. An invitation link works only while whoever
+issued it holds every permission of the roles the person has by then, each at
+a scope covering that role. This is asked when the link is redeemed and at
+every step up to completion, with the identity locked, so a role that is being
+written at that moment counts. Otherwise the answer is `LINK_INVALID`, and
+somebody who holds those permissions issues a new link; anybody else gets
+`PERMISSION_DENIED` for it. An invitation of a person without a role is not
+affected. The plan of a role is bound to whether the person had set themselves
+up when it was planned: if that changed before the role is written, the plan is
+stale (`PLAN_STALE`) and the role is planned again.
 
 **First-owner bootstrap.** `exponetdb bootstrap owner --email …` issues the
 setup link (30 minutes). While a first owner is pending, a new link needs

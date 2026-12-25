@@ -125,9 +125,15 @@ func (u *Major) UpgradedDirectory() string {
 // OldCopy is the copy as a member of the old cluster.
 func (u *Major) OldCopy() *Member {
 	data := u.work() + "/old"
-	return &Member{DataDirectory: data, ConnectionFile: u.work() + "/upstream.conf", EpochFile: u.New.EpochFile + "-copy-" + u.suffix(),
+	return &Member{removed: u.removed, DataDirectory: data, ConnectionFile: u.work() + "/upstream.conf", EpochFile: u.New.EpochFile + "-copy-" + u.suffix(),
 		Server:  &privateServer{u: u, bin: u.OldBin, data: data, conf: u.work() + "/old.conf"},
 		Connect: func(ctx context.Context) (*pgwire.Conn, error) { return u.connect(ctx, "postgres") }}
+}
+
+// removed: Discard began. It records that before it removes anything.
+func (u *Major) removed() (bool, error) {
+	last, err := u.New.closed(copiesSuffix)
+	return last >= u.Copy, err
 }
 
 func (u *Major) upgraded() *privateServer {
@@ -342,6 +348,11 @@ func (u *Major) Prepare(ctx context.Context, limits Limits) error {
 	if rec, err := u.New.readEpoch(); err != nil {
 		return err
 	} else if rec.Epoch > u.Copy {
+		return ErrSuperseded
+	}
+	if removed, err := u.removed(); err != nil {
+		return err
+	} else if removed {
 		return ErrSuperseded
 	}
 	// Convert asks again, but then the primary is fenced already.
@@ -1251,8 +1262,13 @@ func (u *Major) Discard(ctx context.Context, epoch int64) error {
 			return fmt.Errorf("%w: the new cluster is not in its place yet", ErrNoCopy)
 		}
 	}
+	// From here on every order for the copy that is still on its way is late.
+	if err := u.New.close(copiesSuffix, u.Copy); err != nil {
+		return err
+	}
 	old := u.OldCopy()
-	unlockCopy, err := old.lock(ctx)
+	// Not old.lock, which refuses from now on.
+	unlockCopy, err := old.lockFile(ctx)
 	if err != nil {
 		return err
 	}

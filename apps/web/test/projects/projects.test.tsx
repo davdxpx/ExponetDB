@@ -145,6 +145,20 @@ describe('the projects model', () => {
     })
     expect(rows[0]).toMatchObject({ unknown: 2, notApplied: 0 })
   })
+
+  it('does not count a discarded migration as left to apply, but as what an environment holds', () => {
+    const at = '2026-12-24T08:00:00.000Z'
+    const on = (state: string) => [{ environment: 'staging', state }]
+    const rows = streamRows({
+      environments: [{ slug: 'staging', tier: 'nonprod', target: null }],
+      bundles: [
+        { states: on('not_applied') },
+        { states: on('not_applied'), discardedAt: at },
+        { states: on('failed'), discardedAt: at },
+      ],
+    })
+    expect(rows[0]).toMatchObject({ notApplied: 1, failed: 1 })
+  })
 })
 
 describe('the projects portfolio', () => {

@@ -1,16 +1,5 @@
 import type { CredentialView, PgRole, PgSetting } from '@exponetdb/sdk/operations'
-import {
-  Checkbox,
-  Input,
-  Label,
-  Table,
-  TableBody,
-  TableCaption,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@exponetdb/ui'
+import { Checkbox, cn, Input, Label } from '@exponetdb/ui'
 import {
   DeadlineTime,
   KeyValueList,
@@ -41,6 +30,7 @@ import { CopyButton } from '../targets/copy.tsx'
 import { ConnectSection } from './connect-section.tsx'
 import { type DataReadModel, dataReadOf } from './data-read.ts'
 import { LifecycleSection } from './lifecycle-section.tsx'
+import { FACTS, ROW, RowList } from './row-list.tsx'
 import { readableSetting } from './setting-units.ts'
 
 const MODE_LABELS: Readonly<Record<DataReadModel['mode'], MessageKey>> = {
@@ -310,11 +300,13 @@ function PostgresSettings({ target }: { readonly target: Target }): ReactNode {
         missing={(value) => (value.truncated ? [t('configuration.postgres.more')] : undefined)}
         empty={{ isEmpty: (value) => value.settings.length === 0 }}
         ready={(value) => (
-          <SettingsTable
+          <SettingsList
             observed={<ReadFacts source={value.source} observedAt={value.observedAt} />}
-            settings={readSessionLast(value.settings).filter(
+            settings={value.settings.filter(
               (s) =>
                 (!changedOnly ||
+                  // Changed, though PostgreSQL still names the source of the running value.
+                  s.pendingRestart ||
                   // A setting the read's session sets itself may still differ on the cluster:
                   // it stays in the changed view with its "not visible" note (REV-DBX P3-3).
                   (s.source !== 'default' && s.source !== 'override')) &&
@@ -322,23 +314,12 @@ function PostgresSettings({ target }: { readonly target: Target }): ReactNode {
                   s.name.toLowerCase().includes(filter.toLowerCase()) ||
                   s.category.toLowerCase().includes(filter.toLowerCase())),
             )}
-            total={value.settings.length}
+            all={value.settings}
           />
         )}
       />
     </Section>
   )
-}
-
-/**
- * The settings with the ones ExponetDB's read session sets itself after the others (UXT-2 round 2
- * F-N9): they stay in the changed view with their note, but never push real changes down.
- */
-function readSessionLast(settings: readonly PgSetting[]): PgSetting[] {
-  return [
-    ...settings.filter((s) => s.source !== 'read_session'),
-    ...settings.filter((s) => s.source === 'read_session'),
-  ]
 }
 
 /** Where a live read comes from and when it was made (C-28), above its table. */
@@ -366,91 +347,113 @@ function ReadFacts({
   )
 }
 
-function SettingsTable({
+function SettingsList({
   settings,
-  total,
+  all,
   observed,
 }: {
+  /** The settings that pass the filters. */
   readonly settings: readonly PgSetting[]
-  readonly total: number
+  readonly all: readonly PgSetting[]
   readonly observed: ReactNode
 }): ReactNode {
+  // A setting the read's session sets itself has no value to show: named together under the
+  // others, so they never push real changes down (UXT-2 round 2 F-N9).
+  const visible = settings.filter((s) => s.source !== 'read_session')
+  const hidden = settings.filter((s) => s.source === 'read_session')
+  const waiting = all.filter((s) => s.pendingRestart)
   return (
-    <div className="flex flex-col gap-2">
+    <div className="flex flex-col gap-3">
       <p
         className="m-0 flex flex-wrap items-center gap-2 text-xs text-foreground-light"
         data-settings-count=""
       >
         {observed}
-        <span>{t('configuration.postgres.count', { shown: settings.length, total })}</span>
+        <span>
+          {t('configuration.postgres.count', { shown: settings.length, total: all.length })}
+        </span>
       </p>
-      {/* Wide values scroll inside the table, never the page (UXT-2 F13). */}
-      <div className="max-w-full overflow-x-auto" data-table-scroll="">
-        <Table>
-          <TableCaption className="sr-only">{t('configuration.postgres.caption')}</TableCaption>
-          <TableHeader>
-            <TableRow>
-              <TableHead scope="col">{t('configuration.postgres.column.name')}</TableHead>
-              <TableHead scope="col">{t('configuration.postgres.column.value')}</TableHead>
-              <TableHead scope="col">{t('configuration.postgres.column.source')}</TableHead>
-              <TableHead scope="col">{t('configuration.postgres.column.applies')}</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {settings.map((s) => (
-              <TableRow key={s.name} data-setting={s.name}>
-                <TableCell>
-                  <UntrustedName
-                    name={s.name}
-                    mono
-                    label={t('configuration.postgres.column.name')}
-                  />
-                  <div className="text-xs text-foreground-light">
-                    <UntrustedName name={s.category} label={t('configuration.postgres.category')} />
-                  </div>
-                </TableCell>
-                <TableCell className="max-w-[24rem] break-all">
-                  {s.source === 'read_session' ? (
-                    <span className="text-foreground-light" data-read-session="">
-                      {t('configuration.postgres.readSession')}
-                    </span>
-                  ) : s.withheld ? (
-                    <span className="text-foreground-light" data-withheld="">
-                      {t('configuration.postgres.withheld')}
-                    </span>
-                  ) : s.value === null ? (
-                    <span className="text-foreground-light">
-                      {t('configuration.postgres.noValue')}
-                    </span>
-                  ) : (
-                    <UntrustedName
-                      name={readableSetting(s.value, s.unit)}
-                      mono
-                      label={t('configuration.postgres.column.value')}
-                    />
-                  )}
-                  {s.pendingRestart ? (
-                    <div className="text-xs text-warning" data-pending-restart="">
-                      {t('configuration.postgres.pendingRestart')}
-                    </div>
-                  ) : null}
-                </TableCell>
-                <TableCell className="text-xs">
-                  {s.source === 'read_session'
-                    ? t('configuration.postgres.sourceSession')
-                    : s.source}
-                </TableCell>
-                <TableCell className="text-xs">
-                  {t(CONTEXT_TEXT[s.context] ?? 'configuration.postgres.context.other', {
-                    context: s.context,
-                  })}
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </div>
+      {waiting.length === 0 ? null : (
+        <div className="flex flex-col gap-1 text-sm" data-waiting-restart="">
+          <p className="m-0 font-medium text-warning-600">{t('configuration.postgres.waiting')}</p>
+          <SettingNames settings={waiting} />
+        </div>
+      )}
+      {settings.length === 0 ? (
+        <p className="m-0 text-sm text-foreground-light">{t('configuration.noMatch')}</p>
+      ) : null}
+      {visible.length === 0 ? null : (
+        <RowList label={t('configuration.postgres.caption')}>
+          {visible.map((s) => (
+            <SettingRow key={s.name} setting={s} />
+          ))}
+        </RowList>
+      )}
+      {hidden.length === 0 ? null : (
+        <div className="flex flex-col gap-1 text-xs text-foreground-light" data-read-session="">
+          <p className="m-0">{t('configuration.postgres.readSession')}</p>
+          <SettingNames settings={hidden} />
+        </div>
+      )}
     </div>
+  )
+}
+
+function SettingNames({ settings }: { readonly settings: readonly PgSetting[] }): ReactNode {
+  return (
+    <ul className="m-0 flex list-none flex-wrap gap-x-3 gap-y-1 p-0">
+      {settings.map((s) => (
+        <li key={s.name} data-setting-name={s.name} className="min-w-0 max-w-full break-words">
+          <UntrustedName name={s.name} mono label={t('configuration.postgres.column.name')} />
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+function SettingRow({ setting: s }: { readonly setting: PgSetting }): ReactNode {
+  return (
+    <li data-setting={s.name} className={ROW}>
+      <div className="min-w-0 break-words">
+        <UntrustedName name={s.name} mono label={t('configuration.postgres.column.name')} />
+        <div className="text-xs text-foreground-light">
+          <UntrustedName name={s.category} label={t('configuration.postgres.category')} />
+        </div>
+      </div>
+      <div className="flex min-w-0 flex-col gap-1">
+        <div className="min-w-0 break-words">
+          {s.withheld ? (
+            <span className="text-foreground-light" data-withheld="">
+              {t('configuration.postgres.withheld')}
+            </span>
+          ) : s.value === null ? (
+            <span className="text-foreground-light">{t('configuration.postgres.noValue')}</span>
+          ) : s.value === '' ? (
+            <span className="text-foreground-light">{t('configuration.postgres.emptyValue')}</span>
+          ) : (
+            <UntrustedName
+              name={readableSetting(s.value, s.unit)}
+              mono
+              label={t('configuration.postgres.column.value')}
+            />
+          )}
+        </div>
+        {s.pendingRestart ? (
+          <div className="text-xs font-medium text-warning-600" data-pending-restart="">
+            {t('configuration.postgres.pendingRestart')}
+          </div>
+        ) : null}
+        <p className={FACTS}>
+          <span>{t('configuration.postgres.setBy', { source: s.source })}</span>
+          <span>
+            {t('configuration.postgres.applies')}{' '}
+            {t(CONTEXT_TEXT[s.context] ?? 'configuration.postgres.context.other', {
+              context: s.context,
+            })}
+          </span>
+        </p>
+      </div>
+    </li>
   )
 }
 
@@ -497,7 +500,7 @@ function DatabaseRoles({ target }: { readonly target: Target }): ReactNode {
         ready={(value) => (
           <div className="flex flex-col gap-2">
             <ReadFacts source={value.source} observedAt={value.observedAt} />
-            <PgRoleTable roles={value.roles.filter((r) => predefined || !r.predefined)} />
+            <PgRoleList roles={value.roles.filter((r) => predefined || !r.predefined)} />
           </div>
         )}
       />
@@ -517,67 +520,55 @@ function attributesOf(role: PgRole): string[] {
   return out
 }
 
-function PgRoleTable({ roles }: { readonly roles: readonly PgRole[] }): ReactNode {
+function PgRoleList({ roles }: { readonly roles: readonly PgRole[] }): ReactNode {
+  if (roles.length === 0) {
+    return <p className="m-0 text-sm text-foreground-light">{t('configuration.noMatch')}</p>
+  }
   return (
-    <div className="max-w-full overflow-x-auto" data-table-scroll="">
-      <Table>
-        <TableCaption className="sr-only">{t('configuration.pgRoles.caption')}</TableCaption>
-        <TableHeader>
-          <TableRow>
-            <TableHead scope="col">{t('configuration.pgRoles.column.name')}</TableHead>
-            <TableHead scope="col">{t('configuration.pgRoles.column.attributes')}</TableHead>
-            <TableHead scope="col">{t('configuration.pgRoles.column.memberOf')}</TableHead>
-            <TableHead scope="col">{t('configuration.pgRoles.column.limits')}</TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {roles.map((role) => (
-            <TableRow key={role.name} data-pg-role={role.name}>
-              <TableCell>
-                <UntrustedName
-                  name={role.name}
-                  mono
-                  label={t('configuration.pgRoles.column.name')}
-                />
-              </TableCell>
-              <TableCell className="font-mono text-xs">
-                <span className={role.superuser ? 'text-destructive' : undefined}>
-                  {attributesOf(role).join(' ')}
+    <RowList label={t('configuration.pgRoles.caption')}>
+      {roles.map((role) => (
+        <li key={role.name} data-pg-role={role.name} className={ROW}>
+          <div className="min-w-0 break-words">
+            <UntrustedName name={role.name} mono label={t('configuration.pgRoles.column.name')} />
+          </div>
+          <div className="flex min-w-0 flex-col gap-1">
+            <span
+              className={cn('break-words font-mono text-xs', role.superuser && 'text-destructive')}
+            >
+              {attributesOf(role).join(' ')}
+            </span>
+            <div className={FACTS}>
+              <span className="min-w-0 break-words">
+                {t('configuration.pgRoles.column.memberOf')}{' '}
+                {role.memberOf.length === 0 ? t('configuration.pgRoles.none') : null}
+                {role.memberOf.map((m, i) => (
+                  <span key={m.role}>
+                    {i === 0 ? null : ', '}
+                    <UntrustedName
+                      name={m.role}
+                      mono
+                      label={t('configuration.pgRoles.column.memberOf')}
+                    />
+                    {m.admin ? ` ${t('configuration.pgRoles.admin')}` : null}
+                  </span>
+                ))}
+              </span>
+              <span>
+                {role.connectionLimit < 0
+                  ? t('configuration.pgRoles.noLimit')
+                  : t('configuration.pgRoles.limit', { n: role.connectionLimit })}
+              </span>
+              {role.validUntil === null ? null : (
+                <span>
+                  {t('configuration.pgRoles.validUntil')}{' '}
+                  <DeadlineTime at={role.validUntil} withDate />
                 </span>
-              </TableCell>
-              <TableCell className="text-xs">
-                {role.memberOf.length === 0
-                  ? t('configuration.pgRoles.none')
-                  : role.memberOf.map((m, i) => (
-                      <span key={m.role}>
-                        {i === 0 ? null : ', '}
-                        <UntrustedName
-                          name={m.role}
-                          mono
-                          label={t('configuration.pgRoles.column.memberOf')}
-                        />
-                        {m.admin ? ` ${t('configuration.pgRoles.admin')}` : null}
-                      </span>
-                    ))}
-              </TableCell>
-              <TableCell className="text-xs">
-                <div>
-                  {role.connectionLimit < 0
-                    ? t('configuration.pgRoles.noLimit')
-                    : t('configuration.pgRoles.limit', { n: role.connectionLimit })}
-                </div>
-                {role.validUntil === null ? null : (
-                  <div>
-                    {t('configuration.pgRoles.validUntil')}{' '}
-                    <DeadlineTime at={role.validUntil} withDate />
-                  </div>
-                )}
-              </TableCell>
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
-    </div>
+              )}
+            </div>
+          </div>
+        </li>
+      ))}
+    </RowList>
   )
 }
 
@@ -614,56 +605,54 @@ function CredentialRows({ clusterId }: { readonly clusterId: string }): ReactNod
       permission="registry.manage"
       missing={(value) => (value.truncated ? [t('configuration.roles.more')] : undefined)}
       empty={{ isEmpty: (value) => value.items.length === 0 }}
-      ready={(value) => <CredentialTable credentials={value.items} />}
+      ready={(value) => <CredentialList credentials={value.items} />}
     />
   )
 }
 
-function CredentialTable({
+function CredentialList({
   credentials,
 }: {
   readonly credentials: readonly CredentialView[]
 }): ReactNode {
   return (
-    <Table>
-      <TableCaption className="sr-only">{t('configuration.roles.caption')}</TableCaption>
-      <TableHeader>
-        <TableRow>
-          <TableHead scope="col">{t('configuration.roles.column.role')}</TableHead>
-          <TableHead scope="col">{t('configuration.roles.column.access')}</TableHead>
-          <TableHead scope="col">{t('configuration.roles.column.state')}</TableHead>
-          <TableHead scope="col">{t('configuration.roles.column.verified')}</TableHead>
-        </TableRow>
-      </TableHeader>
-      <TableBody>
-        {credentials.map((credential) => (
-          <TableRow key={credential.id} data-credential={credential.id}>
-            <TableCell>
-              <UntrustedName
-                name={credential.roleName}
-                mono
-                label={t('configuration.roles.column.role')}
-              />
-            </TableCell>
-            <TableCell>{credential.accessRole}</TableCell>
-            <TableCell>
-              {credential.state}
+    <RowList label={t('configuration.roles.caption')}>
+      {credentials.map((credential) => (
+        <li key={credential.id} data-credential={credential.id} className={ROW}>
+          <div className="min-w-0 break-words">
+            <UntrustedName
+              name={credential.roleName}
+              mono
+              label={t('configuration.roles.column.role')}
+            />
+          </div>
+          <div className="flex min-w-0 flex-col gap-1">
+            <span>
+              {t('configuration.roles.column.state')} {credential.state}
               {credential.failureCode === null ? null : (
-                <div className="font-mono text-xs text-foreground-light">
+                <span className="ml-2 break-all font-mono text-xs text-foreground-light">
                   {credential.failureCode}
-                </div>
+                </span>
               )}
-            </TableCell>
-            <TableCell>
-              {credential.verifiedAt === null ? (
-                t('configuration.roles.notVerified')
-              ) : (
-                <ObservedTime observedAt={credential.verifiedAt} withDate />
-              )}
-            </TableCell>
-          </TableRow>
-        ))}
-      </TableBody>
-    </Table>
+            </span>
+            <p className={FACTS}>
+              <span>
+                {t('configuration.roles.column.access')} {credential.accessRole}
+              </span>
+              <span>
+                {credential.verifiedAt === null ? (
+                  t('configuration.roles.notVerified')
+                ) : (
+                  <>
+                    {t('configuration.roles.column.verified')}{' '}
+                    <ObservedTime observedAt={credential.verifiedAt} withDate />
+                  </>
+                )}
+              </span>
+            </p>
+          </div>
+        </li>
+      ))}
+    </RowList>
   )
 }

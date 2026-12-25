@@ -24,6 +24,7 @@ import {
   formatDuration,
   formatWait,
   type LockGraph,
+  type LockWait,
   type Session,
   type SessionList,
   sessionsByPid,
@@ -32,6 +33,7 @@ import {
   type TreeNode,
   waitMillis,
 } from './model.ts'
+import { SessionOperation } from './session-operation.tsx'
 
 /** The statement of a blocker is cut short: the full redacted text is on the Connections page. */
 const BLOCKER_STATEMENT_CODE_POINTS = 240
@@ -61,6 +63,8 @@ export function LockGraphView(props: {
   readonly graph: LockGraph
   readonly headingLevel: 3 | 4
   readonly sessions: Readable<SessionList>
+  /** Only the tree: the page around it names the read and leads to the whole graph. */
+  readonly treeOnly?: boolean
 }): ReactNode {
   const { graph } = props
   const tree = buildBlockingTree(graph.waits)
@@ -71,6 +75,14 @@ export function LockGraphView(props: {
     [list],
   )
   const join: Join = { byPid }
+  if (props.treeOnly === true) {
+    return (
+      <div className="flex flex-col gap-2" data-lock-graph="">
+        <SessionJoinNote sessions={props.sessions} graphObservedAt={graph.observedAt} />
+        <TreeView tree={tree} observedAt={graph.observedAt} join={join} />
+      </div>
+    )
+  }
   return (
     <div className="flex flex-col gap-4" data-lock-graph="">
       <Observation source={graph.source} observedAt={graph.observedAt} />
@@ -116,15 +128,7 @@ export function LockGraphView(props: {
                 </TableCell>
                 <TableCell>{formatWait(waitMillis(wait, graph.observedAt))}</TableCell>
                 <TableCell>
-                  {wait.exponetdbOperationId === null ? (
-                    t('connections.operation.none')
-                  ) : (
-                    <UntrustedName
-                      name={wait.exponetdbOperationId}
-                      mono
-                      label={t('locks.column.operation')}
-                    />
-                  )}
+                  <WaitOperation wait={wait} join={join} />
                 </TableCell>
               </TableRow>
             ))}
@@ -222,6 +226,19 @@ function TreeView(props: {
   )
 }
 
+/**
+ * The operation a waiting session names. The lock graph knows it only from the
+ * application name, which any client can set, so the role of the joined session
+ * decides when there is one.
+ */
+function WaitOperation(props: { readonly wait: LockWait; readonly join: Join }): ReactNode {
+  const { wait, join } = props
+  const session = join.byPid?.get(wait.waitingPid)
+  if (session !== undefined) return <SessionOperation session={session} />
+  if (wait.exponetdbOperationId === null) return t('connections.operation.none')
+  return <UntrustedName name={wait.exponetdbOperationId} mono label={t('locks.column.operation')} />
+}
+
 function TreeItem(props: {
   readonly node: TreeNode
   readonly observedAt: string
@@ -248,6 +265,11 @@ function TreeItem(props: {
             </>
           )}
           )
+        </span>
+      )}
+      {wait === undefined || wait.exponetdbOperationId === null ? null : (
+        <span className="block text-xs text-foreground-light">
+          {t('locks.column.operation')}: <WaitOperation wait={wait} join={join} />
         </span>
       )}
       {node.alsoBlockedBy.length === 0 ? null : (

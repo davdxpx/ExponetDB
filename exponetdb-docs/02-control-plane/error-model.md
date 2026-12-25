@@ -308,6 +308,7 @@ later without changes).
 | `QUERY_PARSE_ERROR` | 422 | no | Parser rejected the statement; position given. |
 | `DATA_READ_NOT_PERMITTED` | 403 | no | Data reads disabled on this target or tier for this client. |
 | `STATEMENT_NOT_AVAILABLE` | 404 | no | (Wave 8, owner decision S2) The raw statement view found no text for the digest on the target at request time; `details.reason`: `not_held` (no statistics view the target offers holds a statement with this digest now), `digest_mismatch` (the named session runs another statement now), `extension_missing` (not in `pg_stat_activity`, and `pg_stat_statements` is not installed or not loaded, so the aggregated statements could not be searched), `target_unreachable` (the target could not be read: not active, no connection, credential, TLS or timeout). Never stale or invented text ([`../03-database-model/statement-redaction.md` §4](../03-database-model/statement-redaction.md#4-raw-text-access)). |
+| `CATALOG_TOO_LARGE` | 413 | no | Who may do what in a database ([`database-access.md`](../03-database-model/database-access.md)): the catalog holds more roles and relations than can be answered completely, or the name asked for is not among the part that was read. |
 | `SAMPLE_STALE` | 200 with warning / 503 | yes | Requested diagnostics older than freshness threshold and live read failed. |
 
 ### Generic

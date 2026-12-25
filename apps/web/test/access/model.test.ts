@@ -378,7 +378,20 @@ describe('what a client card shows and offers', () => {
       effectivePermissions: permissions,
     })
     expect(canManageAccess(me([{ permission: 'access.read', scopes: [] }]))).toBe(false)
-    expect(canManageAccess(me([{ permission: 'access.manage', scopes: [] }]))).toBe(true)
+    expect(
+      canManageAccess(me([{ permission: 'access.manage', scopes: [{ kind: 'global' }] }])),
+    ).toBe(true)
+    // Accounts, clients and keys belong to the installation: a role in one product changes none.
+    expect(
+      canManageAccess(
+        me([
+          {
+            permission: 'access.manage',
+            scopes: [{ kind: 'product', productId: 'prd_01JZ0000000000000000000001' }],
+          },
+        ]),
+      ),
+    ).toBe(false)
   })
 
   it('keeps the old addresses as sign-in return targets, never as a prefix', () => {

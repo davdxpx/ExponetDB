@@ -55,6 +55,8 @@ export const errorCodeMessages = {
     'No break-glass grant can be activated or used for this request.',
   'errorCode.CAPABILITY_UNAVAILABLE':
     'The capability is not available here: the node does not report this capability version, the cluster is external, or a required extension is missing (see details).',
+  'errorCode.CATALOG_TOO_LARGE':
+    'The catalog of this database is too large to answer this in one read.',
   'errorCode.CLIENT_METADATA_INVALID':
     'The client metadata document could not be fetched safely or is not valid.',
   'errorCode.CLIENT_NOT_APPROVED':

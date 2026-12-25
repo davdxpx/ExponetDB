@@ -1,0 +1,5 @@
+# What the host scenarios ask of a node agent that not every release can do, with the commit on
+# main that brought it. mixed-versions.sh names what an older agent lacks; a release that has the
+# commit has to pass. Remove a line once both releases that are drilled have it.
+f633408c9dbcdb73bad8ecaba0d72e262d586422 carries-on-when-stopped
+bdf9d390939473e5225e3ae1df16bf3122f83806 takes-rules-back

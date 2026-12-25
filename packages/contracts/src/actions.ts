@@ -703,6 +703,16 @@ export const ACTIONS = {
     wave: 'M',
     basis: 'sql-execution-security.md §1 (engine-authored introspection; maturation DBX)',
   }),
+  'database_access.get': read(
+    'See who may do what in a target database',
+    'target',
+    'diagnostics.read',
+    {
+      wave: 'M',
+      basis:
+        'database-access.md §4 (engine-authored catalog reads; the application also asks for schema.object.get at the target)',
+    },
+  ),
   'query_stats.list': read('List statement statistics', 'target', 'diagnostics.read', {
     wave: '9',
   }),
@@ -1613,6 +1623,14 @@ export const ACTIONS = {
   'role.list': accessRead('List built-in roles'),
   'role.get': accessRead('Get a role and its permissions'),
   'role_binding.list': accessRead('List role bindings'),
+  'product.role.list': read('List the roles that reach a product', 'product', 'access.manage', {
+    clientKinds: HUMAN,
+    basis: 'authorization.md §3.4',
+  }),
+  'project.role.list': read('List the roles that reach a project', 'project', 'access.manage', {
+    clientKinds: HUMAN,
+    basis: 'authorization.md §3.4',
+  }),
   'access_review.list': accessRead('Review live role bindings that reach production', {
     wave: 'M',
     basis: 'authorization.md §3.3 (maturation initiative, UXT-3 F-2)',

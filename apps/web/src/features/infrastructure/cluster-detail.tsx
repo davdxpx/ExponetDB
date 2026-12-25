@@ -28,9 +28,9 @@ import { describeError, t } from '../../lib/i18n/i18n.ts'
 import { classifyFailure } from '../../lib/query/errors.ts'
 import { toReadable } from '../../lib/query/readable.ts'
 import { useMe } from '../../lib/session/guard.tsx'
+import { holdsForAll } from '../../lib/session/holds-at.ts'
 import { targetHref } from '../../shell/navigation.ts'
 import { NotFoundPage } from '../../shell/not-found.tsx'
-import { holds } from '../access/fields.tsx'
 import { ACCESS_ROLES, credentialListQuery } from '../credentials/keys.ts'
 import { usePlanRequest } from './actions.ts'
 import { BootstrapSql } from './bootstrap-sql.tsx'
@@ -633,7 +633,7 @@ function EndpointTable({
   readonly cluster: Cluster
   readonly tier: 'prod' | 'nonprod'
 }): ReactNode {
-  const canChange = holds(useMe(), 'registry.manage')
+  const canChange = holdsForAll(useMe(), 'registry.manage')
   return (
     <Table>
       <TableCaption className="sr-only">{t('infra.cluster.endpoints.what')}</TableCaption>

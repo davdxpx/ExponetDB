@@ -64,8 +64,9 @@ export function unrestricted(r: GrantRestrictions): boolean {
  *   pure read of the installation itself (version and contract information),
  *   which reveals nothing about any target.
  *
- * A restricted grant can therefore never manage access, policy or anything
- * else installation-wide, so a nonprod grant cannot grant itself production.
+ * A restricted grant can therefore never manage policy or anything else
+ * installation-wide. A role inside its restriction it can at most plan
+ * (authorization.md §3.4); applying that needs a browser session.
  */
 export function restrictionDenial(
   restrictions: GrantRestrictions,

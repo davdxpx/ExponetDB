@@ -1109,6 +1109,7 @@ export const ERROR_GUIDANCE = {
     },
   },
   STATEMENT_NOT_AVAILABLE: { resolution: 'none' },
+  CATALOG_TOO_LARGE: { resolution: 'fix_input' },
   SAMPLE_STALE: {
     resolution: 'retry',
     pollAfterSeconds: 60,

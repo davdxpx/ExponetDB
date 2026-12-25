@@ -9,6 +9,9 @@ import {
   configRuns,
   excerptCause,
   fragmentHolds,
+  hbaHostState,
+  hbaLeftAsItWas,
+  hbaLoaded,
   hbaLockOut,
   hbaRuleShows,
   helperRefusal,
@@ -23,6 +26,7 @@ import {
   rolesShow,
   scramVerifier,
   settingExpectations,
+  stepFollowed,
   tlsProofValid,
 } from '../src/index.ts'
 
@@ -649,6 +653,94 @@ describe('the reload proof of a configuration change (ADR-0025)', () => {
     expect(
       reloadProven(failed(['write_file:succeeded', 'reload:succeeded']), 'postgres.hba.apply@2'),
     ).toBe(false)
+  })
+
+  it('of access rules is the reload step after the written file, in a failed statement', () => {
+    const proves = (steps: string[]) => stepFollowed(failed(steps), 'write_file', 'reload')
+    expect(proves(['write_file:succeeded', 'check_rules:succeeded', 'reload:succeeded'])).toBe(true)
+    expect(proves(['write_file:running'])).toBe(false)
+    expect(proves(['write_file:succeeded', 'check_rules:succeeded'])).toBe(false)
+    expect(proves(['reload:succeeded', 'write_file:succeeded'])).toBe(false)
+    expect(stepFollowed(undefined, 'write_file', 'reload')).toBe(false)
+    expect(stepFollowed({ end: 'expired', jobId: 'j' }, 'write_file', 'reload')).toBe(false)
+  })
+
+  it('knows when access rules were not written, or were put back', () => {
+    const refused = (helperCode: string) =>
+      hbaLeftAsItWas({ ...failed(['check:succeeded', 'write_file:running']), helperCode })
+    expect(refused('precondition_failed')).toBe(true)
+    expect(refused('failed')).toBe(false)
+    expect(refused('outcome_unknown')).toBe(false)
+    expect(refused('replayed')).toBe(false)
+    const left = (steps: string[]) => hbaLeftAsItWas(failed(steps))
+    expect(left(['write_file:succeeded', 'restore:succeeded'])).toBe(true)
+    // The helper wrote, its answer was lost, and the agent put the file back.
+    expect(left(['write_file:running', 'restore:succeeded'])).toBe(true)
+    expect(left(['write_file:running', 'write_file:succeeded', 'check_rules:succeeded'])).toBe(
+      false,
+    )
+    expect(left(['write_file:succeeded'])).toBe(false)
+    expect(left(['write_file:running'])).toBe(false)
+    expect(hbaLeftAsItWas(undefined)).toBe(false)
+  })
+
+  it('says of access rules what the file and the statement prove, whatever was cut off', () => {
+    const lost = ['write_file:running']
+    const wrote = [...lost, 'write_file:succeeded']
+    const checked = [...wrote, 'check_rules:succeeded']
+    const reload = 'reload:succeeded'
+    const began = 'restore:running'
+    const restore = [began, 'restore:succeeded']
+    const refused = (helperCode: string) => ({ ...failed(lost), helperCode })
+    const unproven = { end: 'unproven', jobId: 'j', why: 'outcome_unknown' } as const
+    // The file: as before the job; as before, and it held the planned rules already; new, with the
+    // planned rules (the job's, or someone else's). `loaded` and `open`: applied, and proven to be
+    // in effect or not.
+    const none = ['not_applied', 'not_applied', 'not_applied'] as const
+    const cases: [JobEnd | undefined, string, string, string][] = [
+      // It never began.
+      [{ ...failed(['check:succeeded']), effectBegan: false }, ...none],
+      [{ ...failed([]), effectBegan: false }, ...none],
+      [{ end: 'expired', jobId: 'j' }, ...none],
+      // Nothing was written, or it was put back before anything loaded it.
+      [refused('precondition_failed'), ...none],
+      [failed([...lost, ...restore]), ...none],
+      [failed([...wrote, ...restore]), ...none],
+      [refused('failed'), 'not_applied', 'open', 'open'],
+      [failed(lost), 'not_applied', 'open', 'open'],
+      [failed([...lost, began]), 'not_applied', 'open', 'open'],
+      [failed(wrote), 'not_applied', 'open', 'open'],
+      // PostgreSQL was told to load the rules, and whether it did is open.
+      [failed(checked), 'unknown', 'open', 'open'],
+      [failed([...checked, ...restore]), 'unknown', 'open', 'open'],
+      [failed([...checked, reload]), 'unknown', 'loaded', 'loaded'],
+      [failed([...checked, reload, ...restore]), 'unknown', 'loaded', 'open'],
+      [failed([...checked, reload, began]), 'unknown', 'loaded', 'open'],
+      // An earlier agent: it lists neither the begin of the restore nor the reload after it.
+      [failed([...checked, reload, 'restore:succeeded']), 'unknown', 'loaded', 'open'],
+      // The answer to the restore was lost: this may have loaded either file.
+      [failed([...checked, began, reload]), 'unknown', 'loaded', 'open'],
+      [failed([...checked, reload, began, reload]), 'unknown', 'loaded', 'open'],
+      // PostgreSQL loaded the file that was put back. It may have held the rules, not in effect yet.
+      [failed([...checked, ...restore, reload]), 'not_applied', 'loaded', 'not_applied'],
+      [failed([...checked, reload, ...restore, reload]), 'not_applied', 'loaded', 'not_applied'],
+      // Nothing usable.
+      [failed([]), 'unknown', 'open', 'open'],
+      [unproven, 'unknown', 'open', 'open'],
+      [undefined, 'unknown', 'open', 'open'],
+    ]
+    const told = (same: boolean, shows: boolean, end: JobEnd | undefined) => {
+      const state = hbaHostState(same, shows, end)
+      return state !== 'applied' ? state : hbaLoaded(same, end) ? 'loaded' : 'open'
+    }
+    for (const [end, before, held, written] of cases) {
+      const name = JSON.stringify(end)
+      expect(told(true, false, end), name).toBe(before)
+      expect(told(true, true, end), name).toBe(held)
+      expect(told(false, true, end), name).toBe(written)
+      // Someone else's file, without the rules.
+      expect(told(false, false, end), name).toBe(written === 'not_applied' ? written : 'unknown')
+    }
   })
 
   it('lets a recovered statement verify a change the host shows as loaded', () => {

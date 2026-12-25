@@ -594,6 +594,16 @@ creation, credential preparation and the recording of a node's trusted keys
 do: a worker that lost its lease writes nothing and no audit event says it
 did, and its successor reconciles from what is there. The execution
 context always carries the lease owner; a missing one is never a pass.
+The registry kinds, the record kinds of backups and the access kinds are fenced
+too (2026-12-24): a transaction in which they change the Control Store
+(`RegistryKind.effect`, `AccessKind.effect`) checks the lease first.
+`target.register` also asks right before the COMMIT of the marker in the target;
+only that COMMIT itself can still outlast the lease. Not fenced are records of
+what a worker already did or read: a registration's snapshot, the audit event
+of an observed registration, and the rows and results of backup runs.
+A renewal without an answer counts like a failed one: one renewal interval
+before the lease ends the worker aborts the step's signal and sends no further
+renewal.
 The fence covers those writes; a credential rotation's later decisions
 (writing the pending credential, failing or activating it) are not fenced
 but compare and set on locked rows instead: the pending credential is
