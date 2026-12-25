@@ -2,7 +2,7 @@ import { type ChildProcess, execFile, spawn } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { chmod, chown, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { connect, createServer } from 'node:net'
+import { connect } from 'node:net'
 import { dirname, join } from 'node:path'
 import { connect as tlsConnect } from 'node:tls'
 import { fileURLToPath } from 'node:url'
@@ -22,6 +22,7 @@ import { composeAccess } from '../src/composition/access.ts'
 import type { GatewayConfig, ServeConfig, WorkerConfig } from '../src/config/env.ts'
 import { createPublicApp, httpMetrics } from '../src/interfaces/http/app.ts'
 import { runGateway, runWorker } from '../src/roles/roles.ts'
+import { freePort } from './support/free-port.ts'
 import { organization, placeTarget } from './support/node-world.ts'
 
 /**
@@ -100,17 +101,6 @@ async function psql(query: string, database = 'postgres'): Promise<string> {
     query,
   ])
   return stdout.trim()
-}
-
-async function freePort(): Promise<number> {
-  return new Promise((done) => {
-    const s = createServer()
-    s.listen(0, '127.0.0.1', () => {
-      const address = s.address()
-      const port = typeof address === 'object' && address !== null ? address.port : 0
-      s.close(() => done(port))
-    })
-  })
 }
 
 async function eventually<T>(
