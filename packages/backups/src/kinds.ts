@@ -108,7 +108,7 @@ export class BackupRepositoryAdoptKind extends RegistryKind {
   }
 
   async run(ctx: ExecutionContext, c: Body) {
-    return this.effect(async (tx) => {
+    return this.effect(ctx, async (tx) => {
       await tx.query(
         'backups.kind.adopt.insert',
         `INSERT INTO backups.repositories (repository_id, cluster_id, layer, engine, provider, endpoint_host, region,
@@ -182,7 +182,7 @@ export class BackupRepositoryOwnershipKind extends RegistryKind {
 
   async run(ctx: ExecutionContext, c: Body) {
     if (c.text('to') !== 'adopted_runs') return 'not_applied' as const
-    return this.effect(async (tx) => {
+    return this.effect(ctx, async (tx) => {
       const { rowCount } = await tx.query(
         'backups.kind.ownership.update',
         `UPDATE backups.repositories SET ownership = 'adopted_runs', revision = revision + 1, changed_by_operation_id = $2
@@ -241,7 +241,7 @@ export class BackupRepositoryRetireKind extends RegistryKind {
   }
 
   async run(ctx: ExecutionContext, c: Body) {
-    return this.effect(async (tx) => {
+    return this.effect(ctx, async (tx) => {
       await closeReleasedRuns(tx, c.text('clusterId'))
       const { rowCount } = await tx.query(
         'backups.kind.retire.update',
@@ -304,7 +304,7 @@ export class BackupOfflineKeyAttestKind extends RegistryKind {
       statement: c.text('statement'),
     }
     const subject = { clusterId: c.id('cls', 'clusterId') }
-    return this.effect(async (tx) => {
+    return this.effect(ctx, async (tx) => {
       // The guard sets the time to the database's and refuses anything but this one change.
       const { rows } = await tx.query(
         'backups.kind.attest_offline_key.update',
@@ -369,7 +369,7 @@ export class BackupRepositoryCheckKind extends RegistryKind {
       checkedAt: c.text('checkedAt'),
       recordedBy: c.id('idn', 'recordedBy'),
     }
-    return this.effect(async (tx) => {
+    return this.effect(ctx, async (tx) => {
       await tx.query(
         'backups.kind.record_check.insert',
         `INSERT INTO backups.repository_checks
@@ -430,7 +430,7 @@ export class BackupPolicySetKind extends RegistryKind {
   async run(ctx: ExecutionContext, c: Body) {
     const body = c.raw('body')
     if (!isJsonObject(body)) return 'not_applied' as const
-    return this.effect(async (tx) => {
+    return this.effect(ctx, async (tx) => {
       await tx.query(
         'backups.kind.policy.supersede',
         `UPDATE backups.policies SET state = 'superseded' WHERE cluster_id = $1 AND state = 'active'`,

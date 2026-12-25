@@ -396,6 +396,21 @@ func (l *link) set(cut, stalled bool) {
 	}
 }
 
+// works waits for the end of an outage.
+func (l *link) works(ctx context.Context) error {
+	for {
+		l.mu.Lock()
+		ok := !l.cut && !l.stalled.Load()
+		l.mu.Unlock()
+		if ok {
+			return nil
+		}
+		if err := pause(ctx); err != nil {
+			return err
+		}
+	}
+}
+
 // ----- a replicated pair -----
 
 type pair struct {
@@ -820,6 +835,9 @@ func (p *pair) finish(primary, standby *node, e int64, promo Promotion) {
 }
 
 // build makes the standby again from the primary, in an operation of its own.
+// After a copy that failed, the next one waits until the link works: over a cut
+// link it fails within milliseconds, and two short outages would use up every
+// try. The tries are for what goes wrong without an outage.
 func (p *pair) build(primary, standby *node) (int64, Promotion) {
 	p.epoch++
 	e := p.epoch
@@ -827,6 +845,10 @@ func (p *pair) build(primary, standby *node) (int64, Promotion) {
 	for tries := 0; ; tries++ {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		source, err := p.copy(ctx, primary, standby, e)
+		if err != nil {
+			p.log("copy %s: %v", primary.name, err)
+			_ = primary.link.works(ctx)
+		}
 		cancel()
 		if err == nil {
 			until(p, "place the copy on "+standby.name, noValue(func(ctx context.Context) error {
@@ -834,7 +856,6 @@ func (p *pair) build(primary, standby *node) (int64, Promotion) {
 			}))
 			return e, source.Promotion
 		}
-		p.log("copy %s: %v", primary.name, err)
 		if tries > 20 {
 			p.t.Fatalf("copy %s: %v", primary.name, err)
 		}
@@ -1289,6 +1310,19 @@ func labContext(t *testing.T) context.Context {
 	ctx, cancel := context.WithTimeout(context.Background(), forLateServers(time.Minute))
 	t.Cleanup(cancel)
 	return ctx
+}
+
+// labRound gives one round of a test that goes through many the time a whole
+// test has. One limit for all rounds together says how fast the machine is, not
+// whether a step hangs; this one still ends a step that does. A test that fails
+// says how long each round took.
+func labRound(t *testing.T, what string, round func(ctx context.Context)) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), forLateServers(time.Minute))
+	defer cancel()
+	began := time.Now()
+	defer func() { t.Logf("%s: %s", what, time.Since(began).Round(time.Millisecond)) }()
+	round(ctx)
 }
 
 // Configuration that would undo the fence later is refused before anything

@@ -553,12 +553,14 @@ export async function eventTriggerFunctionsForeign(session: TargetSession): Prom
  * in one transaction of a migrator session that holds the schema lock:
  * after `preflightStamp` passes, the schema and tables are created as the
  * ledger owner and the marker and ledger metadata are inserted as the
- * migrator.
+ * migrator. `stillHolds` is asked last, right before COMMIT: when it says no
+ * or fails, the transaction rolls back (`stamp_failed`) and nothing is written.
  */
 export async function stampTarget(
   session: TargetSession,
   stamp: Stamp,
   expectedSystemId: string,
+  stillHolds: () => Promise<boolean> = async () => true,
 ): Promise<StampResult> {
   const pre = await preflightStamp(session, stamp, expectedSystemId)
   if (pre.status === 'already_stamped') {
@@ -586,6 +588,7 @@ export async function stampTarget(
           expectedSystemId,
         ])
         await session.query(INSERT_META, [LEDGER_SCHEMA_VERSION, stamp.projectId])
+        if (!(await stillHolds())) throw new StampRefused('stamp_failed')
         statementsDone = true
       },
       { statementTimeoutMs: 60_000, lockTimeoutMs: 5000 },
