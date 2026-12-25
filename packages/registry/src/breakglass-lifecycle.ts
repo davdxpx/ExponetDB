@@ -65,10 +65,24 @@ function subjectOf(record: BreakGlassGrantRecord): NotificationSubject {
     tier: record.target.tier,
     rules: [...record.rules],
     expiresAt: record.expiresAt,
+    opensAt: opensAtOf(record),
     activatedBy: { identityId: record.activatedBy.identityId },
     riskTier: record.activation?.riskTier ?? null,
     notificationMode: record.activation?.notificationMode ?? null,
   }
+}
+
+/** When a grant will open or opened by its window; null without one, once released or revoked. */
+export function opensAtOf(record: {
+  readonly state: BreakGlassGrantRecord['state']
+  readonly objectionWindow?:
+    | { readonly opensAt: string; readonly release?: object | null | undefined }
+    | null
+    | undefined
+}): string | null {
+  const window = record.objectionWindow
+  if (window === null || window === undefined || record.state === 'revoked') return null
+  return (window.release ?? null) === null ? window.opensAt : null
 }
 
 function payloadOf(record: BreakGlassGrantRecord, extra: JsonObject = {}): JsonObject {
@@ -83,6 +97,7 @@ function payloadOf(record: BreakGlassGrantRecord, extra: JsonObject = {}): JsonO
         targetPath: record.target.path,
         tier: record.target.tier,
         expiresAt: record.expiresAt,
+        opensAt: opensAtOf(record),
       },
     ],
     rules: [...record.rules],

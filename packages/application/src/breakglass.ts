@@ -2,11 +2,13 @@ import { createHash } from 'node:crypto'
 import { appendAuditEvent } from '@exponetdb/audit'
 import {
   AuthError,
+  type BreakGlassFacts,
   type NotificationChannel,
   type PendingDelivery,
   recordNotification,
 } from '@exponetdb/auth'
 import {
+  BREAK_GLASS_OBJECTION_MINUTES,
   BreakGlassActivationSchema,
   type BreakGlassActivation as BreakGlassActivationView,
   type BreakGlassAvailability,
@@ -60,7 +62,9 @@ import {
   listChannels,
   listInbox,
   type NotificationSubject,
+  objectionWindowApplies,
   openBreakGlassGrants,
+  opensAtOf,
   ownersAndAdmins,
   type PageRequest,
   planChannelChange,
@@ -75,12 +79,14 @@ import {
   recordBreakGlassEvent,
   recordBreakGlassGrant,
   recordInProduct,
+  releaseBreakGlassGrant,
   reviewBreakGlassGrant,
   reviewOverdueDays,
   revokeBreakGlassGrant,
   siblingGrants,
   stopWorkUnderGrant,
   usesOfGrant,
+  WINDOW_OPEN,
 } from '@exponetdb/registry'
 import type { CallerLike, Idempotency, RegistryHost } from './registry.ts'
 
@@ -473,6 +479,7 @@ export class BreakGlassUseCases {
                   reasonLength: [...grant.reason].length,
                   reasonSha256,
                   expiresAt: grant.expiresAt,
+                  opensAt: grant.objectionWindow?.opensAt ?? null,
                   maxUses: grant.maxUses,
                   riskTier,
                   notificationMode,
@@ -498,6 +505,7 @@ export class BreakGlassUseCases {
                   targetPath: t?.path ?? null,
                   tier: t?.tier ?? null,
                   expiresAt: g.expiresAt,
+                  opensAt: g.objectionWindow?.opensAt ?? null,
                 }
               }),
               rules,
@@ -509,12 +517,23 @@ export class BreakGlassUseCases {
           })
           // E-mail stays behind OD-21: with a configured channel, the earlier per-person path.
           if (emailChannel !== undefined) {
+            const facts: BreakGlassFacts = {
+              activatedBy: personLabel(actor.label),
+              grants: grants.map((g) => ({
+                target: targets.find((t) => t.targetId === g.targetId)?.path ?? g.targetId,
+                url: grantUrl(this.#d.publicOrigin, g),
+              })),
+              rules,
+              opensAt: grants[0]?.objectionWindow?.opensAt ?? null,
+              expiresAt: grants[0]?.expiresAt ?? null,
+            }
             for (const recipient of await emailRecipients(tx, recipients)) {
               const delivery = await recordNotification(tx, emailChannel, {
                 kind: 'breakglass.activated',
                 recipientIdentityId: recipient.identityId,
                 subjectIdentityId: identityId,
                 to: recipient.email,
+                breakGlass: facts,
               })
               if (delivery !== undefined) pending.push(delivery)
             }
@@ -760,16 +779,18 @@ export class BreakGlassUseCases {
         const u = (o as JsonObject)['maxUses']
         return typeof m === 'number' && typeof u === 'number' ? { maxMinutes: m, maxUses: u } : null
       }
-      const own = (
+      const held = (
         await openBreakGlassGrants(tx, {
           targetId: target.targetId,
           identityId,
           usableByHolder: true,
         })
-      ).find(
+      ).filter(
         (g) =>
           (g.maxUses === null || g.uses < g.maxUses) && usable.every((r) => g.rules.includes(r.id)),
       )
+      const own = held.find((g) => g.objectionWindow?.waiting !== true)
+      const waiting = held.find((g) => g.objectionWindow?.waiting === true)
       const migrationIds = plan === undefined ? [] : planMigrationIds(plan)
       const { rows } = await tx.query(
         'application.breakglass.availability_now',
@@ -797,6 +818,20 @@ export class BreakGlassUseCases {
                 expiresAt: own.expiresAt,
                 usesLeft: own.maxUses === null ? null : own.maxUses - own.uses,
               },
+        waitingGrant:
+          waiting === undefined || waiting.objectionWindow === null
+            ? null
+            : {
+                grantId: waiting.grantId,
+                opensAt: waiting.objectionWindow.opensAt,
+                expiresAt: waiting.expiresAt,
+              },
+        objectionWindow:
+          permitted &&
+          usable.some((r) => r.riskTier === 'critical') &&
+          (await objectionWindowApplies(tx, identityId))
+            ? { minutes: BREAK_GLASS_OBJECTION_MINUTES, riskTiers: ['critical'] }
+            : null,
         replan:
           plan === undefined || migrationIds.length === 0
             ? null
@@ -814,6 +849,93 @@ export class BreakGlassUseCases {
         }`,
         observedAt: rows[0]?.text('now'),
       })
+    })
+  }
+
+  // ----- the objection window -----
+
+  /**
+   * Another owner ends the wait of a critical grant (`breakglass.release`, OD-75 (b)): a Web App
+   * session re-authenticated within 300 seconds, never the holder, and only while both were
+   * active owners since 24 hours before the activation. Objecting is the revocation below. The audit event
+   * `breakglass.released` and the external deliveries are written in the same transaction.
+   */
+  async release(caller: CallerLike, grantId: string): Promise<BreakGlassGrantRecord> {
+    await this.#h.admit(this.#h.store, 'breakglass.release', caller)
+    const seen = await readBreakGlassGrant(this.#h.store, grantId)
+    if (seen === undefined) throw new AuthError('NOT_FOUND')
+    const resource = { kind: 'target', targetId: seen.targetId } as const
+    await this.#h.authorize(this.#h.store, 'breakglass.release', caller, resource)
+    const identityId = this.#h.identityOf(caller)
+    const actor = this.#h.planActor(caller)
+    return this.#h.store.transaction('application.breakglass.release', async (tx) => {
+      // The releaser and the holder, then the grant row for update, before any other lock: a
+      // release and a revocation of the grant serialize (the order of a revocation, REV-BG R7-1).
+      const hold = await holdRows(tx, {
+        identities: [identityId, seen.identityId],
+        grants: [grantId],
+        grantMode: 'update',
+      })
+      await this.#h.authorize(tx, 'breakglass.release', caller, resource)
+      const outcome = await releaseBreakGlassGrant(tx, hold, { grantId, releasedBy: identityId })
+      if (outcome === 'not_found') throw new AuthError('NOT_FOUND')
+      if (outcome === 'not_waiting') throw new AuthError('CONFLICT')
+      if (outcome === 'not_independent') {
+        throw new RegistryError('BREAK_GLASS_RELEASE_NOT_INDEPENDENT')
+      }
+      const record = await readBreakGlassRecord(tx, grantId)
+      if (record === undefined) throw new AuthError('NOT_FOUND')
+      await appendAuditEvent(
+        tx,
+        {
+          action: 'breakglass.released',
+          phase: 'completed',
+          actor: {
+            kind: 'human',
+            identityId,
+            label: actor.label as never,
+            reauthAt: actor.reauthAt,
+          },
+          client: { clientId: actor.clientId ?? null, kind: actor.client ?? 'web' },
+          subject: {
+            targetId: record.target.targetId,
+            targetPath: record.target.path,
+            tier: record.target.tier,
+          } as never,
+          changes: {
+            grantId,
+            activatedBy: record.activatedBy.identityId,
+            opensAt: record.objectionWindow?.opensAt ?? null,
+          },
+          result: { status: 'succeeded' },
+        },
+        { clock: this.#h.clock },
+      )
+      await queueExternal(tx, hold, this.#h.clock, {
+        event: 'breakglass.released',
+        grantId,
+        activationId: record.activation?.activationId ?? null,
+        payload: webhookPayload(this.#d.publicOrigin, {
+          activationId: record.activation?.activationId ?? null,
+          grants: [
+            {
+              grantId,
+              targetId: record.target.targetId,
+              targetPath: record.target.path,
+              tier: record.target.tier,
+              expiresAt: record.expiresAt,
+              // Released: it can be used now, so there is no later instant to name.
+              opensAt: null,
+            },
+          ],
+          rules: [...record.rules],
+          riskTier: record.activation?.riskTier ?? null,
+          notificationMode: record.activation?.notificationMode ?? null,
+          activatedBy: record.activatedBy.label,
+          incidentRef: record.activation?.incidentRef ?? null,
+        }),
+      })
+      return BreakGlassGrantRecordSchema.parse(record)
     })
   }
 
@@ -1111,6 +1233,7 @@ export class BreakGlassUseCases {
               targetPath: record.target.path,
               tier: record.target.tier,
               expiresAt: record.expiresAt,
+              opensAt: opensAtOf(record),
             },
           ],
           rules: [...record.rules],
@@ -1282,8 +1405,9 @@ export class BreakGlassUseCases {
   }
 
   /**
-   * The active-grant summary of a target (REST and MCP target reads): how many grants are
-   * active, until when, which rules; never a reason, never who.
+   * The active-grant summary of a target (REST and MCP target reads): how many grants can be used
+   * now (one still in its objection window is not counted), until when, which rules; never a
+   * reason, never who.
    */
   async targetSummary(q: Queryable, targetId: string): Promise<BreakGlassTargetSummary> {
     const { rows } = await q.query(
@@ -1294,7 +1418,8 @@ export class BreakGlassUseCases {
               to_char(clock_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS now
          FROM breakglass.grants g LEFT JOIN LATERAL unnest(g.rules) r ON true
         WHERE g.target_id = $1 AND g.revoked_at IS NULL AND g.expires_at > clock_timestamp()
-          AND (g.max_uses IS NULL OR g.uses < g.max_uses)`,
+          AND (g.max_uses IS NULL OR g.uses < g.max_uses)
+          AND ${WINDOW_OPEN('g')}`,
       [targetId],
     )
     const row = rows[0]
@@ -1518,18 +1643,26 @@ async function activationContent(
       ORDER BY grant_id`,
     [input.identityId],
   )
+  // A grant that somebody else stopped before it could be used does not count: objections would
+  // otherwise use up the day's activations and lock the person out of every other grant.
   const rate = await tx.query(
     'application.breakglass.facts_rate',
     `SELECT count(DISTINCT coalesce(ga.activation_id, g.grant_id))::int AS n
        FROM breakglass.grants g LEFT JOIN breakglass.grant_activation ga ON ga.grant_id = g.grant_id
-      WHERE g.identity_id = $1 AND g.created_at > clock_timestamp() - interval '24 hours'`,
+      WHERE g.identity_id = $1 AND g.created_at > clock_timestamp() - interval '24 hours'
+        AND NOT EXISTS (
+          SELECT FROM breakglass.revocations r
+           WHERE r.grant_id = g.grant_id AND r.kind IN ('owner', 'admin')
+             AND r.revoked_by <> g.identity_id
+             AND g.revoked_at < breakglass.usable_from(g.grant_id))`,
     [input.identityId],
   )
   const minutes = await tx.query(
     'application.breakglass.facts_minutes',
     `SELECT coalesce(max(m), 0)::int AS m FROM (
-       SELECT t AS target_id, coalesce(sum(ceil(extract(epoch FROM
-                LEAST(g.expires_at, coalesce(g.revoked_at, g.expires_at), clock_timestamp()) - g.created_at) / 60)), 0) AS m
+       SELECT t AS target_id, coalesce(sum(greatest(ceil(extract(epoch FROM
+                LEAST(g.expires_at, coalesce(g.revoked_at, g.expires_at), clock_timestamp())
+                - coalesce(breakglass.usable_from(g.grant_id), g.created_at)) / 60), 0)), 0) AS m
          FROM unnest($1::text[]) t
          LEFT JOIN breakglass.grants g ON g.target_id = t
               AND g.created_at > clock_timestamp() - interval '24 hours'
@@ -1609,6 +1742,7 @@ function subjectOf(
     tier: target.tier,
     rules: [...grant.rules],
     expiresAt: grant.expiresAt,
+    opensAt: grant.objectionWindow?.opensAt ?? null,
     // UXT-4 N6: the activator's display label (human #n), as the audit names them.
     activatedBy: { identityId: grant.identityId, label: personLabel(label) },
     riskTier,
@@ -1628,16 +1762,24 @@ function recordSubject(
     tier: r.target.tier,
     rules: [...r.rules],
     expiresAt: r.expiresAt,
+    opensAt: opensAtOf(r),
     activatedBy: { identityId: r.activatedBy.identityId, label: r.activatedBy.label ?? null },
     riskTier: r.activation?.riskTier ?? null,
     notificationMode: r.activation?.notificationMode ?? null,
   }
 }
 
+/** The page of a grant, where an owner reads it and objects (revokes) or releases it. */
+function grantUrl(origin: string, grant: { readonly grantId: string }): string {
+  return `${origin}/settings/break-glass/${grant.grantId}`
+}
+
 /**
  * The signed webhook body (break-glass.md §8.2): the event, the grants with their targets and
  * ends, the rules, the tier and notification mode, the activator's pseudonymous label and the
- * installation URL. Never the reason, a note or a secret.
+ * installation URL. A grant with an objection window also says from when it can be used
+ * (`opensAt`) and, until it is revoked, where another owner objects (`objectUrl`, its page). Never
+ * the reason, a note or a secret.
  */
 export function webhookPayload(
   origin: string,
@@ -1649,6 +1791,7 @@ export function webhookPayload(
       targetPath: string | null
       tier: string | null
       expiresAt: string
+      opensAt: string | null
     }[]
     readonly rules: readonly string[]
     readonly riskTier: string | null
@@ -1662,7 +1805,10 @@ export function webhookPayload(
     schema: 'exponetdb.notification/v1',
     installationUrl: origin,
     activationId: input.activationId,
-    grants: input.grants.map((g) => ({ ...g })),
+    grants: input.grants.map((g) => ({
+      ...g,
+      ...(g.opensAt === null ? {} : { objectUrl: grantUrl(origin, g) }),
+    })),
     rules: [...input.rules],
     riskTier: input.riskTier,
     notificationMode: input.notificationMode,

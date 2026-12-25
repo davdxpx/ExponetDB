@@ -249,6 +249,7 @@ task in order. "Must" means the implementation will be reviewed against it.
 - [`deployment.md`](./12-operations/deployment.md): V1 deployment on `app-01` and `db-01`
 - [`bootstrap.md`](./12-operations/bootstrap.md): from nothing to the first managed target
 - [`control-store-runbook.md`](./12-operations/control-store-runbook.md): first rollout on Coolify, Control Store backups, RB-10
+- [`everything-is-lost.md`](./12-operations/everything-is-lost.md): a server or all of them are gone: what to do first, and what has to lie outside
 - [`node-runbook.md`](./12-operations/node-runbook.md): node agent host installation, enrollment, RB-13
 - [`backup-runbooks.md`](./12-operations/backup-runbooks.md): RB-06 WAL archive failing, RB-07 disk high, RB-08 recovery from backup
 - [`onboard-external-cluster.md`](./12-operations/onboard-external-cluster.md): an existing self-managed cluster without the agent, from `server create` to an active target (Wave 9, A8)

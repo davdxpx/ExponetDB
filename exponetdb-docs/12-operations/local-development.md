@@ -205,7 +205,7 @@ test on the result).
 ## 5b. Node agent clusters (Wave 5)
 
 **[DECIDED]** (Wave 5 Phase 5.) The node agent's integration tests (Go,
-build tag `pgit`: `agent/node/internal/pgwire`, `internal/capabilities`,
+build tag `pgit`: `agent/node/internal/pgwire`, `internal/capabilities`, `internal/hostsetup`,
 `internal/helper`)
 need PostgreSQL 16, 17 and 18 **as the agent sees them on a host**: the
 Debian packaging layout (`pg_createcluster`, `/etc/postgresql/<major>/<name>`,
@@ -216,7 +216,7 @@ dedicated TLS files. On a disposable machine with the packages installed
 
 ```sh
 eval "$(sudo tooling/dev/node-clusters.sh)"   # clusters `exdbnode` on 15416-15418, exports EXDB_NODE_CLUSTERS
-cd agent/node && sudo -E env "PATH=$PATH" go test -race -tags pgit ./internal/pgwire ./internal/capabilities ./internal/helper
+cd agent/node && sudo -E env "PATH=$PATH" go test -race -p 1 -tags pgit ./internal/pgwire ./internal/capabilities ./internal/hostsetup ./internal/helper
 ```
 
 Go runs with the version `agent/node/go.mod` names (1.26.12); an older local

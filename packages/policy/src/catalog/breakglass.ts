@@ -21,7 +21,7 @@ import type { Rule, RuleEvaluation } from '../rules.ts'
  * | `durationMinutes`, `maxUses` | what is asked for |
  * | `targetIds` | the named targets |
  * | `activeGrants` | the person's grants not yet ended: `{ grantId, targetId }` |
- * | `activationsLast24h` | the person's activations in the last 24 hours |
+ * | `activationsLast24h` | the person's activations in the last 24 hours (without those somebody else stopped before use) |
  * | `grantMinutesLast24h` | per named target, the minutes of grants on it in the last 24 hours plus the asked duration (the largest) |
  * | `unreviewedEnded` | the person's ended, unreviewed grants: `{ grantId, endedDaysAgo }` |
  * | `enabledChannels` | enabled external channels (webhook, e-mail) |

@@ -214,7 +214,10 @@ no external channel is enabled, and the typed path for production, then
 the re-authentication. An app-wide banner under the header shows the
 activator's active grants with Revoke, the unacknowledged notifications of
 owners and admins with Acknowledge, and the active grants of a target on
-its pages for owners and admins; never a reason.
+its pages for owners and admins; never a reason. A grant in its objection
+window (OD-75) reads "Waiting" with the time it becomes usable; another owner
+finds Release and Object on it, an admin Object, and the dialog says before
+the activation that a critical rule makes the grant wait.
 
 **[OBSERVED]** (Wave 8 Phases 9 to 13, `apps/web/src/routes/_app/**` and
 `apps/web/src/features/`) The remaining screens, one note each. Every list,
