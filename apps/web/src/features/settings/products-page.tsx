@@ -16,8 +16,9 @@ import { usePlanAction } from '../../lib/api/plan-action.ts'
 import { describeError, t } from '../../lib/i18n/i18n.ts'
 import { toReadable } from '../../lib/query/readable.ts'
 import { useMe } from '../../lib/session/guard.tsx'
+import { holdsForAll } from '../../lib/session/holds-at.ts'
 import { CreateButton } from '../../lib/ui/create-button.tsx'
-import { Field, holds } from '../access/fields.tsx'
+import { Field } from '../access/fields.tsx'
 import { ListView } from '../access/list-view.tsx'
 import { loadedPages } from '../access/paged-list.ts'
 import { LoadMore } from '../target-ops/paged.tsx'
@@ -36,7 +37,7 @@ import { SettingsFrame } from './settings-frame.tsx'
 export function ProductsPage(): ReactNode {
   const { client } = useApi()
   const me = useMe()
-  const canManage = holds(me, 'registry.manage')
+  const canManage = holdsForAll(me, 'registry.manage')
   const [creating, setCreating] = useState(false)
   const products = useInfiniteQuery(productPagesQuery(client))
   const readable = toReadable(loadedPages(products), {
@@ -55,7 +56,7 @@ export function ProductsPage(): ReactNode {
       actions={create}
     >
       {canManage ? null : (
-        <p className="text-sm text-foreground-light">{t('settings.registry.missing')}</p>
+        <p className="text-sm text-foreground-light">{t('settings.products.missing')}</p>
       )}
       <section aria-label={t('settings.products.list')} className="flex flex-col gap-4">
         <ListView

@@ -23,7 +23,7 @@ import {
   takeSchemaLock,
   takeSnapshot,
 } from '../src/index.ts'
-import { open, prepareDatabase } from './targets.ts'
+import { open, prepareDatabase, prepareServer } from './targets.ts'
 
 /**
  * G4 item 1 (security), target side: the identity marker and the empty
@@ -68,6 +68,7 @@ const SHAPED: Fixture = {
 describe.each(matrix().map((s) => [s.major, s] as const))(
   'registration on PostgreSQL %i',
   (_m, server) => {
+    prepareServer(server, [SHAPED])
     const target = 'tgt_01M4A000000000000000000010'
 
     it('stamps the marker and an empty ledger, and reads both back on a fresh connection', async () => {

@@ -4,7 +4,8 @@ import { type FormEvent, type ReactNode, useId, useRef, useState } from 'react'
 import { useApi } from '../../lib/api/context.tsx'
 import { describeError, t } from '../../lib/i18n/i18n.ts'
 import { useMe } from '../../lib/session/guard.tsx'
-import { Field, holds } from '../access/fields.tsx'
+import { holdsForAll } from '../../lib/session/holds-at.ts'
+import { Field } from '../access/fields.tsx'
 import { useGuardedPlan } from '../targets/plan-request.ts'
 import { isDatabaseName } from './endpoint-model.ts'
 
@@ -25,7 +26,7 @@ export function RegisterDatabase({ cluster }: { readonly cluster: Cluster }): Re
       <p className="m-0 text-sm text-foreground-light">{t('infra.database.register.retired')}</p>
     )
   }
-  if (!holds(me, 'registry.manage')) {
+  if (!holdsForAll(me, 'registry.manage')) {
     return (
       <p className="m-0 text-sm text-foreground-light" data-state="not-permitted">
         {t('infra.database.register.notPermitted')}

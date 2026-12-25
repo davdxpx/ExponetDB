@@ -382,9 +382,24 @@ describe('the Control Plane health', () => {
   it('says quietly that the health needs nodes.read, and reads nothing (UXT-1 round 2 F-16)', async () => {
     mountApp('/', new World())
     expect(
-      await screen.findByText(/shown to people who may read the infrastructure \(nodes\.read\)/),
+      await screen.findByText(
+        /people who may read the servers of the whole installation \(nodes\.read\)/,
+      ),
     ).toBeInTheDocument()
     expect(document.querySelector('[data-operational]')).toBeNull()
+  })
+
+  it('asks for no health with a role in one product, and says so instead of a refusal', async () => {
+    const world = goodWorld()
+    for (const permission of EVERY_READ) {
+      world.permissionScopes.set(permission, [
+        { kind: 'product', productId: 'prd_01JZ0000000000000000000001' },
+      ])
+    }
+    mountApp('/', world)
+    expect(await screen.findByText(/people who may read the servers of the whole/)).toBeVisible()
+    await title('No problem found, but not everything could be checked.')
+    expect(world.gets('/api/v1/installation/health')).toHaveLength(0)
   })
 
   /** The parts of one list, whether or not the line above it is open. */

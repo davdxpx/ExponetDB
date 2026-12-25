@@ -301,6 +301,57 @@ describe('activity and capacity rules (health.md §3)', () => {
     expect(r.conditions.map((c) => c.condition)).toEqual(conditions)
   })
 
+  it.each([
+    [
+      { limit: 5, others: 4, held: 4 },
+      12,
+      ['connections_high'],
+      { clientBackends: 4, usableSlots: 5, databaseLimit: true },
+    ],
+    // Full with ExponetDB's own sessions, and nobody was refused.
+    [{ limit: 5, others: 3, held: 5 }, 12, [], undefined],
+    // One statement about connections: the one about the server comes first.
+    [
+      { limit: 5, others: 5, held: 5 },
+      80,
+      ['connections_high'],
+      { clientBackends: 80, usableSlots: 97 },
+    ],
+    [
+      { limit: 5, others: 5, held: 5 },
+      90,
+      ['connections_critical'],
+      { clientBackends: 90, usableSlots: 97 },
+    ],
+  ] as const)(
+    'judges a database whose own limit is %j',
+    (databaseLimit, backends, names, values) => {
+      const r = reduceHealth(
+        sample({
+          databaseLimit,
+          activity: { status: 'ok', value: activity({ clientBackends: backends }) },
+        }),
+      )
+      expect(r.conditions.map((c) => c.condition)).toEqual(names)
+      expect(r.conditions[0]?.values).toEqual(values)
+    },
+  )
+
+  it('names a database that is full with sessions a pooler keeps for ExponetDB', () => {
+    const refused = { status: 'failed', errorClass: 'too_many_connections' } as const
+    const read = (held: number) =>
+      reduceHealth(
+        sample({
+          databaseLimit: { limit: 5, others: 3, held },
+          settings: refused,
+          activity: refused,
+        }),
+      ).conditions.find((c) => c.condition === 'connections_high')
+    expect(read(5)?.values).toEqual({ clientBackends: 5, usableSlots: 5, databaseLimit: true })
+    // The refusal had another cause: the server or the role was full.
+    expect(read(4)).toBeUndefined()
+  })
+
   it('treats zero usable slots as critical', () => {
     const r = reduceHealth(
       sample({

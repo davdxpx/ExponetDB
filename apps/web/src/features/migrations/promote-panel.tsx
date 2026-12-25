@@ -8,7 +8,7 @@ import {
   TableHeader,
   TableRow,
 } from '@exponetdb/ui'
-import { StateHeading, TierChip, UntrustedName, useLinkComponent } from '@exponetdb/ui-patterns'
+import { StateHeading, UntrustedName, useLinkComponent } from '@exponetdb/ui-patterns'
 import { type ReactNode, useId, useState } from 'react'
 import { t } from '../../lib/i18n/i18n.ts'
 import { targetHref } from '../../shell/navigation.ts'
@@ -146,9 +146,6 @@ export function PromotePanel({
                 ))}
               </select>
             </label>
-            {production && destination !== undefined ? (
-              <TierChip tier="prod" name={destination.slug} />
-            ) : null}
             {compare === undefined || destination === undefined ? null : (
               <Link href={compare} className="text-sm text-primary underline focus-ring">
                 {t('promote.compare', {
@@ -179,7 +176,8 @@ export function PromotePanel({
               selectedCount={selection.selected.length}
             />
           )}
-          {destination === undefined ? null : (
+          {/* Nothing to choose: no button that can never be pressed. */}
+          {destination === undefined || candidates.length === 0 ? null : (
             <PlanBundlesAction
               targetPath={destination.targetPath}
               environment={destination.slug}
@@ -228,10 +226,6 @@ function CandidateTable({
           </TableHead>
           <TableHead scope="col">{t('promote.column.bundle')}</TableHead>
           <TableHead scope="col">
-            {t('promote.column.state', { environment: destination.slug })}
-          </TableHead>
-          {production ? <TableHead scope="col">{t('promote.column.evidence')}</TableHead> : null}
-          <TableHead scope="col">
             <span className="sr-only">{t('promote.column.sql')}</span>
           </TableHead>
         </TableRow>
@@ -246,19 +240,20 @@ function CandidateTable({
                 onChange={(on) => onToggle(candidate.migrationId, on)}
               />
             </TableCell>
-            <TableCell>
+            <TableCell className="whitespace-normal">
               <UntrustedName name={candidate.name} label={t('promote.column.bundle')} />
-              <div className="font-mono text-xs text-foreground-lighter">
+              <div className="break-all font-mono text-xs text-foreground-lighter">
                 {candidate.migrationId}
               </div>
+              {/* In the row, not in columns of their own: a phone would hide the evidence. */}
+              <p className="m-0 mt-1">{t(STATE_KEYS[candidate.state])}</p>
+              {production ? (
+                <p className="m-0">
+                  <EvidenceNote evidence={candidate.evidence} destination={destination.slug} />
+                </p>
+              ) : null}
             </TableCell>
-            <TableCell>{t(STATE_KEYS[candidate.state])}</TableCell>
-            {production ? (
-              <TableCell className="text-sm">
-                <EvidenceNote evidence={candidate.evidence} destination={destination.slug} />
-              </TableCell>
-            ) : null}
-            <TableCell>
+            <TableCell className="text-right align-top">
               <ViewSqlButton
                 bundle={{
                   projectId,

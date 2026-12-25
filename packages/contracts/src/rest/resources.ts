@@ -1207,7 +1207,7 @@ export const MigrationStatusSchema = z
 
 export const MigrationStreamStateSchema = openEnum(
   ['not_applied', 'applied', 'verified', 'failed', 'reverted', 'divergent', 'unknown'],
-  "The mirror state of one migration on one target: not_applied (the mirror holds no row), applied (a ledger row, no passed verification), verified (the latest mirrored verification passed), failed (the latest mirrored verification failed, was partial or errored), reverted (the ledger row was reverted), divergent (the target's ledger differs from the mirror in a way no ExponetDB operation explains), unknown (the mirror holds no record of this target at its current generation).",
+  "The mirror state of one migration on one target: not_applied (the mirror holds no row), applied (a ledger row, no passed verification of its own), verified (the latest mirrored verification passed), failed (the latest mirrored verification failed, was partial or errored), reverted (the ledger row was reverted), divergent (the target's ledger differs from the mirror in a way no ExponetDB operation explains), unknown (the mirror holds no record of this target at its current generation).",
 )
 
 export const MigrationStreamCellSchema = z
@@ -1226,6 +1226,10 @@ export const MigrationStreamCellSchema = z
       .object({
         status: VerificationStatusSchema,
         verifiedAt: TimestampSchema.nullable(),
+        via: BaselineRefSchema.optional().meta({
+          description:
+            "Additive: this migration has no run of its own; the run of the baseline that covers it checked it. Passed only when the baseline's latest run passed, the bundle has a verify.sql and the recorded checksum is the bundle's; the state then stays `applied`, as it is no evidence for production. Failed or error when that run names the migration; the state is then `failed`.",
+        }),
       })
       .nullable()
       .meta({ description: 'The latest mirrored verification; null when none was mirrored.' }),
@@ -1262,6 +1266,10 @@ export const MigrationStreamSchema = z
           revision: z.int().min(1),
           checksum: ApplyChecksumSchema,
           dependsOn: z.array(z.union([MigrationIdSchema, BaselineRefSchema])).max(1000),
+          discardedAt: TimestampSchema.optional().meta({
+            description:
+              'Additive: when the newest revision was discarded as never to be applied; absent when it was not (a newer revision is pending again). `states` keeps what each environment holds.',
+          }),
           states: z.array(MigrationStreamCellSchema).max(200).meta({
             description:
               'One entry per environment that has a target the caller may see, in the order of `environments`.',
@@ -2917,10 +2925,33 @@ export const EnrollmentTokenStatusSchema = z
   })
   .meta({ id: 'EnrollmentTokenStatus' })
 
+/**
+ * The line that sets a new database server up (node-runbook.md §2.1), from the
+ * agent release this Control Plane carries. It holds no token.
+ */
+export const AgentSetupSchema = z
+  .object({
+    state: z.enum(['available', 'no_release', 'too_old', 'incomplete', 'unreadable']).meta({
+      description:
+        'available: command is there; no_release: this Control Plane carries no signed agent release; too_old: its release has no setup command; incomplete: its release does not name the packages of both amd64 and arm64; unreadable: its release could not be read.',
+    }),
+    version: z.string().max(64).nullable(),
+    command: z.string().max(4096).nullable().meta({
+      description:
+        'One shell line to paste on the new server: it downloads the release, checks its digests and starts the setup, which asks for the enrollment token.',
+    }),
+  })
+  .meta({ id: 'AgentSetup' })
+
+export type AgentSetup = z.infer<typeof AgentSetupSchema>
+
 export const EnrollmentTokenStatusListSchema = z
   .object({
     items: z.array(EnrollmentTokenStatusSchema).max(50),
     truncated: z.boolean(),
+    agentSetup: AgentSetupSchema.optional().meta({
+      description: 'How to set a new server up; absent from releases that do not know it.',
+    }),
     source: ObservationSourceSchema,
     observedAt: TimestampSchema,
   })

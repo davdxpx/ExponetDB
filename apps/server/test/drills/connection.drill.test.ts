@@ -2,13 +2,13 @@ import type { ProxiedStatement, StatementFault } from '@exponetdb/testkit'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { expiredServerCertificate } from './support/certificate.ts'
 import { type DrillWorld, drillWorld, eventually } from './support/drill-world.ts'
-import type { WorkerProcess } from './support/worker-process.ts'
+import type { RoleProcess } from './support/role-process.ts'
 
 /**
  * The connection to the target breaks before, while and after a change is applied.
  */
 let d: DrillWorld
-let worker: WorkerProcess
+let worker: RoleProcess
 
 /** Hits the migrator's first COMMIT, once. */
 function onCommit(fault: StatementFault): () => boolean {

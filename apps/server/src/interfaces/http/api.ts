@@ -693,6 +693,23 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
         caller(call),
         RoleBindingPlanRequestSchema.parse(call.body),
         idempotency(call),
+        call.meta,
+      ),
+    ),
+  listProductRoles: async (app, call) =>
+    value(
+      await app.scopeRoles(
+        caller(call),
+        { kind: 'product', productId: ProductIdSchema.parse(field(call.params, 'productId')) },
+        { limit: limitOf(call.query), cursor: optionalText(call.query, 'cursor') },
+      ),
+    ),
+  listProjectRoles: async (app, call) =>
+    value(
+      await app.scopeRoles(
+        caller(call),
+        { kind: 'project', projectId: ProjectIdSchema.parse(field(call.params, 'projectId')) },
+        { limit: limitOf(call.query), cursor: optionalText(call.query, 'cursor') },
       ),
     ),
   planRoleBindingRemoval: async (app, call) =>
@@ -2234,6 +2251,20 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
     value(await app.registry.settings(caller(call), target(call))),
   listTargetRoles: async (app, call) =>
     value(await app.registry.clusterRoles(caller(call), target(call))),
+  getDatabaseAccess: async (app, call) =>
+    value(await app.registry.databaseAccess(caller(call), target(call))),
+  getRoleAccess: async (app, call) =>
+    value(
+      await app.registry.roleAccess(caller(call), target(call), String(field(call.params, 'role'))),
+    ),
+  getRelationAccess: async (app, call) =>
+    value(
+      await app.registry.relationAccess(
+        caller(call),
+        target(call),
+        String(field(call.params, 'qualifiedName')),
+      ),
+    ),
   // ----- Wave 9 Part B: statement and table statistics, advisors, findings, session actions -----
   getQueryStats: async (app, call) => {
     const order = field(call.query, 'order')
