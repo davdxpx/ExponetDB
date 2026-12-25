@@ -130,8 +130,11 @@ func reload(ctx context.Context, c *pgwire.Conn) error {
 		case <-time.After(50 * time.Millisecond):
 		}
 	}
-	return errors.New("the configuration was not loaded again within 10 s")
+	return errNotLoaded
 }
+
+// errNotLoaded: PostgreSQL did not confirm a reload in time.
+var errNotLoaded = errors.New("the configuration was not loaded again within 10 s")
 
 // ----- postgres.reload@2 -----
 
@@ -232,7 +235,7 @@ func (p postgresRestart) Run(ctx context.Context, job *verify.Job, run *agent.Ru
 		return nil, err
 	}
 	before, _ := pgTime(rows.Each()[0].Text("started"))
-	if err := run.BeginEffect(); err != nil {
+	if err := p.env.beginWithHelper(ctx, run); err != nil {
 		return nil, err
 	}
 	if _, err := p.env.Helper.Call(ctx, helperproto.OpServiceRestart, job.Envelope); err != nil {

@@ -21,6 +21,7 @@ import { connectDeniedMessages } from './messages/connect-denied.ts'
 import { connectSheetMessages } from './messages/connect-sheet.ts'
 import { connectionsMessages } from './messages/connections.ts'
 import { coreMessages } from './messages/core.ts'
+import { databaseAccessMessages } from './messages/database-access.ts'
 import { dialogMessages } from './messages/dialogs.ts'
 import { draftExecutionMessages } from './messages/draft-execution.ts'
 import { errorCodeMessages } from './messages/error-codes.ts'
@@ -92,6 +93,7 @@ export const CATALOG_PARTS = {
   accessAdmin: accessAdminMessages,
   audit: auditMessages,
   breakGlass: breakGlassMessages,
+  databaseAccess: databaseAccessMessages,
   breakGlassShell: breakGlassShellMessages,
   dialogs: dialogMessages,
   operationFailure: operationFailureMessages,
@@ -147,6 +149,7 @@ export const en = {
   ...accessAdminMessages,
   ...auditMessages,
   ...breakGlassMessages,
+  ...databaseAccessMessages,
   ...breakGlassShellMessages,
   ...dialogMessages,
   ...operationFailureMessages,

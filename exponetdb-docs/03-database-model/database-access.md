@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Built (piece 1: calculation, REST API, CLI); the Web App page, the comparison of two environments and the standing rules follow |
+| Status | Built: calculation, REST API, CLI and the Web App page; the comparison of two environments and the standing rules follow |
 | Applies to | every target with an observer credential, PostgreSQL 16 to 18 |
 | Read before | [`credentials-and-roles.md`](./credentials-and-roles.md), [`sql-execution-security.md`](./sql-execution-security.md) |
 
@@ -164,11 +164,15 @@ roles for a whole cluster: whoever may read one database sees the names of all
 roles of its cluster, as `GET /targets/{id}/roles` has always shown them, but no
 table, grant or policy of another database.
 
-| Question | REST | CLI |
-|---|---|---|
-| every role at a glance, the ones that stand out first | `GET /targets/{id}/access` | `exponetdb schema access <target>` |
-| one role | `GET /targets/{id}/access/roles/{role}` | `exponetdb schema access role <target> <role>` |
-| one table or view | `GET /targets/{id}/access/relations/{schema.name}` | `exponetdb schema access table <target> <schema.name>` |
+| Question | REST | CLI | Web App (`/t/<product>/<project>/<environment>`) |
+|---|---|---|---|
+| every role at a glance, the ones that stand out first | `GET /targets/{id}/access` | `exponetdb schema access <target>` | `/access` |
+| one role | `GET /targets/{id}/access/roles/{role}` | `exponetdb schema access role <target> <role>` | `/access?role=<role>` |
+| one table or view | `GET /targets/{id}/access/relations/{schema.name}` | `exponetdb schema access table <target> <schema.name>` | `/access?relation=<schema.name>` |
+
+The page and the command use the same words for what stands out and for what is not
+known (`tooling/test/database-access-words.test.ts`). The page reads once and again
+on request, because every answer reads the whole catalog
 
 "Stands out" has an order, the furthest first: superuser; server programs, server
 files; replication; BYPASSRLS; the owner of tables whose policies do not hold the

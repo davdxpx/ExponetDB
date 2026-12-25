@@ -411,12 +411,17 @@ describe('the storage of the backups', () => {
     }
     expect(await archive()).not.toContain('wal_archive_failing')
     storage.fault = 'away'
-    const segment = await w.psql('SELECT pg_walfile_name(pg_switch_wal())')
+    // Written first: without anything new in its WAL file the server does not end it, and there is
+    // nothing to archive that could fail.
     await w.psql('CREATE TABLE public.written_meanwhile (id int)')
+    const segment = await w.psql('SELECT pg_walfile_name(pg_switch_wal())')
     await eventually(
       'the archive to fail',
-      () => w.psql('SELECT last_failed_time > last_archived_time FROM pg_stat_archiver'),
-      (failed) => failed === 't',
+      // The rest says, when the time is up, whether there was anything to archive at all.
+      () =>
+        w.psql(`SELECT last_failed_time > last_archived_time, failed_count, last_archived_wal,
+          last_archived_time, pg_current_wal_insert_lsn() FROM pg_stat_archiver`),
+      (archiver) => archiver.startsWith('t|'),
       120_000,
     )
     expect(await archive()).toContain('wal_archive_failing')

@@ -41,6 +41,8 @@ const BUILT_SECTIONS: readonly string[] = [
   'backups',
   // Built by another change (`/t/…/compare`); its tests are in its own folder.
   'compare',
+  // Its tests are in test/database-access.
+  'access',
 ]
 
 const pageNotFound = () => screen.findByRole('heading', { level: 1, name: 'Page not found' })
