@@ -1,5 +1,6 @@
 import type { MigrationStream } from '@exponetdb/sdk/operations'
 import type { MessageKey } from '../../lib/i18n/i18n.ts'
+import { shownState } from '../migrations/cell-state.ts'
 
 /**
  * The pure part of the migration block: the columns (environments in
@@ -29,18 +30,16 @@ export interface MatrixColumn {
 }
 
 export function matrixColumns(stream: MigrationStream, path: string): readonly MatrixColumn[] {
-  return stream.environments
-    .slice()
-    .sort((a, b) => a.rank - b.rank)
-    .map((environment) => ({
-      slug: environment.slug,
-      displayName: environment.displayName,
-      tier: environment.tier,
-      current: environment.target?.path === path,
-      hasTarget: environment.target !== null,
-      mirrorObservedAt: environment.mirror?.observedAt ?? null,
-      divergent: environment.mirror?.divergent === true,
-    }))
+  // In the server's evidence order, which rank alone does not give.
+  return stream.environments.map((environment) => ({
+    slug: environment.slug,
+    displayName: environment.displayName,
+    tier: environment.tier,
+    current: environment.target?.path === path,
+    hasTarget: environment.target !== null,
+    mirrorObservedAt: environment.mirror?.observedAt ?? null,
+    divergent: environment.mirror?.divergent === true,
+  }))
 }
 
 export function matrixBundles(stream: MigrationStream): readonly Bundle[] {
@@ -54,9 +53,11 @@ export function cellOf(bundle: Bundle, slug: string): Cell | undefined {
 const KNOWN = [
   'not_applied',
   'applied',
+  'covered',
   'verified',
   'failed',
   'reverted',
+  'discarded',
   'divergent',
   'unknown',
 ] as const
@@ -69,9 +70,13 @@ export interface StreamState {
   readonly checksumDiffers: boolean
 }
 
-export function streamState(cell: Cell | undefined): StreamState {
+export function streamState(
+  bundle: Pick<Bundle, 'discardedAt'>,
+  cell: Cell | undefined,
+): StreamState {
   if (cell === undefined) return { state: 'unknown', checksumDiffers: false }
-  const known = KNOWN.find((state) => state === cell.state)
+  const shown = shownState(bundle, cell)
+  const known = KNOWN.find((state) => state === shown)
   return {
     state: known ?? 'other',
     checksumDiffers: cell.checksumMatches === false,

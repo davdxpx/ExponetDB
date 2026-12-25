@@ -40,12 +40,14 @@ async function bundle(
   dependsOn: string[],
   sum: string,
   revision = 1,
+  verifySql: string | null = 'SELECT true AS ok;',
 ) {
   await sql(
     `INSERT INTO migrations.bundle_revisions
        (project_id, migration_id, revision, name, checksum, source_digest, bundle_digest, transactional,
-        depends_on, manifest, defaults, manifest_yaml, up_sql, ingested_by)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, true, $8::text[], '{}', '{}', ''::bytea, ''::bytea, $9)`,
+        depends_on, manifest, defaults, manifest_yaml, up_sql, ingested_by, verify_sql)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, true, $8::text[], '{}', '{}', ''::bytea, ''::bytea, $9,
+             convert_to($10, 'UTF8'))`,
     [
       projectId,
       id,
@@ -56,6 +58,7 @@ async function bundle(
       checksum(sum),
       dependsOn,
       newId('idn', Date.now()),
+      verifySql,
     ],
   )
 }
@@ -138,7 +141,7 @@ async function fixture(label: string): Promise<Fixture> {
 
 async function mirror(
   targetId: string,
-  rows: { id: string; sum: string; reverted?: boolean }[],
+  rows: { id: string; sum: string; reverted?: boolean; origin?: string }[],
   options: { divergent?: unknown; observed?: string; generation?: number } = {},
 ) {
   const generation = options.generation ?? 1
@@ -160,18 +163,33 @@ async function mirror(
     await sql(
       `INSERT INTO migrations.ledger_mirror (target_id, generation, migration_id, origin, name, checksum, applied_seq,
                                               applied_at, operation_id, reverted_at)
-       VALUES ($1, $2, $3, 'exponetdb', 'n', $4, $5, now() - interval '2 hours', $6,
+       VALUES ($1, $2, $3, $8, 'n', $4, $5, now() - interval '2 hours', $6,
                CASE WHEN $7::boolean THEN now() - interval '1 hour' END)`,
-      [targetId, generation, r.id, checksum(r.sum), seq, operationId, r.reverted === true],
+      [
+        targetId,
+        generation,
+        r.id,
+        checksum(r.sum),
+        seq,
+        operationId,
+        r.reverted === true,
+        r.origin ?? 'exponetdb',
+      ],
     )
   }
 }
 
-async function verification(targetId: string, migrationId: string, status: string, ago: number) {
+async function verification(
+  targetId: string,
+  migrationId: string,
+  status: string,
+  ago: number,
+  runtime: unknown = null,
+) {
   await sql(
     `INSERT INTO migrations.verification_mirror (verification_id, target_id, generation, migration_id, operation_id,
-        status, started_at, finished_at, structural, engine, fingerprint)
-     VALUES ($1, $2, 1, $3, $4, $5, now() - make_interval(mins => $6), now() - make_interval(mins => $6), '{}', '{}', 'fp')`,
+        status, started_at, finished_at, structural, runtime, engine, fingerprint)
+     VALUES ($1, $2, 1, $3, $4, $5, now() - make_interval(mins => $6), now() - make_interval(mins => $6), '{}', $7::jsonb, '{}', 'fp')`,
     [
       newId('vfy', Date.now() + Math.floor(Math.random() * 100000)),
       targetId,
@@ -179,6 +197,7 @@ async function verification(targetId: string, migrationId: string, status: strin
       operationId,
       status,
       ago,
+      runtime === null ? null : JSON.stringify(runtime),
     ],
   )
 }
@@ -344,6 +363,110 @@ describe('the stream of a project', () => {
     const read = await projectStream(db.store('exdb_serve'), g.projectId, all)
     expect(read.bundles[0]?.states.find((s) => s.environment === 'dev')?.state).toBe('unknown')
     expect(read.environments[0]?.mirror).toBeNull()
+  })
+})
+
+describe('a migration the baseline covers', () => {
+  const BASELINE = 'baseline:legacy'
+  const covered = (id: string, sum: string) => ({ id, sum, origin: 'legacy_import' })
+  const baseline = { id: BASELINE, sum: 'f', origin: 'baseline' }
+  const cells = async (g: Fixture) => {
+    const read = await projectStream(db.store('exdb_serve'), g.projectId, all)
+    return (id: string) =>
+      read.bundles.find((b) => b.migrationId === id)?.states.find((s) => s.environment === 'dev')
+  }
+
+  it("carries the baseline's passed run and stays applied, never verified", async () => {
+    const g = await fixture('cov')
+    const { a, b, c } = g.bundles
+    const unchecked = ulid(Date.now() + 70)
+    await bundle(g.projectId, unchecked, 'no-verify', [a], '7', 1, null)
+    await mirror(g.targets.dev, [
+      covered(a, 'a'),
+      // Stored without a verify.sql: the passed run checked nothing of it.
+      covered(unchecked, '7'),
+      // Recorded with another checksum than the project holds: not what was checked.
+      covered(b, '9'),
+      // Applied by ExponetDB itself: the baseline says nothing about it.
+      { id: c, sum: 'c' },
+      baseline,
+    ])
+    await verification(g.targets.dev, BASELINE, 'failed', 90)
+    await verification(g.targets.dev, BASELINE, 'passed', 30, { status: 'passed', failed: 0 })
+    const cell = await cells(g)
+    expect(cell(a)).toMatchObject({
+      state: 'applied',
+      verification: { status: 'passed', via: BASELINE },
+    })
+    expect(cell(unchecked)).toMatchObject({ state: 'applied', verification: null })
+    expect(cell(b)).toMatchObject({ state: 'applied', checksumMatches: false, verification: null })
+    expect(cell(c)).toMatchObject({ state: 'applied', verification: null })
+  })
+
+  it('says nothing for a run that did not pass, except about the migration it names', async () => {
+    const g = await fixture('covfail')
+    const { a, b, c } = g.bundles
+    await mirror(g.targets.dev, [covered(a, 'a'), covered(b, 'b'), covered(c, 'c'), baseline])
+    await verification(g.targets.dev, BASELINE, 'passed', 90, { status: 'passed', failed: 0 })
+    await verification(g.targets.dev, BASELINE, 'failed', 30, {
+      status: 'failed',
+      failed: 1,
+      failures: [
+        { file: b, failed: ['failed'] },
+        { file: c, failed: ['error'] },
+      ],
+      failuresTotal: 2,
+    })
+    const cell = await cells(g)
+    expect(cell(a)).toMatchObject({ state: 'applied', verification: null })
+    expect(cell(b)).toMatchObject({
+      state: 'failed',
+      verification: { status: 'failed', via: BASELINE },
+    })
+    expect(cell(c)).toMatchObject({
+      state: 'failed',
+      verification: { status: 'error', via: BASELINE },
+    })
+  })
+
+  it('says nothing without a run, or when the baseline was reverted', async () => {
+    const g = await fixture('covnone')
+    const { a } = g.bundles
+    await mirror(g.targets.dev, [covered(a, 'a'), baseline])
+    expect((await cells(g))(a)).toMatchObject({ state: 'applied', verification: null })
+    const h = await fixture('covrev')
+    await mirror(h.targets.dev, [covered(h.bundles.a, 'a'), { ...baseline, reverted: true }])
+    await verification(h.targets.dev, BASELINE, 'passed', 30, { status: 'passed', failed: 0 })
+    expect((await cells(h))(h.bundles.a)).toMatchObject({ state: 'applied', verification: null })
+  })
+})
+
+describe('a discarded migration', () => {
+  const discard = (projectId: string, id: string, revision: number) =>
+    sql(
+      `INSERT INTO migrations.bundle_discards (project_id, migration_id, revision, discarded_by)
+       VALUES ($1, $2, $3, $4)`,
+      [projectId, id, revision, newId('idn', Date.now())],
+    )
+
+  it('says so, keeps what each environment holds, and is pending again with a newer revision', async () => {
+    const g = await fixture('disc')
+    const { a, b, d } = g.bundles
+    // b was reverted on dev, which is no reason to hide that it once ran there.
+    await mirror(g.targets.dev, [
+      { id: a, sum: 'a' },
+      { id: b, sum: 'b', reverted: true },
+    ])
+    await discard(g.projectId, b, 1)
+    await discard(g.projectId, d, 1)
+    await bundle(g.projectId, d, 'add-teams', [a], 'e', 2)
+    const read = await projectStream(db.store('exdb_serve'), g.projectId, all)
+    const of = (id: string) => read.bundles.find((x) => x.migrationId === id)
+    expect(Date.parse(String(of(b)?.discardedAt))).toBeGreaterThan(Date.now() - 60_000)
+    expect(of(b)?.states[0]).toMatchObject({ environment: 'dev', state: 'reverted' })
+    expect(of(a)).not.toHaveProperty('discardedAt')
+    expect(of(d)).toMatchObject({ revision: 2 })
+    expect(of(d)).not.toHaveProperty('discardedAt')
   })
 })
 

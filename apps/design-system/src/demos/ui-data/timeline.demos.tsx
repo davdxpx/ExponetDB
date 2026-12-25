@@ -112,7 +112,7 @@ export const demos: readonly DemoDefinition[] = [
   },
   {
     id: 'ui-data/migration-timeline/markers',
-    title: 'The eight markers: every state has a shape of its own and a word',
+    title: 'The ten markers: every state has a shape of its own and a word',
     render: () => (
       <dl className="grid grid-cols-1 gap-x-6 gap-y-2 text-sm sm:grid-cols-[max-content_1fr]">
         {MIGRATION_MARKER_STATES.map((state) => (

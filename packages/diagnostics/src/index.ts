@@ -1,3 +1,11 @@
+export { accessTurns } from './access/turns.ts'
+export {
+  type AccessRead,
+  databaseAccessView,
+  readDatabaseAccess,
+  relationAccessView,
+  roleAccessView,
+} from './access/views.ts'
 export { listSessions, lockGraph, type SessionFilter } from './activity.ts'
 export {
   ADVICE_WINDOW_DAYS,
@@ -69,7 +77,7 @@ export type {
   TableHistory,
   TableStats,
 } from './contract-types.ts'
-export { executeDataRead, matchesColumn } from './data-read/executor.ts'
+export { executeDataRead } from './data-read/executor.ts'
 export {
   awaitDataRead,
   cancelDataRead,

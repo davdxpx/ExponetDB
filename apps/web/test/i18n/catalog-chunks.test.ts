@@ -143,6 +143,15 @@ describe('the catalog chunks', () => {
     }
   })
 
+  it('load the words of the infrastructure pages with those pages only', () => {
+    for (const path of ['/infrastructure', '/infrastructure/clusters', '/infrastructure/nodes/n']) {
+      expect(chunksForPath(path), path).toContain('infrastructure')
+    }
+    for (const path of ['/', '/projects', '/t/infrastructure/app/staging', '/backups']) {
+      expect(chunksForPath(path), path).not.toContain('infrastructure')
+    }
+  })
+
   it('choose the same chunks whatever the case of the address (REV-WEB-CATALOG-SPLIT F-1)', () => {
     const mixed = (path: string) =>
       path.replace(/[a-z]/g, (c, i: number) => (i % 2 === 0 ? c.toUpperCase() : c))

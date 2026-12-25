@@ -29,6 +29,8 @@ export class World {
   readonly targets = new Map<string, Target>()
   readonly health = new Map<string, TargetHealth>()
   permissions: Permission[] = []
+  /** Where a permission is held; unset, it is held for the whole installation. */
+  readonly scopes = new Map<Permission, readonly unknown[]>()
   /** The person's own role bindings and recent ends as `GET /me` answers them. */
   bindings: unknown[] = []
   recentlyEnded: unknown[] | undefined
@@ -135,7 +137,7 @@ function me(world: World) {
     ...(world.recentlyEnded === undefined ? {} : { recentlyEnded: world.recentlyEnded }),
     effectivePermissions: world.permissions.map((permission) => ({
       permission,
-      scopes: [{ kind: 'global' }],
+      scopes: world.scopes.get(permission) ?? [{ kind: 'global' }],
     })),
   }
 }
