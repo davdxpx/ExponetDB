@@ -210,10 +210,12 @@ export function tokenOffer(
   return operation.state === 'succeeded' ? { kind: 'not_yours' } : { kind: 'running' }
 }
 
-/** The host commands of node-runbook.md §3, with the token in a file of mode 0600 (never on a command line). */
+/** The host commands of node-runbook.md §3, steps 3 to 5, with the token in a file of mode 0600 (never on a command line). */
 export const ENROLL_COMMANDS = [
   'install -m 0600 /dev/null /root/token',
-  'sudo -u exponetdb-node exponetdb-node enroll --config /etc/exponetdb-node/config.json --token-file /root/token',
+  'sudo -u exponetdb-node exponetdb-node enroll --config /etc/exponetdb-node/config.json --token-file - < /root/token',
+  'exponetdb-node-helper trust --agent-state /var/lib/exponetdb-node --expect-key JOB_KEY_FINGERPRINT',
+  'systemctl enable --now exponetdb-node-helper.socket exponetdb-node.service',
   'shred -u /root/token',
 ] as const
 
