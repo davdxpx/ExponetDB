@@ -21,6 +21,7 @@ import {
   probeExtended,
   probeSimple,
   readActivity,
+  readArchiving,
   readCapacity,
   readDatabaseLimit,
   TargetError,
@@ -37,6 +38,7 @@ import {
   RegistryError,
   type TargetRecord,
 } from '@exponetdb/registry'
+import { ArchivingMemory } from './archiving-memory.ts'
 import {
   EXCEPTION_FINDING_CODE,
   EXCEPTION_FINDING_PREFIX,
@@ -48,6 +50,7 @@ import {
 import { type FindingRecord, openFindings, recordFinding, resolveFinding } from './findings.ts'
 import { checkIdentity, mismatchField } from './identity.ts'
 import {
+  type ArchivingSample,
   DEFAULT_THRESHOLDS,
   type EndpointSample,
   type HealthResult,
@@ -94,6 +97,8 @@ export interface HealthDeps {
   readonly thresholds?: Thresholds
   /** Deadline of each probe (default 5 s, health.md §2). */
   readonly probeDeadlineMs?: number
+  /** What was last read of archiving, kept between samples; without it every sample reads. */
+  readonly archiving?: ArchivingMemory
   /** Plans the system suspension of a target on an identity mismatch (registry). */
   readonly suspend: (targetId: string, observed: JsonObject) => Promise<unknown>
 }
@@ -169,6 +174,7 @@ interface DiagnosticReads {
   readonly identity: IdentitySample
   readonly settings: HealthSample['settings']
   readonly activity: HealthSample['activity']
+  readonly archiving?: ArchivingSample
   /** The declared exceptions' roles, read only on a database whose identity matched. */
   readonly exceptionRoles: RoleRead
 }
@@ -181,6 +187,19 @@ async function read<T>(run: () => Promise<T>): Promise<ReadSample<T>> {
   } catch (error) {
     return { status: 'failed', errorClass: errorClass(error) }
   }
+}
+
+function archivingOf(
+  deps: HealthDeps,
+  target: TargetRecord,
+  session: Opened['session'],
+): Promise<ArchivingSample | undefined> {
+  const ask = () =>
+    session.usable
+      ? read(() => readArchiving(session))
+      : Promise.resolve({ status: 'failed', errorClass: 'session_closed' } as const)
+  const memory = deps.archiving ?? new ArchivingMemory()
+  return memory.sample(target.placement?.clusterId ?? '', target.targetId, ask)
 }
 
 /** One separate diagnostic session (direct path) for identity, settings, activity and exception roles. */
@@ -254,11 +273,15 @@ async function diagnosticReads(
             ? await read(() => opened.session.readOnly((rtx) => executionRoleFacts(rtx, roles)))
             : { status: 'failed', errorClass: 'session_closed' }
     if (opened.session.usable) await limitOf(opened.session)
+    // Last: when its deadline ends the session, everything else is read.
+    const archiving =
+      identity.status === 'match' ? await archivingOf(deps, target, opened.session) : undefined
     return {
       diagnosticEndpointId: opened.endpoint.endpointId,
       identity,
       settings,
       activity,
+      ...(archiving === undefined ? {} : { archiving }),
       exceptionRoles,
     }
   } finally {
@@ -391,6 +414,7 @@ async function takeSample(
       identity: diagnostics.identity,
       settings: diagnostics.settings,
       activity: diagnostics.activity,
+      ...(diagnostics.archiving === undefined ? {} : { archiving: diagnostics.archiving }),
       databaseLimit,
       observedAt,
     },

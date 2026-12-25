@@ -105,7 +105,8 @@ they reached a reader only inside a `connections_high` or
 keeps them with the probe rows it already stores, so the latest sample answers
 "how many of how many" without a threshold: the successful `activity` probe
 carries `values.clientBackends`, the successful `settings` probe
-`values.usableSlots` (whole numbers, no text). No Control Store column was
+`values.usableSlots`, the `identity` probe `values.archivingAgeSeconds`
+([§3.1](#31-archiving-that-stands-still)) (whole numbers, no text). No Control Store column was
 added; these members are not part of the public probe shape: the reader drops
 them from every probe it returns, so neither REST nor MCP shows a probe
 `values` member.
@@ -140,7 +141,7 @@ derived from them. Thresholds are defaults, configurable per environment.
 | `lock_waits` | sessions waiting on locks ≥ 10 s; blocking tree root identified via `pg_blocking_pids` | `degraded` |
 | `xid_age_high` | `age(datfrozenxid)` ≥ 500 M (warning) / ≥ 1.2 B (critical) | `degraded` / `unhealthy` |
 | `replication_lag` | lag over threshold, or inactive slot retaining WAL > threshold | `degraded` |
-| `wal_archive_failing` | `pg_stat_archiver.failed_count` rising or `last_archived_time` older than 2× `archive_timeout` | `degraded`; backups `at_risk` |
+| `wal_archive_failing` | files wait for the archive, and none was archived for 10 minutes ([§3.1](#31-archiving-that-stands-still)) | `degraded`; backups `at_risk` |
 | `disk_high` | node reports data/WAL filesystem ≥ 80 % (warning) / ≥ 90 % (critical) | `degraded` / `unhealthy` |
 | `pending_restart` | settings changed that need a restart | informational |
 | `tls_expiring` | server certificate expires within 30 days (warning) / 7 days (critical) | `degraded` |
@@ -230,6 +231,57 @@ REOSA audit found a role-level timeout that would be lost in the planned move).
   `unknown` with `sampler_lagging`; a target never sampled is `unknown` with
   `never_sampled` and `source: inferred`. None of them is ever shown as a
   fresh `healthy`.
+
+### 3.1 Archiving that stands still
+
+**[DECIDED]** (2026-12-24) The condition was listed here from the beginning and never
+computed. Its old rule, a last success older than twice `archive_timeout`, is gone: a quiet
+database closes no segment, so its last success grows old while nothing is wrong, and with
+`archive_timeout = 0`, the default, the rule says nothing.
+
+**[OBSERVED]** PostgreSQL counts an attempt only when the archive command returns. A command
+that hangs, and an empty `archive_command`, leave `failed_count` at zero for ever. The waiting
+files show both: a finished segment is marked `.ready` until it is archived, and
+`pg_ls_archive_statusdir()`, which `pg_monitor` may call, lists the marks with their times.
+Read as the observer on PostgreSQL 16, 17 and 18 (`packages/postgres/src/archiving.ts`,
+`apps/server/test/archiving.int.test.ts`).
+
+**The rule.** Files wait, and the latest of these times is at least 600 s ago: the oldest
+waiting file, the last success, a promotion (its history file waits), the last reset of the
+statistics, the start of the server. All
+of them and "now" come from the server, so ExponetDB's clock plays no part.
+
+| Server | Waiting | Condition |
+|---|---|---|
+| quiet | none | never |
+| busy, with a backlog | some | none while a file leaves at least every 10 minutes |
+| command hangs, is empty or fails | some | after 10 minutes |
+| started again | some | after 10 more minutes: catching up is no fault |
+| standby with `archive_mode = on` | what it kept from its time as a primary | never: it archives nothing; the 10 minutes begin with its promotion |
+
+`count` is the number of waiting files; `values` holds `stalledSeconds`, `attemptFailed`
+(PostgreSQL counted the last attempt as failed) and `commandRunning` (an archive command runs
+now: a hint at the cause, not a proof). It is a warning, and every target of the server has it.
+
+**The cost and the risk of asking.** The list grows with the backlog (about 60 ms at 20,000
+waiting files), so a worker asks each cluster **once a minute**, and the samples of all its
+databases use that answer. The read is the last of its session, and the server ends it after 2 s:
+that sample is recorded that much later, and nothing else in it changes. A failed read ends no
+warning at once: the last answer counts for three minutes. After a failure another database of
+the cluster may try, because grants and locks are per database; the same one waits a minute. No
+read starts while an earlier one still runs on the server, so a directory that does not answer
+holds one connection of a worker and not one more each minute.
+
+**Not readable** (no permission, a lock, the deadline) is no condition: nothing is known to be
+wrong with the database. The protection of the backups says that it is not known
+([architecture.md §4](../09-backups-and-restore/architecture.md#4-freshness-rpo-and-rto-as-measured-values)).
+
+**Not covered.** A backlog that grows although files leave: its size is not judged. A command
+that reports success and stores nothing: only the catalog of the repository shows that. A
+server that restarts more often than every 10 minutes. Archiving that is switched off
+(`archive_mode = off`) without an agent that reports it: the protection then says "not known".
+The limit was chosen, not measured on a
+server in use; a single file that takes longer than 10 minutes is reported, and rightly.
 
 ## 4. Path awareness
 

@@ -12,6 +12,7 @@ import type { Queryable, Row } from '@exponetdb/control-store'
 import { DRILL_COUNTED } from './census.ts'
 import type {
   ArchiveFact,
+  ArchivingFact,
   BackupFact,
   DrillFact,
   PolicyFact,
@@ -724,6 +725,17 @@ export async function activePolicy(
 
 // ----- protection facts of a cluster -----
 
+function archivingFact(conditions: unknown, observedAt: Date): ArchivingFact {
+  const found = (Array.isArray(conditions) ? conditions : []).find(
+    (c) => c?.condition === 'wal_archive_failing',
+  )
+  return {
+    stalled: found !== undefined,
+    attemptFailed: found?.values?.attemptFailed === true,
+    observedAtMs: observedAt.getTime(),
+  }
+}
+
 /** Everything `computeProtection` needs for one cluster, read in one pass. */
 export async function protectionFacts(
   q: Queryable,
@@ -810,6 +822,27 @@ export async function protectionFacts(
       }
     }
   }
+  const { rows: sampleRows } = await q.query(
+    'backups.protection.archiving',
+    // The stored sample and how old the answer already was then, by the clock of the Control Store.
+    `SELECT s.conditions, x.observed_at
+       FROM registry.placements p
+       JOIN registry.databases d ON d.database_id = p.database_id
+       JOIN observation.target_status s ON s.target_id = p.target_id AND s.observed_at >= p.valid_from
+      CROSS JOIN LATERAL (
+        SELECT (e.item -> 'values' ->> 'archivingAgeSeconds')::int AS age
+          FROM jsonb_array_elements(s.probes) AS e(item)
+         WHERE e.item ->> 'probe' = 'identity' AND e.item ->> 'outcome' = 'ok' LIMIT 1) r
+      CROSS JOIN LATERAL (SELECT s.observed_at - make_interval(secs => r.age) AS observed_at) x
+      WHERE d.cluster_id = $1 AND p.valid_to IS NULL AND r.age IS NOT NULL
+      ORDER BY x.observed_at DESC LIMIT 1`,
+    [clusterId],
+  )
+  const sample = sampleRows[0]
+  const archiving =
+    sample === undefined
+      ? null
+      : archivingFact(sample.json('conditions'), sample.date('observed_at'))
   const { rows: drillRows } = await q.query(
     'backups.protection.drills',
     `SELECT d.drill_id, d.mode, d.outcome, d.finished_at, d.measured_rto_seconds, ${DRILL_COUNTED} AS counted,
@@ -858,6 +891,7 @@ export async function protectionFacts(
     backups,
     wal,
     archive,
+    archiving,
     drills,
     policy,
     clockSkewSeconds,

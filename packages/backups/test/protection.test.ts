@@ -79,6 +79,7 @@ const base = (over: Partial<ProtectionInput> = {}): ProtectionInput => ({
   backups: [full()],
   wal: [wal()],
   archive: { failing: false, lastArchivedAtMs: NOW - 2 * MIN, observedAtMs: NOW - MIN },
+  archiving: { stalled: false, attemptFailed: false, observedAtMs: NOW - MIN },
   drills: [drill()],
   policy: { rpoObjectiveSeconds: 900, rtoObjectiveSeconds: 4 * 3600, drillCadenceDays: 30 },
   clockSkewSeconds: 1,
@@ -299,6 +300,48 @@ describe('backup protection (architecture.md §4, ADR-0038 §5)', () => {
     ).toContain('wal_archive_failing')
   })
 
+  it('counts an archive that stands still like a failing one, and says which it is', () => {
+    const archiving = { stalled: true, attemptFailed: false, observedAtMs: NOW - MIN }
+    const p = computeProtection(base({ archiving }))
+    expect(p.state).toBe('at_risk')
+    expect(p.rpo.basis).toBe('verified_backup')
+    expect(p.reasons).toContain('wal_archive_stalled')
+    expect(p.reasons).not.toContain('wal_archive_failing')
+    // Without an agent the health sample is the only one to say that attempts fail.
+    const failed = computeProtection(
+      base({ archive: null, archiving: { ...archiving, attemptFailed: true } }),
+    )
+    expect(failed.reasons).toContain('wal_archive_failing')
+    expect(failed.reasons).not.toContain('wal_archive_stalled')
+    // The agent already said so.
+    const both = computeProtection(
+      base({
+        archive: { failing: true, lastArchivedAtMs: null, observedAtMs: NOW - MIN },
+        archiving,
+      }),
+    )
+    expect(both.reasons).not.toContain('wal_archive_stalled')
+  })
+
+  it('says that it is not known when no recent sample could read it', () => {
+    const quiet = { failing: false, lastArchivedAtMs: NOW - 60 * MIN, observedAtMs: NOW - MIN }
+    const old = { stalled: true, attemptFailed: false, observedAtMs: NOW - 4 * MIN }
+    for (const archiving of [null, old]) {
+      const p = computeProtection(base({ archive: quiet, archiving, policy: DAILY }))
+      expect(p.reasons).toContain('wal_archive_unknown')
+      expect(p.reasons).not.toContain('wal_archive_stalled')
+      expect(p.state).toBe('unproven')
+    }
+    // A file that was archived a moment ago answers the question too.
+    expect(computeProtection(base({ archiving: null })).reasons).not.toContain(
+      'wal_archive_unknown',
+    )
+    // Without a repository there is nothing to add.
+    expect(
+      computeProtection(base({ repositories: [], archive: null, archiving: null })).reasons,
+    ).not.toContain('wal_archive_unknown')
+  })
+
   it('ignores backups that are unverified, failed or no longer listed by the engine', () => {
     for (const b of [
       full({ verification: 'pending' }),
@@ -490,6 +533,7 @@ describe('the backup requirement of a policy rule (P6, migration.destructive-bac
     backups: [full({ finishedAtMs: NOW - 2 * 3_600_000 })],
     wal: [wal()],
     archive: null,
+    archiving: null,
     drills: [],
     policy: null,
     clockSkewSeconds: 0,
@@ -504,6 +548,20 @@ describe('the backup requirement of a policy rule (P6, migration.destructive-bac
     expect(durationMs('PT90S')).toBe(90_000)
     for (const bad of ['', 'P', 'PT', '24h', 'P1W', 'PT-1H', 'P1Y'])
       expect(durationMs(bad)).toBeNull()
+  })
+
+  it('neither asks for a new approval nor refuses a change because of the archive', () => {
+    const at = { observedAtMs: NOW, attemptFailed: false }
+    for (const archiving of [
+      null,
+      { ...at, stalled: false },
+      { ...at, stalled: true },
+      { ...at, stalled: true, attemptFailed: true },
+    ]) {
+      expect(verifiedBackupWithin(input({ archiving }), H24)).toBe(true)
+      // The only part of the protection a restore plan carries.
+      expect(computeProtection(input({ archiving })).rto).toEqual(computeProtection(input()).rto)
+    }
   })
 
   it('is met by a verified off-host backup newer than the age, on a fresh catalog', () => {
