@@ -350,6 +350,39 @@ export function enrollmentInstructions(
   ]
 }
 
+/** Why ExponetDB has no line to paste; `undefined` comes from one that does not know of it, or did not answer. */
+const NO_LINE: Readonly<Record<string, string>> = {
+  no_release: 'This ExponetDB carries no signed release of the node agent',
+  too_old: 'The node agent this ExponetDB carries is too old for the setup with one line',
+  incomplete:
+    'The node agent release of this ExponetDB does not name the packages for both amd64 and arm64',
+  unreadable: 'The node agent release of this ExponetDB could not be read',
+}
+
+/** The new server, with one line where ExponetDB can give it, else step by step. */
+export function setupInstructions(
+  file: string,
+  expiresAt: string | null,
+  jobKeys: readonly { readonly fingerprint: string }[],
+  setup: { readonly state: string; readonly command: string | null } | undefined,
+): string[] {
+  if (setup?.state === 'available' && setup.command !== null) {
+    return [
+      '1. On the new server, in a terminal, paste this line. It needs systemd and a running PostgreSQL. As root without sudo, leave the word sudo out:',
+      '',
+      setup.command,
+      '',
+      `2. When it asks for the token, paste the content of ${file}.${expiresAt === null ? '' : ` It expires at ${expiresAt}.`}`,
+      '3. It lists what it will change. Type yes to go on.',
+      `4. Delete the token file: shred -u ${file}`,
+    ]
+  }
+  return [
+    `${NO_LINE[setup?.state ?? ''] ?? 'This ExponetDB did not say how to set a server up with one line'}, so set the server up with the package of a release (node runbook, section 2.1, "Without the line"), or step by step:`,
+    ...enrollmentInstructions(file, expiresAt, jobKeys),
+  ]
+}
+
 export const nodeCommands: readonly CommandSpec[] = [
   listCommand({
     path: ['node', 'list'],
@@ -709,7 +742,7 @@ export const nodeCommands: readonly CommandSpec[] = [
     summary:
       'Enroll a node for a server: plan, apply, reveal the token once into a new private file.',
     description:
-      'Plans node.enroll for the server, applies it (a fresh confirmation in the browser through a step-up), waits until the token exists, reveals it once and writes it to --token-file (a new 0600 file; nothing is overwritten). The token is never printed. Then follow the instructions on the host.',
+      'Plans node.enroll for the server, applies it (a fresh confirmation in the browser through a step-up), waits until the token exists, reveals it once and writes it to --token-file (a new 0600 file; nothing is overwritten). The token is never printed. Then it shows the line to paste on the new server; the setup there asks for the token.',
     group: 'node',
     args: [{ name: 'server', description: 'The server id (srv_…).', required: true }],
     flags: [
@@ -762,6 +795,9 @@ export const nodeCommands: readonly CommandSpec[] = [
       const value = must(revealed)
       await createNewPrivateFile(file, `${value.token}\n`)
       const trust = trustOf(value.token)
+      // The token is safe in its file by now: whatever this answers, nothing is lost.
+      const tokens = await remote.sdk.call('listEnrollmentTokens', {}).catch(() => undefined)
+      const setup = tokens?.ok === true ? tokens.value.agentSetup : undefined
       return result({
         command: 'node enrollment create',
         planId: plan.id,
@@ -772,6 +808,7 @@ export const nodeCommands: readonly CommandSpec[] = [
           expiresAt: value.expiresAt,
           tokenFile: file,
           trust: trust ?? null,
+          agentSetup: setup ?? null,
         },
         blocks: [
           header('node enrollment', remote.context),
@@ -788,7 +825,7 @@ export const nodeCommands: readonly CommandSpec[] = [
           },
           {
             kind: 'text',
-            lines: enrollmentInstructions(file, value.expiresAt, trust?.jobKeyFingerprints ?? []),
+            lines: setupInstructions(file, value.expiresAt, trust?.jobKeyFingerprints ?? [], setup),
           },
         ],
         next: [`exponetdb node enrollment status ${serverId}`],
