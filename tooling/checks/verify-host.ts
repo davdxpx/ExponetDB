@@ -36,10 +36,14 @@ export const ENTRIES: readonly Entry[] = [
     ci: 'node-host-scenarios',
   },
   {
-    what: 'Go wire client and capabilities against real clusters (tag pgit)',
-    paths: ['agent/node/internal/pgwire', 'agent/node/internal/capabilities'],
+    what: 'Go wire client, capabilities and setup against real clusters (tag pgit)',
+    paths: [
+      'agent/node/internal/pgwire',
+      'agent/node/internal/capabilities',
+      'agent/node/internal/hostsetup',
+    ],
     needs: 'root, PostgreSQL 16, 17, 18 clusters',
-    command: `cd agent/node && sudo -E env "PATH=$PATH" ${CLUSTERS} go test -race -count=1 -tags pgit ./internal/pgwire ./internal/capabilities`,
+    command: `cd agent/node && sudo -E env "PATH=$PATH" ${CLUSTERS} go test -race -p 1 -count=1 -tags pgit ./internal/pgwire ./internal/capabilities ./internal/hostsetup`,
     ci: 'node-pg',
   },
   {

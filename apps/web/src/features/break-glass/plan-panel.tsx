@@ -162,6 +162,13 @@ function Panel({
               </p>
             )}
           </>
+        ) : status.kind === 'waiting' ? (
+          <p className="m-0 text-sm" data-waiting="">
+            {t('breakGlass.panel.waiting', {
+              grant: status.grantId,
+              opens: formatUtc(status.opensAt) ?? status.opensAt,
+            })}
+          </p>
         ) : status.kind === 'available' ? (
           <>
             <p className="m-0 text-sm">

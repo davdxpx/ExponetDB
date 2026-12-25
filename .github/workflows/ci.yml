@@ -784,6 +784,9 @@ jobs:
           test -d /run/systemd/system
           sudo -E env "PATH=$PATH" "EXDB_NODE_CLUSTERS=$EXDB_NODE_CLUSTERS" \
             go test -race -count=1 -tags pgit ./internal/pgwire ./internal/capabilities
+          # By itself: the capabilities restart the same clusters.
+          sudo -E env "PATH=$PATH" "EXDB_NODE_CLUSTERS=$EXDB_NODE_CLUSTERS" \
+            go test -race -count=1 -tags pgit ./internal/hostsetup
 
       # A short run; a failure names its seed. By hand with more rounds:
       # verify-host.ts. The tests mostly wait, so more run at once than cores.

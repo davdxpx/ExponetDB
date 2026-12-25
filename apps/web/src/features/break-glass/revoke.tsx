@@ -23,6 +23,7 @@ export function RevokeGrantButton({
   onDone,
   focusAfterRevoke,
   label,
+  objection = false,
 }: {
   readonly grantId: string
   readonly target: string
@@ -35,6 +36,8 @@ export function RevokeGrantButton({
    */
   readonly focusAfterRevoke?: (() => void) | undefined
   readonly label?: string | undefined
+  /** Another person's grant still waits for its objection window: revoking it is the objection. */
+  readonly objection?: boolean
 }): ReactNode {
   const { client } = useApi()
   const queryClient = useQueryClient()
@@ -52,7 +55,7 @@ export function RevokeGrantButton({
       }}
       trigger={
         <Button type="button" variant="danger" size="tiny" data-revoke={grantId}>
-          {label ?? t('breakGlass.list.revoke')}
+          {label ?? (objection ? t('breakGlass.object') : t('breakGlass.list.revoke'))}
         </Button>
       }
       onCloseAutoFocus={(event) => {
@@ -64,8 +67,12 @@ export function RevokeGrantButton({
         }
         revoked.current = false
       }}
-      title={t('breakGlass.revoke.title', { target })}
-      description={t('breakGlass.banner.revoke.body')}
+      title={
+        objection
+          ? t('breakGlass.object.title', { target })
+          : t('breakGlass.revoke.title', { target })
+      }
+      description={objection ? t('breakGlass.object.body') : t('breakGlass.banner.revoke.body')}
       actionLabel={t('breakGlass.revoke.action')}
       destructive
       onConfirm={async () => {

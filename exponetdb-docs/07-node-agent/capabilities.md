@@ -459,7 +459,7 @@ Capabilities outside Wave 5 (backups and restore, `packages.apply_update`,
   change, and one that a step of the change creates runs for the steps after
   it, so such an extension comes last or in a change of its own.
 - **What a session takes from a database.** Every session of the agent, the
-  helper and the replication steps sets these itself, with the startup, so
+  helper, the replication steps, the setup and the removal sets these itself, with the startup, so
   that a value stored for the database or a role does not apply:
   `search_path`, `role`, `local_preload_libraries`, `row_security`,
   `standard_conforming_strings`, the transaction defaults (isolation,

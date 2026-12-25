@@ -1,20 +1,36 @@
-import type { Queryable } from '@exponetdb/control-store'
-import {
-  ALWAYS_EXCLUDED_SCHEMAS,
-  archivingStalled,
-  readArchiving,
-  sql,
-  type TargetSession,
-  type TrustedSql,
-} from '@exponetdb/postgres'
-import { getEnvironment, liveTargetOf, type TargetRecord } from '@exponetdb/registry'
+import { archivingStalled, readArchiving, sql } from '@exponetdb/postgres'
+import { getEnvironment, liveTargetOf } from '@exponetdb/registry'
 import { clip } from '../findings.ts'
-import { arrayParam, DIAGNOSTIC_STATEMENT_TIMEOUT_MS, isoOf, msOf, statsVisible } from '../live.ts'
+import { DIAGNOSTIC_STATEMENT_TIMEOUT_MS, isoOf, msOf, statsVisible } from '../live.ts'
 import { displayIdent } from '../objects.ts'
+import {
+  type AdvisorRule,
+  finding,
+  GRANTS_TO_OTHERS,
+  qualifiedLabel,
+  RULE_FINDING_CAP,
+  rows,
+  SCOPE,
+  scopeParams,
+  text,
+} from './rule.ts'
+import { tenantColumnWithoutRls } from './tenant-column.ts'
+
+export type {
+  AdvisorCategory,
+  AdvisorFinding,
+  AdvisorLevel,
+  AdvisorRule,
+  Evidence,
+  FactsResult,
+  RuleEnv,
+  SkipReason,
+} from './rule.ts'
+export { qualifiedLabel, RULE_FINDING_CAP } from './rule.ts'
 
 /**
  * The advisor catalog ([performance.md §4](../../../../exponetdb-docs/10-observability/performance.md#4-advisors)),
- * version 1: a clean-room set of rules written from the PostgreSQL
+ * version 2 (`tenant_column_without_rls` added): a clean-room set of rules written from the PostgreSQL
  * documentation of the catalogs and statistics views they read (no
  * third-party lint SQL is copied; ADR-0017). Each rule reads its facts with
  * one engine-authored, read-only query on the observer session (or from the
@@ -28,113 +44,7 @@ import { displayIdent } from '../objects.ts'
  * Catalog text (names, arguments, settings' names) is untrusted data: it is
  * quoted for display, bounded and never interpreted.
  */
-export const ADVISOR_CATALOG_VERSION = 1
-
-export type AdvisorCategory = 'security' | 'performance' | 'operations' | 'change_safety'
-export type AdvisorLevel = 'info' | 'warning' | 'critical'
-export type Evidence = Record<string, string | number | boolean | null>
-
-export interface AdvisorFinding {
-  readonly rule: string
-  readonly category: AdvisorCategory
-  readonly level: AdvisorLevel
-  readonly object: string | null
-  readonly message: string
-  readonly remediation: string
-  readonly evidence: Evidence
-  readonly draft: 'none' | 'migration_draft'
-}
-
-/**
- * Why a rule did not run. The API's reasons are the contract's
- * (`needs_node`, `version_unsupported`, `not_permitted`, `timeout`,
- * `error`); `stats_window_short` (the unused-index rule before the
- * statistics count 7 days) is recorded as such in the Control Store and
- * answered as `error`, the contract having no closer reason.
- */
-export type SkipReason =
-  | 'needs_node'
-  | 'version_unsupported'
-  | 'not_permitted'
-  | 'timeout'
-  | 'error'
-  | 'stats_window_short'
-
-export interface RuleEnv {
-  readonly session: TargetSession
-  readonly store: Queryable
-  readonly target: TargetRecord
-  /** The project's managed scope: `null` includes every non-system schema. */
-  readonly include: readonly string[] | null
-  /** Excluded schemas, ExponetDB's and the system's always among them. */
-  readonly exclude: readonly string[]
-  readonly nowMs: number
-}
-
-export type FactsResult<F> =
-  | { readonly facts: F; readonly complete: boolean }
-  | { readonly skipped: SkipReason }
-
-export interface AdvisorRule<F = unknown> {
-  readonly id: string
-  readonly category: AdvisorCategory
-  /** Findings at most per run; more are cut (`complete: false`: open findings are not cleared). */
-  readonly cap: number
-  facts(env: RuleEnv): Promise<FactsResult<F>>
-  evaluate(facts: F, env: Pick<RuleEnv, 'nowMs'>): AdvisorFinding[]
-}
-
-/** Findings of one rule at most per run. */
-export const RULE_FINDING_CAP = 100
-
-// ----- shared helpers -----
-
-const SCOPE = (ns: TrustedSql) =>
-  sql`(($1::text[] IS NULL OR ${ns}.nspname = ANY($1::text[]))
-     AND NOT (${ns}.nspname = ANY($2::text[])) AND ${ns}.nspname NOT LIKE 'pg\\_%')`
-
-function scopeParams(env: RuleEnv): [string | null, string] {
-  return [
-    env.include === null ? null : arrayParam(env.include),
-    arrayParam([...new Set([...env.exclude, ...ALWAYS_EXCLUDED_SCHEMAS])]),
-  ]
-}
-
-/** `schema.name`, each part quoted when it is not a plain lower-case name. */
-export const qualifiedLabel = (schema: string, name: string): string =>
-  `${displayIdent(clip(schema, 63))}.${displayIdent(clip(name, 63))}`
-
-const text = (v: string, max = 256) => clip(v, max)
-
-async function rows<T>(
-  env: RuleEnv,
-  statement: TrustedSql,
-  params: readonly (string | number | boolean | null)[],
-  map: (r: Awaited<ReturnType<TargetSession['query']>>[number]) => T,
-  cap: number,
-): Promise<FactsResult<T[]>> {
-  const result = await env.session.query(statement, [...params, cap + 1])
-  return { facts: result.slice(0, cap).map(map), complete: result.length <= cap }
-}
-
-const finding = (
-  rule: { readonly id: string; readonly category: AdvisorCategory },
-  level: AdvisorLevel,
-  object: string | null,
-  message: string,
-  remediation: string,
-  evidence: Evidence,
-  draft: 'none' | 'migration_draft' = 'none',
-): AdvisorFinding => ({
-  rule: rule.id,
-  category: rule.category,
-  level,
-  object: object === null ? null : clip(object, 512),
-  message: clip(message, 1024),
-  remediation: clip(remediation, 2048),
-  evidence,
-  draft,
-})
+export const ADVISOR_CATALOG_VERSION = 2
 
 // ----- security -----
 
@@ -142,11 +52,6 @@ interface RelationFact {
   readonly schema: string
   readonly name: string
 }
-
-const GRANTS_TO_OTHERS = sql`pg_catalog.aclexplode(c.relacl) a
-   LEFT JOIN pg_catalog.pg_roles g ON g.oid = a.grantee
-  WHERE a.grantee <> c.relowner AND a.privilege_type IN ('SELECT', 'INSERT', 'UPDATE', 'DELETE')
-    AND coalesce(g.rolname::text, '') NOT LIKE 'exponetdb\\_%'`
 
 const RLS_DISABLED = sql`SELECT n.nspname::text AS schema, c.relname::text AS name,
        (SELECT string_agg(DISTINCT a.privilege_type, ',' ORDER BY a.privilege_type) FROM ${GRANTS_TO_OTHERS}) AS privileges,
@@ -952,4 +857,5 @@ export const ADVISOR_RULES: readonly AdvisorRule<never>[] = [
   settingsPendingRestart,
   driftOpen,
   stagingBehindProduction,
+  tenantColumnWithoutRls,
 ] as unknown as readonly AdvisorRule<never>[]

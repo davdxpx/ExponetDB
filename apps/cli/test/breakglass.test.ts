@@ -262,6 +262,113 @@ describe('break-glass activate', () => {
   })
 })
 
+describe('a grant in its objection window (OD-75 (b))', () => {
+  const OPENS = '2026-10-26T12:10:00.000Z'
+  const waiting = { opensAt: OPENS, waiting: true, release: null }
+
+  it('activate says from when the grant can be used, how others object, and proposes no plan yet', async () => {
+    api.on(
+      'POST',
+      '/break-glass-activations',
+      ok('activateBreakGlassOnTargets', {
+        ...ACTIVATION,
+        riskTier: 'critical',
+        grants: ACTIVATION.grants.map((g) => ({ ...g, objectionWindow: waiting })),
+      }),
+    )
+    const out = await api.cli(ACTIVATE)
+    expect(out.code, out.stderr).toBe(EXIT.ok)
+    expect(out.stdout).toContain('break-glass waiting')
+    expect(out.stdout).toMatch(new RegExp(`Usable from:\\s+${OPENS}`))
+    expect(out.stdout).toContain('You cannot release it yourself.')
+    expect(out.stdout).toContain(`exponetdb break-glass revoke ${GRANT}`)
+    expect(out.stdout).not.toContain(`--break-glass ${GRANT}`)
+  })
+
+  it('list marks a waiting grant, and show says how to object or who released it', async () => {
+    const list = (over: Record<string, unknown>) =>
+      ok('listBreakGlassGrants', {
+        items: [grant(over)],
+        nextCursor: null,
+        source: 'live',
+        observedAt: T0,
+      })
+    api.on('GET', '/break-glass-grants', list({ objectionWindow: waiting }))
+    expect((await api.cli(['break-glass', 'list'])).stdout).toContain(
+      `active (waiting until ${waiting.opensAt})`,
+    )
+    const detail = (over: Record<string, unknown>) =>
+      ok('getBreakGlassGrant', {
+        grant: grant(over),
+        siblings: [],
+        plans: [],
+        uses: [],
+        deliveries: [],
+        acknowledgements: [],
+        timeline: [],
+        observedAt: T0,
+      })
+    api.on('GET', `/break-glass-grants/${GRANT}`, detail({ objectionWindow: waiting }))
+    const shown = await api.cli(['break-glass', 'show', GRANT])
+    expect(shown.stdout).toContain(`not usable before ${OPENS}`)
+    expect(shown.stdout).toContain(`exponetdb break-glass revoke ${GRANT} --admin`)
+    api.on(
+      'GET',
+      `/break-glass-grants/${GRANT}`,
+      detail({
+        objectionWindow: {
+          opensAt: OPENS,
+          waiting: false,
+          release: {
+            releasedBy: { identityId: ulid('idn', 6), label: 'human #2' },
+            releasedAt: T0,
+          },
+        },
+      }),
+    )
+    const released = await api.cli(['break-glass', 'show', GRANT])
+    expect(released.stdout.replace(/\s+/g, ' ')).toContain(`released by human #2 at ${T0}`)
+  })
+
+  it('availability names the wait and the waiting grant, and proposes nothing to run', async () => {
+    api.on(
+      'GET',
+      '/me/break-glass-availability',
+      ok('getMyBreakGlassAvailability', {
+        target: { targetId: TARGET, path: 'shop/app/production', tier: 'prod' },
+        permitted: true,
+        rules: [
+          {
+            id: 'migration.destructive-backup',
+            overridable: true,
+            applicable: true,
+            riskTier: 'critical',
+          },
+        ],
+        riskTier: 'critical',
+        notification: { enabledChannels: 1, degradedAllowed: true },
+        modes: {
+          external: { possible: true, refusals: [] },
+          degraded: { possible: true, refusals: [] },
+        },
+        caps: { maxMinutes: 30, maxUses: 3, degradedMaxMinutes: 30, degradedMaxUses: 3 },
+        usableGrant: null,
+        waitingGrant: { grantId: GRANT, opensAt: OPENS, expiresAt: LATER },
+        objectionWindow: { minutes: 10, riskTiers: ['critical'] },
+        replan: null,
+        activateUrl: 'https://db.example.test/settings/break-glass?target=x',
+        observedAt: T0,
+      }),
+    )
+    const out = await api.cli(['break-glass', 'availability', '--target', TARGET])
+    expect(out.code, out.stderr).toBe(0)
+    const text = out.stdout.replace(/\s+/g, ' ')
+    expect(text).toContain(`grant ${GRANT} is usable from ${OPENS}`)
+    expect(text).toContain('10 min with a critical rule')
+    expect(text).not.toContain('break-glass activate')
+  })
+})
+
 describe('break-glass revoke, list, show, availability', () => {
   it('revokes your own grant without a step-up, another one with --admin, and all with a reason', async () => {
     api.on(
@@ -429,6 +536,45 @@ describe('break-glass revoke, list, show, availability', () => {
     expect(out.stdout).toContain('can activate in degraded mode')
     expect(out.stdout).toContain('--acknowledge-degraded')
     expect((await api.cli(['break-glass', 'availability'])).code).toBe(EXIT.usage)
+  })
+
+  it('says before the activation which rule makes the grant wait, and that it can be left out', async () => {
+    const rule = (id: string, riskTier: string) => ({
+      id,
+      overridable: true,
+      applicable: true,
+      riskTier,
+    })
+    api.on(
+      'GET',
+      '/me/break-glass-availability',
+      ok('getMyBreakGlassAvailability', {
+        target: { targetId: TARGET, path: 'shop/app/production', tier: 'prod' },
+        permitted: true,
+        rules: [
+          rule('migration.staging-evidence', 'high'),
+          rule('migration.destructive-backup', 'critical'),
+        ],
+        riskTier: 'critical',
+        notification: { enabledChannels: 1, degradedAllowed: true },
+        modes: {
+          external: { possible: true, refusals: [] },
+          degraded: { possible: true, refusals: [] },
+        },
+        caps: { maxMinutes: 30, maxUses: 1, degradedMaxMinutes: 30, degradedMaxUses: 3 },
+        usableGrant: null,
+        objectionWindow: { minutes: 10, riskTiers: ['critical'] },
+        replan: null,
+        activateUrl: 'https://db.example.test/settings/break-glass?target=x',
+        observedAt: T0,
+      }),
+    )
+    const out = await api.cli(['break-glass', 'availability', '--target', TARGET])
+    expect(out.code, out.stderr).toBe(0)
+    expect(out.stdout).toContain('10 min with a critical rule; leave it out if not needed')
+    expect(out.stdout).toContain(
+      '--rule migration.staging-evidence,migration.destructive-backup --reason',
+    )
   })
 })
 

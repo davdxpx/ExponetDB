@@ -55,6 +55,7 @@ import {
   rollupStatements,
   runAdvisors,
   sampleStatements,
+  signalDeadline,
   signalSession,
   tableStats,
 } from '../src/index.ts'
@@ -326,7 +327,7 @@ describe('table statistics, advisors and findings (PostgreSQL 17)', () => {
       ['security', 'performance', 'operations', 'change_safety'],
       { kind: 'identity', identityId: a.identityId },
     )
-    expect(first.catalogVersion).toBe(1)
+    expect(first.catalogVersion).toBe(2)
     expect(first.id).toMatch(/^adv_/)
     const rules = new Set(first.findings.map((f) => f.rule))
     for (const rule of [
@@ -626,25 +627,45 @@ describe.each([17, 18] as const)('cancel and terminate on PostgreSQL %i', (major
       const session = opened.session
       // Another backend start at the same pid: a reused pid is never signaled.
       expect(
-        await signalSession(session, 'connections.terminate', {
-          ...b,
-          backendStart: '2000-01-01T00:00:00.000Z',
-          condition: 'any',
-        }),
+        await signalSession(
+          session,
+          'connections.terminate',
+          {
+            ...b,
+            backendStart: '2000-01-01T00:00:00.000Z',
+            condition: 'any',
+          },
+          await signalDeadline(session),
+        ),
       ).toBe('not_matched')
       // Another query start: the cancel acts only while the same query runs.
       expect(
-        await signalSession(session, 'connections.cancel', {
-          ...b,
-          queryStart: '2000-01-01T00:00:00.000Z',
-        }),
+        await signalSession(
+          session,
+          'connections.cancel',
+          {
+            ...b,
+            queryStart: '2000-01-01T00:00:00.000Z',
+          },
+          await signalDeadline(session),
+        ),
       ).toBe('not_matched')
       // The query runs for seconds, not 300: long_running does not hold.
       expect(
-        await signalSession(session, 'connections.terminate', { ...b, condition: 'long_running' }),
+        await signalSession(
+          session,
+          'connections.terminate',
+          { ...b, condition: 'long_running' },
+          await signalDeadline(session),
+        ),
       ).toBe('not_matched')
       expect(
-        await signalSession(session, 'connections.terminate', { ...b, condition: 'stalled' }),
+        await signalSession(
+          session,
+          'connections.terminate',
+          { ...b, condition: 'stalled' },
+          await signalDeadline(session),
+        ),
       ).toBe('not_matched')
       // A plan bound to a query that no longer runs is stale at apply.
       const plan = await h.serve.transaction('test.perf.cancel_stale', (tx) =>
@@ -799,10 +820,15 @@ describe.each([17, 18] as const)('cancel and terminate on PostgreSQL %i', (major
           }
           expect(seen).toEqual({ waiting: true, old: true, stalled: false })
           expect(
-            await signalSession(opened.session, 'connections.terminate', {
-              ...b,
-              condition: 'stalled',
-            }),
+            await signalSession(
+              opened.session,
+              'connections.terminate',
+              {
+                ...b,
+                condition: 'stalled',
+              },
+              await signalDeadline(opened.session),
+            ),
           ).toBe('not_matched')
           const plan = await h.serve.transaction('test.perf.copy_stalled', (tx) =>
             planTerminate(tx, context(), a, target.targetId, {

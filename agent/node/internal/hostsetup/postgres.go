@@ -16,6 +16,7 @@ import (
 
 	"github.com/davdxpx/ExponetDB/agent/node/internal/config"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/fsafe"
+	"github.com/davdxpx/ExponetDB/agent/node/internal/pgwire"
 )
 
 // minMajor is the oldest PostgreSQL the agent works with (node-runbook.md).
@@ -171,6 +172,8 @@ func (h *Host) clusters(ctx context.Context) ([]Cluster, error) {
 }
 
 // psql runs one statement as an operating system user over the local socket.
+// Its session has the settings of the agent's own (pgwire), whatever the server
+// or a database is set to.
 func (h *Host) psql(ctx context.Context, c *Cluster, as User, role, sql string) (string, error) {
 	sockets := c.socketDirectory()
 	if sockets == "" {
@@ -178,6 +181,7 @@ func (h *Host) psql(ctx context.Context, c *Cluster, as User, role, sql string) 
 	}
 	out, err := h.Run(ctx, Command{
 		Path: c.program("psql"), User: &as,
+		DatabaseOptions: pgwire.SessionOptions(c.Major) + " -c statement_timeout=30s -c lock_timeout=5s -c lc_messages=C",
 		Args: []string{"-X", "-q", "-A", "-t", "-w", "-v", "ON_ERROR_STOP=1", "-h", sockets, "-p", strconv.Itoa(c.Port),
 			"-U", role, "-d", "postgres", "-c", sql},
 	})

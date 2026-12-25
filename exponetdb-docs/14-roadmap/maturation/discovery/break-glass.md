@@ -207,7 +207,7 @@ review track:  ended ─▶ review open ─grant end─▶ due ─+7 d─▶ ove
 
 - Display precedence stays `revoked > expired > used_up > active` (`breakglass.ts:172-175`). The review is accepted only when the grant is not active **and** no operation under it is non-terminal.
 - **Single-owner installation:** the owner activates alone (fresh proof ≤ 120 s), self-review allowed and shown as `selfReviewed`.
-- **Two or more owners:** recommended default: no co-sign before activation (break-glass is the path for when others are unreachable), independent review after (reviewer ≠ activator, owner or admin). Owner option `[OPEN: OD-75]`: for `critical` grants, a **veto window**: the request notifies the other owners, any of them may approve at once or veto; without a veto the activation proceeds after 10 minutes. It works at night and turns the notification into a real control.
+- **Two or more owners:** recommended default: no co-sign before activation (break-glass is the path for when others are unreachable), independent review after (reviewer ≠ activator, owner or admin). Owner option (OD-75, decided and built as D-33 on 2026-12-22): for `critical` grants, a **veto window**: the request notifies the other owners, any of them may approve at once or veto; without a veto the activation proceeds after 10 minutes. It works at night and turns the notification into a real control.
 - **Plan approvals:** break-glass never satisfies or overrides an approval requirement (keep the code); a plan under a grant still needs its approvals, with OD-9 self-approval.
 - **Several targets:** one activation names 1 to 5 targets explicitly (no cluster wildcard; the dialog can preselect a cluster's targets) and creates one frozen grant per target, linked by `activation_id`.
 

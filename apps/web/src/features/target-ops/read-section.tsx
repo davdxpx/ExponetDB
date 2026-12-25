@@ -24,6 +24,8 @@ export interface ReadSectionProps<T> {
   readonly what: string
   /** The permission a refused read names ("audit.read"): a refusal is a named state, never an empty list. */
   readonly permission: string
+  /** After how long an answer counts as old (default 60 s), for reads that do not repeat themselves. */
+  readonly staleAfterMs?: number
   readonly missing?: (value: T) => readonly string[] | undefined
   readonly empty?: {
     readonly isEmpty: (value: T) => boolean
@@ -58,7 +60,10 @@ export function ReadSection<T>(props: ReadSectionProps<T>): ReactNode {
   const refetch = () => void query.refetch()
   return (
     <ReadableView
-      readable={toReadable(query, props.missing === undefined ? {} : { missing: props.missing })}
+      readable={toReadable(query, {
+        ...(props.missing === undefined ? {} : { missing: props.missing }),
+        ...(props.staleAfterMs === undefined ? {} : { staleAfterMs: props.staleAfterMs }),
+      })}
       what={props.what}
       onRetry={refetch}
       onRefresh={refetch}

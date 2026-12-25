@@ -264,7 +264,7 @@ visualizer is adapted from the Supabase reference
 
 ## 4. Advisors
 
-**[DECIDED]** shape; catalog version 1 **[OBSERVED]** (Wave 9 Part B, see below).
+**[DECIDED]** shape; catalog version 2 **[OBSERVED]** (Wave 9 Part B, see below).
 
 An advisor is a rule over introspection and statistics that produces
 **findings** (`fnd_`) with severity, subject, evidence, remediation and, where
@@ -288,7 +288,7 @@ PostgREST) are not copied; where a consumer needs them, they become
 consumer-specific advisor packs registered for that consumer's targets.
 
 **[OBSERVED]** (Wave 9 Part B, `packages/diagnostics/src/advisors/`) Catalog
-version 1, written clean-room from the PostgreSQL documentation of the
+version 2 (raised with every rule that is added or changed), written clean-room from the PostgreSQL documentation of the
 catalogs it reads (no third-party lint SQL). `POST /targets/{id}/advisor-runs`
 (`advisor.run`, MCP `advisors_run`; default categories security and
 performance) runs the rules of the requested categories on one observer
@@ -298,6 +298,7 @@ managed scope without ExponetDB's and the system schemas.
 | Rule | Category | Level | Facts |
 |---|---|---|---|
 | `rls_disabled_with_grants` | security | warning | table without RLS where a role other than the owner and not `exponetdb_*` (or `PUBLIC`) holds SELECT, INSERT, UPDATE or DELETE (`aclexplode(relacl)`) |
+| `tenant_column_without_rls` | security | info | table without RLS and without the grants of the rule above, with a column (name and type) that policies of at least 3 managed tables with RLS on, and of more than half of all that have it, refer to (`pg_depend`); children, partitions and tables of an extension left out. A proposal: a policy can also refer to a column that does not say whose row it is, so every such column is counted and the first are named (up to five, 256 characters). A table with grants on single columns only is proposed here, as the rule above reads the grants of whole tables. A policy that reaches the column through a function of the whole row or through another table is not seen |
 | `rls_enabled_without_policy` | security | info | RLS enabled, no `pg_policy` row |
 | `security_definer_without_search_path` | security | warning | `prosecdef` and no `search_path=` in `proconfig`; extension members left out; draft |
 | `bypassrls_login_role` | security | warning | `rolcanlogin`, `rolbypassrls`, not a superuser, not `exponetdb_*` |
@@ -405,7 +406,13 @@ Replication and backup sessions are never terminable (policy
   calls `pg_cancel_backend` / `pg_terminate_backend` only on a row it found.
   A signaled row is `applied`; no row is `not_applied` with `PLAN_STALE` and
   `outcome: not_matched` (gone, pid reused, another query, condition gone),
-  never a success. A privilege error is `PERMISSION_DENIED`; an error during
+  never a success. The signal has a deadline: the worker reads the target's
+  clock, then asks whether its lease lasts at least 10 more seconds (else
+  nothing is sent: `not_applied` with `CONTROL_PLANE_DEGRADED` and
+  `outcome: lease_short`), and the statement signals only when it starts
+  within 5 seconds of that clock (it runs for at most 5 more). A statement
+  that arrives later ends nothing: `not_applied` with `TARGET_UNAVAILABLE`
+  and `outcome: too_late`. A privilege error is `PERMISSION_DENIED`; an error during
   the statement is an unknown outcome. The kind audits `connections.cancel`
   / `connections.terminate` with pid, backend start, condition and outcome.
 - **Conditions** of a termination, as in the contract: `stalled` (the
@@ -416,8 +423,13 @@ Replication and backup sessions are never terminable (policy
   when the backend no longer runs that query (gone, not active, or another
   `query_start`), a termination when the backend with that pid and start is
   gone; still there is `failed`, unreadable is `error`. After a lost worker,
-  reconciliation says `not_applied` when nothing changed and `unknown`
-  otherwise (the change cannot be attributed).
+  reconciliation goes by the step `signal`, which the transaction of the lease
+  check records as started and the worker as finished with its outcome. Finished
+  as sent is `applied` (verification then reads the session). Started without a
+  known outcome is `unknown`: a session that still lives may have the signal and
+  not have acted on it yet. Not started, or finished as not sent, is
+  `not_applied` when nothing changed and `unknown` otherwise (the change cannot
+  be attributed).
 
 ## 6. Performance of ExponetDB's own diagnostics
 
