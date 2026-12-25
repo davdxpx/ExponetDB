@@ -219,6 +219,24 @@ describe('nextActionOf for canceled operations', () => {
   })
 })
 
+describe('a change of the configuration files whose reload nothing proves', () => {
+  it.each(['postgres.config.apply', 'postgres.hba.apply'])(
+    '%s says that it may not be in effect, and how to go on',
+    (kind) => {
+      const advice = (state: string, reason?: string) =>
+        verificationAdvice(kind, 'VERIFICATION_ERROR', state, reason)
+      expect(advice('needs_attention', 'reload_not_proven')).toMatch(
+        /may not be in effect.*force-release.*Then plan a reload/,
+      )
+      const over = advice('verification_failed', 'reload_not_proven')
+      expect(over).toMatch(/may not be in effect.*Plan a reload/)
+      expect(over).not.toContain('force-release')
+      // The host could not be read: that says nothing about the reload.
+      expect(advice('needs_attention')).not.toContain('reload')
+    },
+  )
+})
+
 describe('giving up a stopped migration', () => {
   const facts = {
     verificationOutcome: 'not_applicable' as const,

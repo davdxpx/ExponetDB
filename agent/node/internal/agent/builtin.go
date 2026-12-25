@@ -170,6 +170,11 @@ func (c configUpdate) apply(ctx context.Context, job *verify.Job, run *Run) (can
 	if err != nil {
 		return nil, err
 	}
+	if c.a.o.Helper != nil {
+		if err := c.a.o.Helper.Ready(ctx); err != nil {
+			return nil, err
+		}
+	}
 	if err := run.BeginEffect(); err != nil {
 		return nil, err
 	}

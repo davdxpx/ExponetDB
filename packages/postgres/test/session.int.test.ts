@@ -1,6 +1,12 @@
 import { createServer, type Socket } from 'node:net'
 import { TLSSocket } from 'node:tls'
-import { dropDatabase, matrix, runAsSuperuser, testTargets } from '@exponetdb/testkit'
+import {
+  dropDatabase,
+  matrix,
+  runAsSuperuser,
+  superuserClient,
+  testTargets,
+} from '@exponetdb/testkit'
 import pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import {
@@ -18,12 +24,13 @@ import {
 } from '../src/index.ts'
 import {
   admitReadSync,
+  admitVerifySync,
   checkRelationKinds,
   checkUserCode,
   isWholeRowCallable,
   loadParser,
 } from '../src/parser/index.ts'
-import { endpoint, open, prepareDatabase, spec } from './targets.ts'
+import { endpoint, open, prepareDatabase, prepareServer, spec } from './targets.ts'
 
 /**
  * G4 items 6 and 7 against real PostgreSQL 16, 17 and 18: TLS verify-full
@@ -401,6 +408,7 @@ describe('a server without TLS', () => {
 describe.each(matrix().map((s) => [s.major, s] as const))(
   'data.read admission against PostgreSQL %i',
   (_m, server) => {
+    prepareServer(server)
     it('refuses views and foreign tables by their kind on the target, admits tables', async () => {
       const database = await prepareDatabase(server, `adm_${server.major}`, undefined, [
         'CREATE TABLE public.t (id integer)',
@@ -427,6 +435,88 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
         await dropDatabase(server, database)
       }
     })
+
+    it('reports the relations PostgreSQL itself resolves, whatever the names of the CTEs', async () => {
+      const names = ['a', 'b', 'c']
+      const database = await prepareDatabase(
+        server,
+        `admcte_${server.major}`,
+        undefined,
+        names.map((n) => `CREATE TABLE public.${n} (ok boolean)`),
+      )
+      await loadParser(server.major)
+      const client = await superuserClient(server, database)
+      let seed = 20261224
+      const pick = (n: number) => {
+        seed = (Math.imul(seed, 1103515245) + 12345) >>> 0
+        return (seed >>> 16) % n
+      }
+      const name = () => names[pick(names.length)] as string
+      let aliases = 0
+      const source = (depth: number) =>
+        depth > 0 && pick(3) === 0 ? `(${query(depth - 1)})` : name()
+      const select = (depth: number) => {
+        const from = Array.from({ length: 1 + pick(2) }, () => `${source(depth)} x${++aliases}`)
+        const where = depth > 0 && pick(4) === 0 ? ` WHERE EXISTS (${query(depth - 1)})` : ''
+        return `SELECT true AS ok FROM ${from.join(', ')}${where}`
+      }
+      const query = (depth: number): string => {
+        const entries = [...names].sort(() => pick(3) - 1).slice(0, pick(names.length + 1))
+        const withClause =
+          depth > 0 && entries.length > 0
+            ? `WITH ${pick(12) === 0 ? 'RECURSIVE ' : ''}${entries
+                .map((n) => `${n} AS (${query(depth - 1)})`)
+                .join(', ')} `
+            : ''
+        const body =
+          depth > 0 && pick(3) === 0
+            ? `(${query(depth - 1)}) UNION ALL (${query(depth - 1)})`
+            : select(depth)
+        return withClause + body
+      }
+      try {
+        await client.query('SET search_path = public')
+        let compared = 0
+        let shadowed = 0
+        let recursive = 0
+        for (let i = 0; i < 400; i++) {
+          const text = `SELECT EXISTS (${query(3)}) AS ok`
+          await client.query('BEGIN')
+          try {
+            // A view records exactly the relations its query was resolved to.
+            await client.query(`CREATE VIEW public.resolved AS ${text}`)
+          } catch {
+            // Not a valid query (a recursion PostgreSQL does not support).
+            await client.query('ROLLBACK')
+            continue
+          }
+          const resolved = await client.query<{ name: string }>(
+            `SELECT DISTINCT c.relname AS name
+               FROM pg_catalog.pg_rewrite w
+               JOIN pg_catalog.pg_depend d
+                 ON d.classid = 'pg_catalog.pg_rewrite'::regclass AND d.objid = w.oid
+                AND d.refclassid = 'pg_catalog.pg_class'::regclass
+               JOIN pg_catalog.pg_class c ON c.oid = d.refobjid AND c.relkind = 'r'
+              WHERE w.ev_class = 'public.resolved'::regclass
+              ORDER BY 1`,
+          )
+          await client.query('ROLLBACK')
+          const admission = admitVerifySync(server.major, text, { unqualifiedRelations: true })
+          expect(admission.ok && admission.relations.map((r) => r.name).sort(), text).toEqual(
+            resolved.rows.map((r) => r.name),
+          )
+          compared++
+          if (text.includes('WITH') && resolved.rows.length > 0) shadowed++
+          if (text.includes('RECURSIVE')) recursive++
+        }
+        expect(compared).toBeGreaterThan(200)
+        expect(shadowed).toBeGreaterThan(100)
+        expect(recursive).toBeGreaterThan(5)
+      } finally {
+        await client.end()
+        await dropDatabase(server, database)
+      }
+    }, 120_000)
 
     it('refuses a table whose partitions or inheritance children include a foreign table', async () => {
       const database = await prepareDatabase(server, `admfdw_${server.major}`, undefined, [
@@ -498,14 +588,19 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
         'CREATE TABLE public.tr (r public.fr)',
         'INSERT INTO public.tr SELECT public.fr(g, g + 1) FROM pg_catalog.generate_series(1, 200) g',
         'ANALYZE public.tr',
+        'CREATE DOMAIN public.dd AS integer CONSTRAINT dd_checked CHECK (VALUE > public.boom(0))',
+        'CREATE OPERATOR public.@@@@ (rightarg = float8, function = pg_catalog.setseed)',
+        'CREATE DOMAIN public.dw AS integer CONSTRAINT dw_checked CHECK ((OPERATOR(public.@@@@) 0::float8) IS NOT NULL)',
+        "CREATE DOMAIN public.dx AS integer CONSTRAINT dx_checked CHECK (pg_catalog.query_to_xml('SELECT 1', true, true, '') IS NOT NULL)",
         'RESET ROLE',
       ])
-      // Defaults, generated columns, domain and table CHECK constraints do not run on a read.
+      // Defaults, generated columns and table CHECK constraints do not run on a read, and a domain
+      // constraint of built-ins is no user code.
       const clean = await prepareDatabase(server, `admcodec_${server.major}`, undefined, [
         'CREATE EXTENSION vector',
         'CREATE EXTENSION hstore',
         ...boom,
-        'CREATE DOMAIN public.dd AS integer CHECK (VALUE > public.boom(0))',
+        'CREATE DOMAIN public.dd AS integer CHECK (VALUE > 0)',
         'CREATE TABLE public.p (x integer DEFAULT public.boom(4), g integer GENERATED ALWAYS AS (x + public.boom(5)) STORED)',
         'CREATE TABLE public.c (CHECK (x > public.boom(6))) INHERITS (public.p)',
         'RESET ROLE',
@@ -518,6 +613,9 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
         await loadParser(server.major)
         expect(await resolveUserCode(s)).toEqual([
           'cast (public.e AS pg_catalog.text)',
+          'domain constraint dd_checked on public.dd',
+          'domain constraint dw_checked on public.dw',
+          'domain constraint dx_checked on public.dx',
           'index public.ti_pred',
           'index public.tp_op',
           'statistics object public.st',
@@ -532,6 +630,7 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
           'SELECT count(*) FROM public.ts WHERE x = 1',
           'SELECT count(*) FROM public.pk WHERE x = 1',
           "SELECT count(*) FROM public.tr WHERE r && '[1,2)'",
+          "SELECT pg_catalog.pg_input_is_valid('1', 'public.dd')",
         ]) {
           expect(admitReadSync(server.major, text).ok, text).toBe(true)
           // P0001: the planted function's RAISE, nothing else.

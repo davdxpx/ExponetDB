@@ -1,3 +1,4 @@
+import { isPartialRolePlan } from '@exponetdb/auth'
 import {
   actionDefinition,
   type ConfirmationRequirements,
@@ -36,12 +37,15 @@ async function one(q: Queryable, sql: string, id: string): Promise<string | unde
   return rows[0]?.textOrNull('name') ?? undefined
 }
 
-/** A registry or identity id as a person reads it; the id itself when its name cannot be read. */
-async function nameOf(q: Queryable, id: string): Promise<string> {
+/**
+ * A registry or identity id as a person reads it; the id itself when its name cannot be read.
+ * A person without a name shows their address, except where `address` is false.
+ */
+async function nameOf(q: Queryable, id: string, address = true): Promise<string> {
   const found = isId('idn', id)
     ? await one(
         q,
-        `SELECT coalesce(display_name, email, kind || ' #' || label_number) AS name FROM auth.identities WHERE identity_id = $1`,
+        `SELECT coalesce(display_name, ${address ? 'email, ' : ''}kind || ' #' || label_number) AS name FROM auth.identities WHERE identity_id = $1`,
         id,
       )
     : isId('tgt', id)
@@ -241,6 +245,72 @@ function giveUpSummary(
   }
 }
 
+type MakeFact = (name: string, label: string, value: string, untrusted?: boolean) => Fact
+
+/** What is special about a role given in one product or project (authorization.md §3.4). */
+function reachFacts(plan: PlanRecord, fact: MakeFact): Fact[] {
+  const analysis = isJsonObject(plan.body['analysis']) ? plan.body['analysis'] : {}
+  return [
+    ...(analysis['endsWithGiver'] === true
+      ? [fact('endReason', 'Why it ends then', 'the giver’s own role ends then', false)]
+      : []),
+    ...(analysis['needsApprovalAbove'] === true
+      ? [
+          fact(
+            'approvedAbove',
+            'Who has to approve',
+            'somebody whose role reaches further than the giver’s, not the giver and not this person',
+            false,
+          ),
+        ]
+      : []),
+  ]
+}
+
+/**
+ * The live roles somebody gave there, which stay when they lose the role that manages access
+ * (authorization.md §3.4): one fact each, as many as fit; the stored change holds the whole list.
+ */
+async function rolesGivenFacts(
+  q: Queryable,
+  plan: PlanRecord,
+  fact: MakeFact,
+  room: number,
+): Promise<Fact[]> {
+  const analysis = isJsonObject(plan.body['analysis']) ? plan.body['analysis'] : {}
+  const given = (isJsonArray(analysis['rolesGiven']) ? analysis['rolesGiven'] : []).filter(
+    isJsonObject,
+  )
+  const shown = given.length > room ? given.slice(0, room - 1) : given
+  const facts: Fact[] = []
+  for (const [index, role] of shown.entries()) {
+    const person = text(role['identityId'])
+    const where = text(role['scopeId'])
+    const who =
+      person === undefined ? 'somebody' : await nameOf(q, person, !isPartialRolePlan(plan))
+    const on = where === undefined ? 'everything' : await nameOf(q, where)
+    facts.push(
+      fact(
+        `rolesGiven${index + 1}`,
+        'Role they gave there, which stays',
+        `${who}: ${text(role['roleId'])} on ${text(role['scopeKind'])} ${on}`,
+      ),
+    )
+  }
+  const more = given.length - shown.length
+  if (more > 0) {
+    facts.push(
+      fact(
+        'rolesGivenMore',
+        'More roles they gave there, which stay',
+        `${more}${analysis['moreRolesGiven'] === true ? ' or more' : ''}; the stored change and the page Project roles list them`,
+        false,
+      ),
+    )
+  }
+  return facts
+}
+
 /** The plan's change in one sentence with placeholders and its key facts. */
 export async function planSummary(q: Queryable, plan: PlanRecord): Promise<Summary> {
   const content = isJsonObject(plan.body['content']) ? plan.body['content'] : {}
@@ -251,6 +321,8 @@ export async function planSummary(q: Queryable, plan: PlanRecord): Promise<Summa
     value: cut(value),
     data: untrusted,
   })
+  // Whoever has a role in one product or project reads such a plan: it shows no address.
+  const address = !isPartialRolePlan(plan)
   switch (plan.kind) {
     case 'access.role_binding.create': {
       // Maturation round 2 (UXT-3 N-1, N-2): what the role allows there, until when, and why.
@@ -260,7 +332,11 @@ export async function planSummary(q: Queryable, plan: PlanRecord): Promise<Summa
       const purpose = text(content['purpose'])
       const reason = text(content['reason'])
       const facts = [
-        fact('person', 'Person', identity === undefined ? 'not named' : await nameOf(q, identity)),
+        fact(
+          'person',
+          'Person',
+          identity === undefined ? 'not named' : await nameOf(q, identity, address),
+        ),
         fact('role', 'Role', role ?? 'not named'),
         fact('scope', 'Applies to', await scopeText(q, content['scope'])),
         fact(
@@ -270,6 +346,7 @@ export async function planSummary(q: Queryable, plan: PlanRecord): Promise<Summa
           false,
         ),
         fact('ends', 'Access ends', ends === undefined ? 'no end (until removed)' : ends, false),
+        ...reachFacts(plan, fact),
         ...(purpose === 'incident' ? [fact('purpose', 'Purpose', 'incident access', false)] : []),
         ...(reason === undefined ? [] : [fact('reason', 'Reason', reason)]),
       ]
@@ -289,7 +366,11 @@ export async function planSummary(q: Queryable, plan: PlanRecord): Promise<Summa
       const identity = text(content['identityId'])
       const binding = await bindingOf(q, text(content['bindingId']))
       const facts = [
-        fact('person', 'Person', identity === undefined ? 'not named' : await nameOf(q, identity)),
+        fact(
+          'person',
+          'Person',
+          identity === undefined ? 'not named' : await nameOf(q, identity, address),
+        ),
         fact('role', 'Role', binding?.role ?? 'not named'),
         fact(
           'scope',
@@ -300,6 +381,7 @@ export async function planSummary(q: Queryable, plan: PlanRecord): Promise<Summa
           ? []
           : [fact('ends', 'Would end', binding.ends, false)]),
       ]
+      facts.push(...(await rolesGivenFacts(q, plan, fact, MAX_FACTS - facts.length)))
       return { sentence: 'Remove the role {role} of {person} on {scope}.', facts }
     }
     case 'access.policy_settings.update': {
@@ -427,6 +509,12 @@ async function subjectLabel(
 ): Promise<{ kind: Subject['kind']; label: string }> {
   const subject = isJsonObject(plan.body['subject']) ? plan.body['subject'] : {}
   const content = isJsonObject(plan.body['content']) ? plan.body['content'] : {}
+  // A role given in one product or project records its scope; it still is about the person.
+  const holder = plan.kind.startsWith('access.role_binding.')
+    ? text(content['identityId'])
+    : undefined
+  if (holder !== undefined)
+    return { kind: 'person', label: await nameOf(q, holder, !isPartialRolePlan(plan)) }
   const path = text(subject['targetPath'])
   if (path !== undefined) return { kind: 'target', label: path }
   const target = text(subject['targetId'])

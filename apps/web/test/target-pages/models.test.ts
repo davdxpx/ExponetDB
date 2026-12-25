@@ -50,6 +50,25 @@ describe('timelineDataOf', () => {
     expect(data.bundles[0]?.cells.map((c) => c.state)).toEqual(['drifted', 'unknown'])
   })
 
+  it('names a discarded migration only where it is not applied, and a check by a baseline', () => {
+    const s = stream()
+    const cell = nth(nth(s.bundles, 0).states, 0)
+    const via = { status: 'passed', verifiedAt: null, via: 'baseline:shop' }
+    const bundles = [
+      {
+        ...nth(s.bundles, 0),
+        discardedAt: '2026-12-24T08:00:00.000Z',
+        states: [
+          { ...cell, state: 'not_applied' },
+          { ...cell, state: 'failed' },
+          { ...cell, state: 'applied', checksumMatches: true, verification: via },
+        ],
+      },
+    ]
+    const data = timelineDataOf({ ...s, bundles } as never)
+    expect(data.bundles[0]?.cells.map((c) => c.state)).toEqual(['discarded', 'failed', 'covered'])
+  })
+
   it('reports a truncated stream with its total', () => {
     const truncated = { ...stream(), truncated: true, bundleCount: 1500 }
     expect(timelineDataOf(truncated as never).totalBundleCount).toBe(1500)

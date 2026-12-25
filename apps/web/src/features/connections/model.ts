@@ -98,6 +98,30 @@ function compareText(a: string, b: string): number {
 
 export type SessionOrder = 'default' | 'longest'
 
+/** The login roles of ExponetDB and its node agent; their names are fixed on every cluster it manages. */
+const OWN_ROLES: ReadonlySet<string> = new Set([
+  'exponetdb_observer',
+  'exponetdb_reader',
+  'exponetdb_verifier',
+  'exponetdb_operator',
+  'exponetdb_migrator',
+  'exponetdb_node',
+])
+
+/**
+ * Whether a session is ExponetDB's own. The role decides: any client can call
+ * itself `exponetdb/…`, but only ExponetDB logs in as its roles. `claimed` is a
+ * session that only carries such a name. The server signals neither of them.
+ */
+export function ownership(
+  session: Pick<Session, 'role' | 'applicationName'>,
+): 'own' | 'claimed' | 'other' {
+  if (OWN_ROLES.has(session.role)) return 'own'
+  return session.role.startsWith('exponetdb_') || session.applicationName.startsWith('exponetdb/')
+    ? 'claimed'
+    : 'other'
+}
+
 /**
  * Sessions grouped by role, then by application. By default groups and
  * sessions are in a stable order (name, then pid). With `longest`, the
@@ -619,6 +643,8 @@ export type ConnectionFacts =
       readonly kind: 'slots'
       readonly used: number | null
       readonly usable: number | null
+      /** The numbers are the database's own connection limit, not the slots of the server. */
+      readonly ofDatabase: boolean
       readonly severity: Severity
     }
   | { readonly kind: 'not_flagged' }
@@ -629,8 +655,10 @@ export function connectionFacts(health: Health): ConnectionFacts {
   if (health.state === 'unknown') return { kind: 'unknown', because: health.unknownBecause }
   const high =
     worstCondition(health, 'connections_critical') ?? worstCondition(health, 'connections_high')
+  // The server's slots are not what is full then: their numbers would hide it.
+  const ofDatabase = high?.values?.['databaseLimit'] === true
   const capacity = health.capacity
-  if (capacity !== undefined) {
+  if (capacity !== undefined && !ofDatabase) {
     return {
       kind: 'capacity',
       used: capacity.clientBackends,
@@ -645,6 +673,7 @@ export function connectionFacts(health: Health): ConnectionFacts {
       kind: 'slots',
       used: numberValue(high, 'clientBackends') ?? high.count,
       usable: numberValue(high, 'usableSlots'),
+      ofDatabase,
       severity: high.severity,
     }
   }

@@ -88,6 +88,7 @@ export const COVERAGE: Record<string, Coverage> = {
   'src/features/access/people-page.tsx': {
     tests: ['admin/access-pages.test.tsx', 'admin/people-filters.test.tsx'],
   },
+  'src/features/access/project-roles-page.tsx': { tests: ['access/project-roles.test.tsx'] },
   'src/features/access/roles-page.tsx': { tests: ['admin/access-pages.test.tsx'] },
   'src/features/access/access-review-page.tsx': { tests: ['access/access-lifecycle.test.tsx'] },
   'src/features/account/factors-section.tsx': { tests: ACCOUNT },

@@ -1623,6 +1623,14 @@ export const ACTIONS = {
   'role.list': accessRead('List built-in roles'),
   'role.get': accessRead('Get a role and its permissions'),
   'role_binding.list': accessRead('List role bindings'),
+  'product.role.list': read('List the roles that reach a product', 'product', 'access.manage', {
+    clientKinds: HUMAN,
+    basis: 'authorization.md §3.4',
+  }),
+  'project.role.list': read('List the roles that reach a project', 'project', 'access.manage', {
+    clientKinds: HUMAN,
+    basis: 'authorization.md §3.4',
+  }),
   'access_review.list': accessRead('Review live role bindings that reach production', {
     wave: 'M',
     basis: 'authorization.md §3.3 (maturation initiative, UXT-3 F-2)',

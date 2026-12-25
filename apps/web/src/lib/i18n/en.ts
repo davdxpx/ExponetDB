@@ -29,6 +29,7 @@ import { executionRolesMessages } from './messages/execution-roles.ts'
 import { fleetMessages } from './messages/fleet.ts'
 import { fleetAnswerMessages } from './messages/fleet-answer.ts'
 import { infrastructureMessages } from './messages/infrastructure.ts'
+import { infrastructureSharedMessages } from './messages/infrastructure-shared.ts'
 import { migrationFailureMessages } from './messages/migration-failure.ts'
 import { migrationRecoveryMessages } from './messages/migration-recovery.ts'
 import { migrationReviseMessages } from './messages/migration-revise.ts'
@@ -39,6 +40,7 @@ import { performanceMessages } from './messages/performance.ts'
 import { planLineageMessages } from './messages/plan-lineage.ts'
 import { planLintMessages } from './messages/plan-lint.ts'
 import { plansMessages } from './messages/plans.ts'
+import { projectRolesMessages } from './messages/project-roles.ts'
 import { projectsMessages } from './messages/projects.ts'
 import { refusalMessages } from './messages/refusals.ts'
 import { repositoryLifecycleMessages } from './messages/repository-lifecycle.ts'
@@ -87,6 +89,7 @@ export const CATALOG_PARTS = {
   targetBackups: targetBackupsMessages,
   performance: performanceMessages,
   infrastructure: infrastructureMessages,
+  infrastructureShared: infrastructureSharedMessages,
   accessAdmin: accessAdminMessages,
   audit: auditMessages,
   breakGlass: breakGlassMessages,
@@ -98,6 +101,7 @@ export const CATALOG_PARTS = {
   resourceForms: resourceFormMessages,
   accessDetail: accessDetailMessages,
   accessLifecycle: accessLifecycleMessages,
+  projectRoles: projectRolesMessages,
   backupPrerequisites: backupPrerequisitesMessages,
   bundleDiscard: bundleDiscardMessages,
   clusterAdmin: clusterAdminMessages,
@@ -141,6 +145,7 @@ export const en = {
   ...targetBackupsMessages,
   ...performanceMessages,
   ...infrastructureMessages,
+  ...infrastructureSharedMessages,
   ...accessAdminMessages,
   ...auditMessages,
   ...breakGlassMessages,
@@ -152,6 +157,7 @@ export const en = {
   ...resourceFormMessages,
   ...accessDetailMessages,
   ...accessLifecycleMessages,
+  ...projectRolesMessages,
   ...backupPrerequisitesMessages,
   ...bundleDiscardMessages,
   ...clusterAdminMessages,

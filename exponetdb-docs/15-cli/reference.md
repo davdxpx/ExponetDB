@@ -174,7 +174,7 @@ exit codes are in [`README.md`](./README.md).
 | [`backup overview`](#backup-overview) | remote | read | Backup protection of every cluster you may read: state, measured RPO, last physical backup checked and drills. |
 | [`backup list`](#backup-list) | remote | read | A cluster’s backups from the catalog mirror, with its protection, repositories and WAL coverage. |
 | [`backup repositories`](#backup-repositories) | remote | read | The backup repositories of a cluster: ownership, lock capability, engine advisory and reconciliation. |
-| [`backup policy show`](#backup-policy-show) | remote | read | The active backup policy of a cluster: schedules, retention, objectives, drill cadence. |
+| [`backup policy show`](#backup-policy-show) | remote | read | The active backup policy of a cluster: objectives, drill cadence, and the noted backup times and retention. |
 | [`backup runs`](#backup-runs) | remote | read | Engine runs of a cluster: backups, verifies, expiry, restores and discards. |
 | [`backup adopt`](#backup-adopt) | remote | plan | Plan adopting an existing backup repository for read-only observation (nothing changes on the host or in the bucket). |
 | [`backup ownership`](#backup-ownership) | remote | plan | Plan what ExponetDB may do with an adopted repository (adopted_runs: start runs with the host configuration). |
@@ -193,6 +193,8 @@ exit codes are in [`README.md`](./README.md).
 | [`drill plan`](#drill-plan) | remote | plan | Plan a restore drill into scratch on a node: the latest backup, an older one, a random point in time, or a named backup or time. |
 | [`drill list`](#drill-list) | remote | read | Drills of a cluster with their outcome, the counted tables and rows, and the measured duration. |
 | [`drill record-offline`](#drill-record-offline) | remote | mutation | Record a drill you ran from the offline runbook with the Control Plane stopped: an attestation, shown as such. |
+| [`product roles`](#product-roles) | remote | read | Roles that reach something in this product: who holds them, who gave them, until when. |
+| [`project roles`](#project-roles) | remote | read | Roles that reach something in this project: who holds them, who gave them, until when. |
 | [`audit list`](#audit-list) | remote | read | Audit events, newest first (actors pseudonymous). |
 | [`audit show`](#audit-show) | remote | read | One audit event by id (searched newest first within the filters). |
 | [`access identities`](#access-identities) | remote | read | Identities (people and service accounts). |
@@ -1794,7 +1796,7 @@ Runs: against the server; effect: plan; action: `node.decommission.plan`; scopes
 
 Enroll a node for a server: plan, apply, reveal the token once into a new private file.
 
-Plans node.enroll for the server, applies it (a fresh confirmation in the browser through a step-up), waits until the token exists, reveals it once and writes it to --token-file (a new 0600 file; nothing is overwritten). The token is never printed. Then follow the instructions on the host.
+Plans node.enroll for the server, applies it (a fresh confirmation in the browser through a step-up), waits until the token exists, reveals it once and writes it to --token-file (a new 0600 file; nothing is overwritten). The token is never printed. Then it shows the line to paste on the new server; the setup there asks for the token.
 
 ```text
 exponetdb node enrollment create <server> [flags]
@@ -3173,7 +3175,9 @@ Runs: against the server; effect: read; action: `backup.repository.list`; scopes
 
 ### backup policy show
 
-The active backup policy of a cluster: schedules, retention, objectives, drill cadence.
+The active backup policy of a cluster: objectives, drill cadence, and the noted backup times and retention.
+
+ExponetDB never starts or deletes a backup by itself: timers on the database server must do that, and a person sets them up there. The schedules, the retention and the archive timeout of a policy are notes and change nothing.
 
 ```text
 exponetdb backup policy show <cluster>
@@ -3329,7 +3333,7 @@ exponetdb backup record-check bkr_01J… --subject deletion_lock --outcome passe
 
 Plan a new revision of a cluster’s backup policy (high: a person applies it with a fresh re-authentication).
 
-The file holds schedules (kind, repository, five-field UTC cron, enabled), retention, the archive timeout, the RPO and RTO objectives, the drill cadence and the size floor.
+The file holds schedules (kind, repository, five-field UTC cron, enabled), retention, the archive timeout, the RPO and RTO objectives, the drill cadence and the size floor. ExponetDB never starts or deletes a backup by itself: timers on the database server must do that, and a person sets them up there. The schedules, the retention and the archive timeout of a policy are notes and change nothing.
 
 ```text
 exponetdb backup policy set <cluster> [flags]
@@ -3591,6 +3595,40 @@ exponetdb drill record-offline cls_01J… --file drill-record.yaml
 ```
 
 ## Access and audit
+
+### product roles
+
+Roles that reach something in this product: who holds them, who gave them, until when.
+
+```text
+exponetdb product roles <product> [flags]
+```
+
+Runs: against the server; effect: read; action: `product.role.list`; scopes: `access.manage`; output: `ScopeRoleList`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `product` (required) | A product id (prd_…) or slug. |
+| `--limit <number>` | Items to show (1 to 10000). (default 50) |
+| `--all` | Every page (at most 10000 items). |
+| `--cursor <cursor>` | Continue after a previous page. |
+
+### project roles
+
+Roles that reach something in this project: who holds them, who gave them, until when.
+
+```text
+exponetdb project roles <project> [flags]
+```
+
+Runs: against the server; effect: read; action: `project.role.list`; scopes: `access.manage`; output: `ScopeRoleList`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `project` (required) | A project id (prj_…) or path (product/project). |
+| `--limit <number>` | Items to show (1 to 10000). (default 50) |
+| `--all` | Every page (at most 10000 items). |
+| `--cursor <cursor>` | Continue after a previous page. |
 
 ### audit list
 

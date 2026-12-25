@@ -21,6 +21,7 @@ export const CHUNK_NAMES = [
   'break-glass',
   'performance',
   'backups',
+  'infrastructure',
   'database-access',
 ] as const
 export type ChunkName = (typeof CHUNK_NAMES)[number]
@@ -38,7 +39,7 @@ export const CHUNK_PARTS: Readonly<Record<ChunkName, readonly string[]>> = {
     'fleet',
     'fleetAnswer',
     'search',
-    'infrastructure',
+    'infrastructureShared',
     'refusals',
     'target',
     'targetPages',
@@ -79,6 +80,7 @@ export const CHUNK_PARTS: Readonly<Record<ChunkName, readonly string[]>> = {
     'accessAdmin',
     'accessDetail',
     'accessLifecycle',
+    'projectRoles',
     'settings',
     'resourceForms',
     'audit',
@@ -89,6 +91,8 @@ export const CHUNK_PARTS: Readonly<Record<ChunkName, readonly string[]>> = {
   performance: ['performance'],
   // The Backups page of a target; what other pages also say about backups is in `ops`.
   backups: ['targetBackups', 'repositoryLifecycle'],
+  // The pages of servers, clusters, nodes and certificates; what others show too is in `app`.
+  infrastructure: ['infrastructure'],
   // Who may do what in a database: its own page only.
   'database-access': ['databaseAccess'],
 }
@@ -107,6 +111,7 @@ export const CHUNK_LOADERS: Readonly<Record<ChunkName, () => Promise<ChunkModule
   'break-glass': () => import('./chunks/catalog-break-glass.ts'),
   performance: () => import('./chunks/catalog-performance.ts'),
   backups: () => import('./chunks/catalog-backups.ts'),
+  infrastructure: () => import('./chunks/catalog-infrastructure.ts'),
   'database-access': () => import('./chunks/catalog-database-access.ts'),
 }
 
@@ -170,6 +175,7 @@ export function chunksForPath(pathname: string): readonly ChunkName[] {
   }
   if (PERFORMANCE.test(path)) chunks.add('performance')
   if (BACKUPS.test(path)) chunks.add('backups')
+  if (under(path, '/infrastructure')) chunks.add('infrastructure')
   if (/^\/t\/[^/]+\/[^/]+\/[^/]+\/access$/.test(path)) chunks.add('database-access')
   return [...chunks]
 }

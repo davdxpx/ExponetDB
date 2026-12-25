@@ -60,7 +60,9 @@ export const BUDGETS: Budgets = {
     'catalog-auth': 8_000, // sign-in, OAuth, the account: 6.2 kB
     // The shell of a signed-in page: 30.0 kB, then 34.4 kB on 2026-12-06 with the break-glass
     // banner copy (BG-UI, `breakGlassShell`) and the credentials hand-over copy (DBX).
-    'catalog-app': 40_000,
+    // 30.8 kB since 2026-12-24, when the infrastructure pages took their words along.
+    // Less room than 15 percent on purpose: 31.3 kB with everything under way then.
+    'catalog-app': 33_000,
     'catalog-changes': 10_000, // plans, operations, error codes: 8.3 kB
     // Until 2026-12-23 with the overview, which now has `catalog-overview`; 16.8 kB without it.
     'catalog-data': 23_000, // schema, SQL, overview, connections, migrations: 19.6 kB
@@ -79,6 +81,10 @@ export const BUDGETS: Budgets = {
     // The first page of a database and its history. Part of `catalog-data` until 2026-12-23, when
     // the history and the new overview took that chunk to its ceiling: 5.8 kB, plus 15 percent.
     'catalog-overview': 7_000,
+    // Servers, clusters, nodes and certificates. Part of `catalog-app` until 2026-12-24, when that
+    // chunk stood at 39.8 kB of 40 and every signed-in page loaded these words: 9.5 kB,
+    // 10.0 kB with everything under way then.
+    'catalog-infrastructure': 11_000,
     // Who may do what in a database, its own page only: 3.3 kB on 2026-12-23.
     'catalog-database-access': 4_000,
   },

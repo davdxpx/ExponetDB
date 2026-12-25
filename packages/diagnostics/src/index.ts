@@ -77,7 +77,7 @@ export type {
   TableHistory,
   TableStats,
 } from './contract-types.ts'
-export { executeDataRead, matchesColumn } from './data-read/executor.ts'
+export { executeDataRead } from './data-read/executor.ts'
 export {
   awaitDataRead,
   cancelDataRead,

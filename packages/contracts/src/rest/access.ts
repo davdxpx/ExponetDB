@@ -407,7 +407,8 @@ export const ApprovalRulesViewSchema = z
         description: z.string().max(512),
         appliesTo: z.array(z.string().max(64)),
         approvals: z.int().min(0).meta({
-          description: 'Approvals the rule requires at the installation (0: the rule asks none).',
+          description:
+            'Approvals the rule requires at the installation. 0 when it names no approval: it asks for something else, or its parameters cannot be used. A rule that does not pass and names no requirement denies, unless break-glass overrides it.',
         }),
         source: z.enum(['default', 'setting']),
         targetOverrides: z.int().min(0).meta({
@@ -722,28 +723,91 @@ export const ROLE_BINDING_EXPIRY = {
   incidentRoles: ['viewer', 'operator', 'developer'] as const,
 } as const
 
-export const RoleBindingPlanRequestSchema = z.strictObject({
-  identityId: IdentityIdSchema,
-  roleId: RoleIdSchema,
-  scope: BindingScopeSchema,
-  validForMinutes: z
-    .int()
-    .min(ROLE_BINDING_EXPIRY.minMinutes)
-    .max(ROLE_BINDING_EXPIRY.maxMinutes)
-    .optional()
-    .meta({
+export const RoleBindingPlanRequestSchema = z
+  .strictObject({
+    identityId: IdentityIdSchema.optional().meta({
       description:
-        'Time-bound binding (additive): 30 minutes to 365 days; the binding ends this many minutes after planning, on the database clock; the plan names the exact end (`expiresAt` in its content). Absent: no end. Never for the owner role.',
+        'The person or service account by id; exactly one of `identityId` and `email`. Who manages access for one product or project only names a person this way who already has a role there.',
     }),
-  purpose: z.enum(['incident']).optional().meta({
-    description:
-      'The incident preset (additive): one target, role viewer, operator or developer, `validForMinutes` at most 1440 and a `reason`; the server refuses anything else with VALIDATION_FAILED.',
-  }),
-  reason: untrustedText(
-    500,
-    'Why the access is needed (required with `purpose` incident): stored in the plan and its audit, never interpreted.',
-  ).optional(),
-})
+    email: EmailSchema.optional().meta({
+      description:
+        'The person by their exact address (additive); exactly one of `identityId` and `email`. Only an active person is found: an unknown address and that of an invited or disabled person answer the same `NOT_FOUND`. Tries that find nobody are limited per person and per client address (`RATE_LIMITED`).',
+    }),
+    roleId: RoleIdSchema,
+    scope: BindingScopeSchema,
+    validForMinutes: z
+      .int()
+      .min(ROLE_BINDING_EXPIRY.minMinutes)
+      .max(ROLE_BINDING_EXPIRY.maxMinutes)
+      .optional()
+      .meta({
+        description:
+          'Time-bound binding (additive): 30 minutes to 365 days; the binding ends this many minutes after planning, on the database clock; the plan names the exact end (`expiresAt` in its content). Absent: no end. Never for the owner role.',
+      }),
+    purpose: z.enum(['incident']).optional().meta({
+      description:
+        'The incident preset (additive): one target, role viewer, operator or developer, `validForMinutes` at most 1440 and a `reason`; the server refuses anything else with VALIDATION_FAILED.',
+    }),
+    reason: untrustedText(
+      500,
+      'Why the access is needed (required with `purpose` incident): stored in the plan and its audit, never interpreted.',
+    ).optional(),
+  })
+  .refine((body) => (body.identityId === undefined) !== (body.email === undefined), {
+    message: 'Name the person by `identityId` or by `email`, not both.',
+    path: ['identityId'],
+  })
+
+/** Why the caller cannot take a role away in the list of one product or project. */
+export const ROLE_REMOVAL_HINDRANCES = [
+  'own',
+  'owner',
+  'above',
+  'service_account',
+  'beyond_own_role',
+] as const
+
+/**
+ * One live role that reaches something in one product or project (authorization.md §3.4): who
+ * holds it, where, until when and who gave it. No email address.
+ */
+export const ScopeRoleSchema = z
+  .object({
+    bindingId: RoleBindingIdSchema,
+    identity: z.object({
+      id: IdentityIdSchema,
+      kind: z.enum(['human', 'service']),
+      label: IdentityLabelSchema,
+      displayName: untrustedText(128, 'Display name; null when unset.').nullable(),
+      state: IdentityStateSchema,
+    }),
+    roleId: RoleIdSchema,
+    scope: BindingScopeSchema,
+    scopeName: z.string().max(160).nullable().meta({
+      description: 'The registry name of the scope (a path or slugs); null for the installation.',
+    }),
+    expiresAt: TimestampSchema.nullable().meta({ description: 'Null: no end.' }),
+    givenAbove: z.boolean().meta({
+      description:
+        'The role is bound above this product or project, or to an environment it shares, and reaches into it.',
+    }),
+    givenBy: z
+      .object({
+        identityId: IdentityIdSchema,
+        label: IdentityLabelSchema,
+        displayName: untrustedText(128, 'Display name; null when unset.').nullable(),
+        stillManages: z.boolean().meta({
+          description: 'Whether that person still manages access at the scope of this role.',
+        }),
+      })
+      .nullable()
+      .meta({ description: 'Who gave it; null when no operation recorded it (the first owner).' }),
+    cannotRemove: z.enum(ROLE_REMOVAL_HINDRANCES).nullable().meta({
+      description:
+        'Why the caller cannot take it away: their own, an owner, given above, a service account (the installation changes those) or a role beyond their own. Null: they can plan the removal.',
+    }),
+  })
+  .meta({ id: 'ScopeRole' })
 
 export const PolicySettingsPlanRequestSchema = z.strictObject({
   scopeKind: z.enum(['installation', 'product', 'project', 'environment', 'target']),
@@ -814,6 +878,7 @@ export type FactorSummaryView = z.infer<typeof FactorSummarySchema>
 export type DisableIdentityRequest = z.infer<typeof DisableIdentityRequestSchema>
 export type Responsibilities = z.infer<typeof ResponsibilitiesSchema>
 export type IdentityView = z.infer<typeof IdentityViewSchema>
+export type ScopeRole = z.infer<typeof ScopeRoleSchema>
 export type RoleBindingView = z.infer<typeof RoleBindingViewSchema>
 export type AccessReviewItem = z.infer<typeof AccessReviewItemSchema>
 export type AccessReview = z.infer<typeof AccessReviewSchema>
