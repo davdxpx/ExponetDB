@@ -213,6 +213,8 @@ const REASON_KEYS: Readonly<Record<string, MessageKey>> = {
   catalog_stale: 'wave9.reason.catalogStale',
   no_verified_backup: 'wave9.reason.noVerifiedBackup',
   wal_archive_failing: 'wave9.reason.walArchiveFailing',
+  wal_archive_stalled: 'wave9.reason.walArchiveStalled',
+  wal_archive_unknown: 'wave9.reason.walArchiveUnknown',
   wal_gap: 'wave9.reason.walGap',
   rpo_above_objective: 'wave9.reason.rpoAboveObjective',
   rpo_unknown: 'wave9.reason.rpoUnknown',
@@ -239,6 +241,7 @@ const REASON_KEYS: Readonly<Record<string, MessageKey>> = {
 
 /** Reasons that name a proof nobody recorded yet: a note, because nothing is known to be wrong. */
 const UNPROVEN_REASONS: ReadonlySet<string> = new Set([
+  'wal_archive_unknown',
   'wal_continuity_unproven',
   'lock_not_proven',
   'subkey_check_missing',

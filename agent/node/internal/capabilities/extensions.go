@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/davdxpx/ExponetDB/agent/node/internal/agent"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/canon"
@@ -276,7 +277,68 @@ func (p walStatus) Run(ctx context.Context, job *verify.Job, run *agent.Run) (ca
 		"slots", list, "walRecords", records, "walBytes", bytes), nil
 }
 
-type walArchiveStatus struct{ clusterBound }
+type walArchiveStatus struct {
+	clusterBound
+	// waiting: also the files that wait for the archive (@2).
+	waiting bool
+}
+
+// The same questions the Control Plane asks when it reads a database itself
+// (packages/postgres/src/archiving.ts, health.md §3.1; a test there holds the
+// two together). A read of the directory that waits for the disk keeps its
+// backend after everybody gave up, so none starts beside another.
+const (
+	archivingBusySQL = `SELECT EXISTS (
+  SELECT 1 FROM pg_catalog.pg_stat_activity s
+   WHERE s.usename = session_user AND s.pid <> pg_catalog.pg_backend_pid() AND s.state = 'active'
+     AND s.query LIKE '%pg_ls_archive_statusdir%'
+     AND s.query_start < pg_catalog.clock_timestamp() - interval '2 seconds') AS busy`
+	archivingSQL = `WITH server AS (
+  SELECT pg_catalog.current_setting('archive_mode') = 'always'
+      OR (pg_catalog.current_setting('archive_mode') = 'on' AND NOT pg_catalog.pg_is_in_recovery()) AS active
+), waiting AS (
+  SELECT count(*) AS files, min(f.modification) AS oldest,
+         -- A promotion marks its history file, and PostgreSQL archives that one first.
+         max(f.modification) FILTER (WHERE f.name LIKE '%.history.ready') AS promoted
+    FROM pg_catalog.pg_ls_archive_statusdir() f WHERE f.name LIKE '%.ready'
+)
+SELECT w.files, w.oldest,
+       CASE WHEN w.files > 0 THEN greatest(0, floor(extract(epoch FROM pg_catalog.clock_timestamp()
+         - greatest(w.oldest, w.promoted, a.last_archived_time, a.stats_reset, pg_catalog.pg_postmaster_start_time()))))::bigint
+       END AS stalled
+  FROM server v, waiting w, pg_catalog.pg_stat_archiver a WHERE v.active`
+	// The server ends the read after this; the agent gives up a little later,
+	// for a server that cannot end it: one that waits for its disk.
+	archivingDeadline = 2 * time.Second
+)
+
+// waitingFiles asks for the files that wait for the archive. Whatever keeps
+// it from an answer leaves the three values null, "not known": the counters
+// of the archiver are read before and stay valid.
+func waitingFiles(ctx context.Context, c *pgwire.Conn) (files, oldest, stalled any) {
+	ctx, cancel := context.WithTimeout(ctx, archivingDeadline+time.Second)
+	defer cancel()
+	busy, err := c.Query(ctx, archivingBusySQL)
+	if err != nil || busy.Each()[0].Bool("busy") {
+		return nil, nil, nil
+	}
+	if err := c.Exec(ctx, "SET statement_timeout = "+strconv.FormatInt(archivingDeadline.Milliseconds(), 10)); err != nil {
+		return nil, nil, nil
+	}
+	rows, err := c.Query(ctx, archivingSQL)
+	if err != nil || len(rows.Each()) == 0 {
+		return nil, nil, nil
+	}
+	r := rows.Each()[0]
+	if r.Null("stalled") {
+		return r.Int("files"), nil, nil
+	}
+	at, ok := pgTime(r.Text("oldest"))
+	if !ok {
+		return nil, nil, nil
+	}
+	return r.Int("files"), at, r.Int("stalled")
+}
 
 func (p walArchiveStatus) Run(ctx context.Context, job *verify.Job, run *agent.Run) (canon.Object, error) {
 	_, c, err := p.env.session(ctx, job.Args, "")
@@ -307,9 +369,14 @@ func (p walArchiveStatus) Run(ctx context.Context, job *verify.Job, run *agent.R
 	if err := step(run, "inspect"); err != nil {
 		return nil, err
 	}
-	return obj("archiveMode", bound(r.Text("mode"), 16), "archivedCount", r.Int("archived_count"), "failedCount", r.Int("failed_count"),
+	out := obj("archiveMode", bound(r.Text("mode"), 16), "archivedCount", r.Int("archived_count"), "failedCount", r.Int("failed_count"),
 		"lastArchivedWal", name("last_archived_wal"), "lastArchivedAt", at("last_archived_time"),
-		"lastFailedWal", name("last_failed_wal"), "lastFailedAt", at("last_failed_time")), nil
+		"lastFailedWal", name("last_failed_wal"), "lastFailedAt", at("last_failed_time"))
+	if p.waiting {
+		files, oldest, stalled := waitingFiles(ctx, c)
+		out = append(out, obj("waitingFiles", files, "oldestWaitingAt", oldest, "stalledSeconds", stalled)...)
+	}
+	return out, nil
 }
 
 // ----- the helper's reads, forwarded -----

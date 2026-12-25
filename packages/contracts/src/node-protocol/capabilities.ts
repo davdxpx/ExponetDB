@@ -1147,6 +1147,33 @@ const WalArchiveStatusResult = z
   })
   .meta({ id: 'NodeCapWalArchiveStatusResult' })
 
+/**
+ * Archiving stands still when files wait and none was archived for this long (health.md §3.1): one
+ * limit for what the Control Plane reads itself and for what a node reports.
+ */
+export const ARCHIVING_STALLED_SECONDS = 600
+
+const WAL_FILES_UNKNOWN =
+  'null: not known, because the list could not be read or the server does not archive (a standby, or archiving is off).'
+/**
+ * `wal.archive_status@2`: also what PostgreSQL's counters do not show. They count an attempt only
+ * when the archive command returns, so one that hangs, or an empty one, leaves them as they are.
+ */
+const WalArchiveStatusResult2 = WalArchiveStatusResult.extend({
+  waitingFiles: CountSchema.nullable().meta({
+    description: `How many finished files wait for the archive; ${WAL_FILES_UNKNOWN}`,
+  }),
+  oldestWaitingAt: TimestampSchema.nullable().meta({
+    description: `Since when the oldest of them waits; null: none waits, or ${WAL_FILES_UNKNOWN}`,
+  }),
+  stalledSeconds: CountSchema.nullable().meta({
+    description: `How long files have waited while none was archived, by the server's clock; null: none waits, or ${WAL_FILES_UNKNOWN}`,
+  }),
+}).meta({
+  id: 'NodeCapWalArchiveStatusResult2',
+  description: 'wal.archive_status@1 with the files that wait for the archive.',
+})
+
 // ----- packages (audit and planning only in Wave 5) -----
 
 const PackageNameSchema = z.string().regex(/^[a-z0-9][a-z0-9+.-]{1,63}$/)
@@ -2090,6 +2117,14 @@ export const NODE_CAPABILITIES = {
     'agent',
     WalArchiveStatusArgs,
     WalArchiveStatusResult,
+  ),
+  'wal.archive_status@2': capability(
+    'wal.archive_status',
+    'read',
+    'agent',
+    WalArchiveStatusArgs,
+    WalArchiveStatusResult2,
+    { major: 2 },
   ),
   'packages.audit@1': capability(
     'packages.audit',

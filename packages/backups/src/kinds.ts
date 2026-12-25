@@ -1318,12 +1318,17 @@ export class CatalogRefreshKind implements OperationKind {
   }
 
   /**
-   * VC-062: the archive's time comes from the node's `wal.archive_status@1` observation, which
+   * VC-062: the archive's time comes from the node's `wal.archive_status` observation, which
    * only an inspection recorded; without it no point in time was ever offered. The refresh reads
    * it first, so the listing that follows holds the archiver's last segment. A node that cannot
-   * answer leaves the time unknown (the selection then says `archive_time_unknown`).
+   * answer leaves the time unknown (the selection then says `archive_time_unknown`). An agent that
+   * knows the files that wait for the archive is asked for them too (`@2`).
    */
   async #archiveStatus(ctx: ExecutionContext, c: Body): Promise<void> {
+    const offered = await offeredCapabilities(this.#d.store, c.text('nodeId'))
+    const capability = offered.has('wal.archive_status@2')
+      ? 'wal.archive_status@2'
+      : 'wal.archive_status@1'
     const args = {
       cluster: { localName: c.text('localName'), systemIdentifier: c.text('systemIdentifier') },
     }
@@ -1332,7 +1337,7 @@ export class CatalogRefreshKind implements OperationKind {
       {
         nodeId: c.text('nodeId'),
         operationId: ctx.operationId,
-        capability: 'wal.archive_status@1',
+        capability,
         args: () => args,
         windowSeconds: READ_JOB_SECONDS,
       },
@@ -1345,7 +1350,7 @@ export class CatalogRefreshKind implements OperationKind {
         jobId: end.jobId,
         nodeId: c.text('nodeId'),
         clusterId: c.text('clusterId'),
-        capability: 'wal.archive_status@1',
+        capability,
         argsHash: argsHashOf(args),
         operationId: ctx.operationId,
         result: end.result,
