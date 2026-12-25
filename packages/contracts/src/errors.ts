@@ -1512,7 +1512,7 @@ export const ERRORS = {
             'check_before_adoption',
             // Nothing read the engine's version yet: refresh the catalog first.
             'repository_engine_unknown',
-            // VC-062: no wal.archive_status@1 time for the archive yet; a catalog refresh records it.
+            // VC-062: no wal.archive_status time for the archive yet; a catalog refresh records it.
             'archive_time_unknown',
             // ADR-0047 §6: to the end of the archive only a backup of the newest timeline leads.
             'backup_before_timeline_change',

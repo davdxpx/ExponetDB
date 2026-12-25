@@ -5592,6 +5592,133 @@
       ],
       "type": "object"
     },
+    "NodeCapWalArchiveStatusResult2": {
+      "additionalProperties": false,
+      "description": "wal.archive_status@1 with the files that wait for the archive.",
+      "properties": {
+        "archiveMode": {
+          "description": "archive_mode",
+          "maxLength": 16,
+          "type": "string",
+          "untrusted": true
+        },
+        "archivedCount": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "failedCount": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "lastArchivedAt": {
+          "anyOf": [
+            {
+              "description": "RFC 3339, UTC (Z).",
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "lastArchivedWal": {
+          "anyOf": [
+            {
+              "description": "A name read from PostgreSQL or the host.",
+              "maxLength": 256,
+              "type": "string",
+              "untrusted": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "lastFailedAt": {
+          "anyOf": [
+            {
+              "description": "RFC 3339, UTC (Z).",
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "lastFailedWal": {
+          "anyOf": [
+            {
+              "description": "A name read from PostgreSQL or the host.",
+              "maxLength": 256,
+              "type": "string",
+              "untrusted": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "oldestWaitingAt": {
+          "anyOf": [
+            {
+              "description": "RFC 3339, UTC (Z).",
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Since when the oldest of them waits; null: none waits, or null: not known, because the list could not be read or the server does not archive (a standby, or archiving is off)."
+        },
+        "stalledSeconds": {
+          "anyOf": [
+            {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How long files have waited while none was archived, by the server's clock; null: none waits, or null: not known, because the list could not be read or the server does not archive (a standby, or archiving is off)."
+        },
+        "waitingFiles": {
+          "anyOf": [
+            {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How many finished files wait for the archive; null: not known, because the list could not be read or the server does not archive (a standby, or archiving is off)."
+        }
+      },
+      "required": [
+        "archiveMode",
+        "archivedCount",
+        "failedCount",
+        "lastArchivedWal",
+        "lastArchivedAt",
+        "lastFailedWal",
+        "lastFailedAt",
+        "waitingFiles",
+        "oldestWaitingAt",
+        "stalledSeconds"
+      ],
+      "type": "object"
+    },
     "NodeCapWalStatusArgs": {
       "additionalProperties": false,
       "properties": {
@@ -8529,6 +8656,24 @@
       "reloadStep": null,
       "result": {
         "$ref": "#/$defs/NodeCapWalArchiveStatusResult"
+      },
+      "runSeconds": 300,
+      "sealedFields": [],
+      "settleSeconds": 95
+    },
+    "wal.archive_status@2": {
+      "args": {
+        "$ref": "#/$defs/NodeCapWalArchiveStatusArgs"
+      },
+      "effectStep": null,
+      "kind": "read",
+      "major": 2,
+      "name": "wal.archive_status",
+      "path": "agent",
+      "reconcile": "none",
+      "reloadStep": null,
+      "result": {
+        "$ref": "#/$defs/NodeCapWalArchiveStatusResult2"
       },
       "runSeconds": 300,
       "sealedFields": [],

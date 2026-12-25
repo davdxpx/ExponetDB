@@ -34,7 +34,7 @@ archive fails, the RPO grows with every minute and WAL piles up in
 
 1. How old is the newest archived segment? `exponetdb backup list <cluster>`
    shows `protection.rpo` with its basis (`wal_archive`) and the time of
-   the last archived segment; the node's `wal.archive_status@1`
+   the last archived segment; the node's `wal.archive_status`
    observation shows `failedCount`, `lastFailedWal`, `lastFailedAt`.
 2. Is the repository readable? The same listing shows each repository's
    `reconciliation` outcome; `backup_repository_unreadable` (critical) means
@@ -68,7 +68,7 @@ archive fails, the RPO grows with every minute and WAL piles up in
 command that reports success without archiving (`/bin/true`): either one
 breaks the WAL chain, and every point in time after the gap is lost.
 
-**Verification.** `wal.archive_status@1` shows `lastArchivedAt` after the
+**Verification.** `wal.archive_status` shows `lastArchivedAt` after the
 fix and `failedCount` no longer grows; the next catalog refresh shows the
 archive's `max` segment advancing (`walCoverage` on `exponetdb backup list`);
 the protection reason clears. After a gap, the WAL range from the last base

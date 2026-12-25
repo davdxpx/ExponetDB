@@ -276,10 +276,17 @@ holds one connection of a worker and not one more each minute.
 wrong with the database. The protection of the backups says that it is not known
 ([architecture.md §4](../09-backups-and-restore/architecture.md#4-freshness-rpo-and-rto-as-measured-values)).
 
+**The node agent asks the same** (`wal.archive_status@2`, read with every catalog refresh, every
+5 minutes), for a cluster no database is watched of or can be reached in. Its answer goes into the
+protection of the backups, not into the health of a database, and counts for 10 minutes. Without
+a health sample a standstill therefore shows up to 5 minutes later than the limit says, and later
+if the agent stops answering just before it. A test holds the two queries together
+(`packages/postgres/test/archiving.test.ts`).
+
 **Not covered.** A backlog that grows although files leave: its size is not judged. A command
 that reports success and stores nothing: only the catalog of the repository shows that. A
 server that restarts more often than every 10 minutes. Archiving that is switched off
-(`archive_mode = off`) without an agent that reports it: the protection then says "not known".
+(`archive_mode = off`) without an agent that reports the mode: the protection then says "not known".
 The limit was chosen, not measured on a
 server in use; a single file that takes longer than 10 minutes is reported, and rightly.
 

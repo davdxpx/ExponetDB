@@ -801,7 +801,8 @@ export const RestorePreviewSchema = z
           'Whether no WAL is missing since the backup began, by the last listing; null when that could not be listed.',
       }),
       failing: z.boolean().nullable().meta({
-        description: 'Whether archiving was failing when the node last looked; null when unknown.',
+        description:
+          'Whether archiving was failing or stood still at `checkedAt`; null when unknown.',
       }),
       checkedAt: TimestampSchema.nullable(),
     }),

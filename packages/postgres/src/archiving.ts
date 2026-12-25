@@ -1,3 +1,4 @@
+import { ARCHIVING_STALLED_SECONDS } from '@exponetdb/contracts'
 import { TargetError } from './errors.ts'
 import type { TargetSession } from './session.ts'
 import { sql } from './sql.ts'
@@ -10,8 +11,10 @@ import { sql } from './sql.ts'
  * `pg_stat_archiver` counts an attempt only when the archive command returns. One that hangs, or an
  * empty one, is never counted. The waiting files show it: PostgreSQL marks a finished segment
  * `.ready` and takes the mark away once it is archived, and `pg_monitor` may list the marks.
+ *
+ * The node agent asks the same (`archivingSQL` in agent/node/internal/capabilities/extensions.go).
  */
-export const ARCHIVING_STALLED_SECONDS = 600
+export { ARCHIVING_STALLED_SECONDS }
 
 /** The health sample waits this long for {@link readArchiving}, and no longer. */
 export const ARCHIVING_DEADLINE_MS = 2000

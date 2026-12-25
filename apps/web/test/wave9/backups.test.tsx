@@ -620,7 +620,7 @@ describe('backups of a target', () => {
       target: { value: '2026-11-04T21:15' },
     })
     expect(await within(dialog).findByText(/^The time you chose\./)).toBeInTheDocument()
-    expect(dialog).toHaveTextContent('Archiving was failing when the node last checked:')
+    expect(dialog).toHaveTextContent('Archiving was not working when last checked:')
     expect(dialog).toHaveTextContent('A recovery from it is denied until they are.')
     expect(w.requests.filter((r) => r.includes('/restore-preview')).at(-1)).toContain('at=')
   })

@@ -13589,6 +13589,7 @@
           "log.inspect@2",
           "wal.status@1",
           "wal.archive_status@1",
+          "wal.archive_status@2",
           "packages.audit@1",
           "packages.plan_update@1",
           "agent.diagnostics@2",
@@ -27412,7 +27413,7 @@
                 ]
               },
               "failing": {
-                "description": "Whether archiving was failing when the node last looked; null when unknown.",
+                "description": "Whether archiving was failing or stood still at `checkedAt`; null when unknown.",
                 "type": [
                   "boolean",
                   "null"

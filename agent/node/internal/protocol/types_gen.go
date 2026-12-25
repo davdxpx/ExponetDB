@@ -1529,6 +1529,35 @@ type CapWalArchiveStatusResult struct {
 	LastFailedWAL *string `json:"lastFailedWal"`
 }
 
+// CapWalArchiveStatusResult2 is part of an exponetdb.node/v1 message.
+// wal.archive_status@1 with the files that wait for the archive.
+type CapWalArchiveStatusResult2 struct {
+	// archive_mode
+	ArchiveMode   string `json:"archiveMode"`
+	ArchivedCount int64  `json:"archivedCount"`
+	FailedCount   int64  `json:"failedCount"`
+	// RFC 3339, UTC (Z).
+	LastArchivedAt *string `json:"lastArchivedAt"`
+	// A name read from PostgreSQL or the host.
+	LastArchivedWAL *string `json:"lastArchivedWal"`
+	// RFC 3339, UTC (Z).
+	LastFailedAt *string `json:"lastFailedAt"`
+	// A name read from PostgreSQL or the host.
+	LastFailedWAL *string `json:"lastFailedWal"`
+	// Since when the oldest of them waits; null: none waits, or null: not known,
+	// because the list could not be read or the server does not archive (a
+	// standby, or archiving is off).
+	OldestWaitingAt *string `json:"oldestWaitingAt"`
+	// How long files have waited while none was archived, by the server's clock;
+	// null: none waits, or null: not known, because the list could not be read or
+	// the server does not archive (a standby, or archiving is off).
+	StalledSeconds *int64 `json:"stalledSeconds"`
+	// How many finished files wait for the archive; null: not known, because the
+	// list could not be read or the server does not archive (a standby, or
+	// archiving is off).
+	WaitingFiles *int64 `json:"waitingFiles"`
+}
+
 // CapWalStatusArgs is part of an exponetdb.node/v1 message.
 type CapWalStatusArgs struct {
 	Cluster ClusterRef `json:"cluster"`
@@ -2243,6 +2272,7 @@ var CapabilityKeys = []string{
 	"system.health@1",
 	"system.reboot_required@1",
 	"wal.archive_status@1",
+	"wal.archive_status@2",
 	"wal.status@1",
 }
 
@@ -2347,6 +2377,8 @@ func NewCapabilityArgs(key string) (any, bool) {
 	case "system.reboot_required@1":
 		return &CapRebootRequiredArgs{}, true
 	case "wal.archive_status@1":
+		return &CapWalArchiveStatusArgs{}, true
+	case "wal.archive_status@2":
 		return &CapWalArchiveStatusArgs{}, true
 	case "wal.status@1":
 		return &CapWalStatusArgs{}, true
@@ -2456,6 +2488,8 @@ func NewCapabilityResult(key string) (any, bool) {
 		return &CapRebootRequiredResult{}, true
 	case "wal.archive_status@1":
 		return &CapWalArchiveStatusResult{}, true
+	case "wal.archive_status@2":
+		return &CapWalArchiveStatusResult2{}, true
 	case "wal.status@1":
 		return &CapWalStatusResult{}, true
 	}

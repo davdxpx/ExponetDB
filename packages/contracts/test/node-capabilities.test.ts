@@ -8,6 +8,7 @@ import {
   contractJsonSchema,
   DENIED_PARAMETERS,
   EnrollResponseSchema,
+  HelloRequestSchema,
   isManagedParameterName,
   isNodeCapabilityKey,
   JobEnvelopeSchema,
@@ -427,5 +428,20 @@ describe('a configuration change names each parameter once (correction review, r
       }).success
     expect(change(['work_mem', 'maintenance_work_mem'])).toBe(true)
     expect(change(['myext.api_key', 'myext.api_key'])).toBe(false)
+  })
+})
+
+describe('an agent that is newer than the Control Plane', () => {
+  it('may offer a capability or a major this release does not know, and is not refused for it', () => {
+    const hello = HelloRequestSchema.parse(
+      JSON.parse(readRepoFile(join(PROTOCOL_FIXTURES, 'HelloRequest.json'))),
+    )
+    const newer = [
+      { name: 'wal.archive_status', major: 999 },
+      { name: 'not.known_yet', major: 1 },
+    ]
+    const capabilities = [...hello.capabilities, ...newer]
+    const parsed = HelloRequestSchema.parse({ ...hello, capabilities })
+    expect(parsed.capabilities).toEqual(expect.arrayContaining(newer))
   })
 })

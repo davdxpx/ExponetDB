@@ -85,8 +85,8 @@ export interface ArchiveFact {
 }
 
 /**
- * What the newest health sample of a database on the cluster says about archiving
- * (health.md §3.1): files wait and none leaves, or files leave or none waits.
+ * Whether files stand still (health.md §3.1): files wait and none leaves, or files leave or none
+ * waits. The newest health sample of a database on the cluster says it, and the agent.
  */
 export interface ArchivingFact {
   readonly stalled: boolean
@@ -121,6 +121,8 @@ export interface ProtectionInput {
   readonly archive: ArchiveFact | null
   /** Null: no health sample could read it, or no database of the cluster is watched. */
   readonly archiving: ArchivingFact | null
+  /** Null: the agent does not know (one without `wal.archive_status@2`, or an unreadable list). */
+  readonly agentArchiving: ArchivingFact | null
   readonly drills: readonly DrillFact[]
   readonly policy: PolicyFact | null
   /** The node's reported clock skew (absolute), when known. */
@@ -242,6 +244,37 @@ function uncountedReason(
   return newest.beforeTimelineChange ? 'checked_before_timeline_change' : undefined
 }
 
+/**
+ * Whether files stand still, by the newest answer: the health sample of a database and the agent
+ * put the same question to the server. An older "stands still" is over once a newer answer says so.
+ */
+function newestArchiving(input: ProtectionInput): ArchivingFact | null {
+  const within = (fact: ArchivingFact | null, ms: number) =>
+    fact !== null && input.nowMs - fact.observedAtMs <= ms ? fact : null
+  const sample = within(input.archiving, ARCHIVING_STALE_AFTER_MS)
+  const agent = within(input.agentArchiving, ARCHIVE_STALE_AFTER_MS)
+  if (sample === null || agent === null) return sample ?? agent
+  return agent.observedAtMs > sample.observedAtMs ? agent : sample
+}
+
+/**
+ * Whether archiving was failing or stood still, and when that was read; null when nothing says it.
+ * The counters alone do not: PostgreSQL never counts a command that hangs.
+ */
+export function archivingFailing(input: ProtectionInput): {
+  readonly failing: boolean | null
+  readonly atMs: number | null
+} {
+  const { archive, nowMs } = input
+  if (archive?.failing === true) return { failing: true, atMs: archive.observedAtMs }
+  const newest = newestArchiving(input)
+  if (newest !== null) return { failing: newest.stalled, atMs: newest.observedAtMs }
+  return {
+    failing: archivedRecently(archive, nowMs) ? false : null,
+    atMs: archive?.observedAtMs ?? null,
+  }
+}
+
 function archivedRecently(archive: ArchiveFact | null, nowMs: number): boolean {
   const at = archive?.lastArchivedAtMs ?? null
   return at !== null && at <= nowMs + FUTURE_TOLERANCE_MS && nowMs - at <= ARCHIVED_RECENTLY_MS
@@ -304,10 +337,7 @@ export function computeProtection(input: ProtectionInput): BackupProtection {
   }
 
   // WAL: the archive must be observed recently and neither fail nor stand still to count as a basis.
-  const archiving =
-    input.archiving !== null && nowMs - input.archiving.observedAtMs <= ARCHIVING_STALE_AFTER_MS
-      ? input.archiving
-      : null
+  const archiving = newestArchiving(input)
   const archiveOk =
     input.archive !== null &&
     !input.archive.failing &&

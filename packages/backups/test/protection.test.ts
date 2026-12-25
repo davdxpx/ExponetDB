@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  archivingFailing,
   type BackupFact,
   computeProtection,
   type DrillFact,
@@ -78,8 +79,13 @@ const base = (over: Partial<ProtectionInput> = {}): ProtectionInput => ({
   repositories: [repo()],
   backups: [full()],
   wal: [wal()],
-  archive: { failing: false, lastArchivedAtMs: NOW - 2 * MIN, observedAtMs: NOW - MIN },
+  archive: {
+    failing: false,
+    lastArchivedAtMs: NOW - 2 * MIN,
+    observedAtMs: NOW - MIN,
+  },
   archiving: { stalled: false, attemptFailed: false, observedAtMs: NOW - MIN },
+  agentArchiving: null,
   drills: [drill()],
   policy: { rpoObjectiveSeconds: 900, rtoObjectiveSeconds: 4 * 3600, drillCadenceDays: 30 },
   clockSkewSeconds: 1,
@@ -284,7 +290,11 @@ describe('backup protection (architecture.md §4, ADR-0038 §5)', () => {
   it('falls back to the newest verified backup when the archive is failing or stale', () => {
     for (const archive of [
       { failing: true, lastArchivedAtMs: NOW - 20 * MIN, observedAtMs: NOW - MIN },
-      { failing: false, lastArchivedAtMs: NOW - 2 * MIN, observedAtMs: NOW - 30 * MIN },
+      {
+        failing: false,
+        lastArchivedAtMs: NOW - 2 * MIN,
+        observedAtMs: NOW - 30 * MIN,
+      },
       null,
     ]) {
       const p = computeProtection(base({ archive }))
@@ -295,7 +305,9 @@ describe('backup protection (architecture.md §4, ADR-0038 §5)', () => {
     }
     expect(
       computeProtection(
-        base({ archive: { failing: true, lastArchivedAtMs: null, observedAtMs: NOW } }),
+        base({
+          archive: { failing: true, lastArchivedAtMs: null, observedAtMs: NOW },
+        }),
       ).reasons,
     ).toContain('wal_archive_failing')
   })
@@ -324,7 +336,11 @@ describe('backup protection (architecture.md §4, ADR-0038 §5)', () => {
   })
 
   it('says that it is not known when no recent sample could read it', () => {
-    const quiet = { failing: false, lastArchivedAtMs: NOW - 60 * MIN, observedAtMs: NOW - MIN }
+    const quiet = {
+      failing: false,
+      lastArchivedAtMs: NOW - 60 * MIN,
+      observedAtMs: NOW - MIN,
+    }
     const old = { stalled: true, attemptFailed: false, observedAtMs: NOW - 4 * MIN }
     for (const archiving of [null, old]) {
       const p = computeProtection(base({ archive: quiet, archiving, policy: DAILY }))
@@ -340,6 +356,81 @@ describe('backup protection (architecture.md §4, ADR-0038 §5)', () => {
     expect(
       computeProtection(base({ repositories: [], archive: null, archiving: null })).reasons,
     ).not.toContain('wal_archive_unknown')
+  })
+
+  it('takes the word of an agent for a cluster no database is watched of', () => {
+    const said = (stalled: boolean | null, minutes = 9, failing = false) =>
+      computeProtection(
+        base({
+          archive: { failing, lastArchivedAtMs: NOW - 60 * MIN, observedAtMs: NOW - MIN },
+          archiving: null,
+          agentArchiving:
+            stalled === null
+              ? null
+              : { stalled, attemptFailed: false, observedAtMs: NOW - minutes * MIN },
+          policy: DAILY,
+        }),
+      )
+    expect(said(true)).toMatchObject({ state: 'at_risk', rpo: { basis: 'verified_backup' } })
+    expect(said(true).reasons).toContain('wal_archive_stalled')
+    // A quiet server: nothing was archived for an hour, and nothing waits.
+    expect(said(false).reasons.filter((r) => r.startsWith('wal_archive'))).toEqual([])
+    // An older agent does not know, and an old answer is none.
+    expect(said(null).reasons).toContain('wal_archive_unknown')
+    expect(said(true, 11).reasons).toContain('wal_archive_unknown')
+    expect(said(true, 11).reasons).not.toContain('wal_archive_stalled')
+    // A counted failure keeps its own name.
+    expect(said(true, 9, true).reasons).toContain('wal_archive_failing')
+    expect(said(true, 9, true).reasons).not.toContain('wal_archive_stalled')
+  })
+
+  it('believes the newer of the two answers about the same server', () => {
+    const p = (agent: [boolean, number], sample: [boolean, number]) =>
+      computeProtection(
+        base({
+          archive: { failing: false, lastArchivedAtMs: NOW - 60 * MIN, observedAtMs: NOW - MIN },
+          agentArchiving: {
+            stalled: agent[0],
+            attemptFailed: false,
+            observedAtMs: NOW - agent[1] * MIN,
+          },
+          archiving: {
+            stalled: sample[0],
+            attemptFailed: false,
+            observedAtMs: NOW - sample[1] * MIN,
+          },
+        }),
+      ).reasons.filter((r) => r.startsWith('wal_archive'))
+    // The command was ended after the agent looked.
+    expect(p([true, 4], [false, 1])).toEqual([])
+    expect(p([false, 4], [true, 1])).toEqual(['wal_archive_stalled'])
+    expect(p([true, 1], [false, 2])).toEqual(['wal_archive_stalled'])
+    expect(p([false, 1], [true, 2])).toEqual([])
+    // The sample is too old to say anything.
+    expect(p([true, 8], [false, 4])).toEqual(['wal_archive_stalled'])
+  })
+
+  it('never calls archiving fine because PostgreSQL counted no failure', () => {
+    const quiet = { failing: false, lastArchivedAtMs: NOW - 60 * MIN, observedAtMs: NOW - 2 * MIN }
+    const agent = (stalled: boolean) => ({
+      stalled,
+      attemptFailed: false,
+      observedAtMs: NOW - 3 * MIN,
+    })
+    const said = (over: Partial<ProtectionInput>) =>
+      archivingFailing(base({ archive: quiet, archiving: null, ...over }))
+    expect(said({})).toEqual({ failing: null, atMs: NOW - 2 * MIN })
+    expect(said({ archive: null })).toEqual({ failing: null, atMs: null })
+    expect(said({ agentArchiving: agent(true) })).toEqual({ failing: true, atMs: NOW - 3 * MIN })
+    expect(said({ agentArchiving: agent(false) })).toEqual({ failing: false, atMs: NOW - 3 * MIN })
+    const sample = { stalled: true, attemptFailed: false, observedAtMs: NOW - MIN }
+    expect(said({ agentArchiving: agent(false), archiving: sample })).toEqual({
+      failing: true,
+      atMs: NOW - MIN,
+    })
+    // A file left a moment ago, or a failure was counted: the counters say enough.
+    expect(said({ archive: { ...quiet, lastArchivedAtMs: NOW - 4 * MIN } }).failing).toBe(false)
+    expect(said({ archive: { ...quiet, failing: true } }).failing).toBe(true)
   })
 
   it('ignores backups that are unverified, failed or no longer listed by the engine', () => {
@@ -534,6 +625,7 @@ describe('the backup requirement of a policy rule (P6, migration.destructive-bac
     wal: [wal()],
     archive: null,
     archiving: null,
+    agentArchiving: null,
     drills: [],
     policy: null,
     clockSkewSeconds: 0,

@@ -1,12 +1,14 @@
-import type {
-  BackupEntry,
-  BackupPolicyBody,
-  BackupRepository,
-  Drill,
-  EngineRun,
-  Restore,
-  RestoreCounts,
-  WalCoverage,
+import {
+  ARCHIVING_STALLED_SECONDS,
+  type BackupEntry,
+  type BackupPolicyBody,
+  type BackupRepository,
+  type Drill,
+  type EngineRun,
+  type NodeCapabilityKey,
+  type Restore,
+  type RestoreCounts,
+  type WalCoverage,
 } from '@exponetdb/contracts'
 import type { Queryable, Row } from '@exponetdb/control-store'
 import { DRILL_COUNTED } from './census.ts'
@@ -420,16 +422,15 @@ export async function listCoverage(q: Queryable, clusterId: string): Promise<Cov
             w.gaps, w.observed_at, o.wal AS archiver_wal
        FROM backups.wal_coverage w JOIN backups.repositories r USING (repository_id)
        LEFT JOIN LATERAL (
-         SELECT x.result ->> 'lastArchivedWal' AS wal
+         SELECT s.result ->> 'lastArchivedWal' AS wal
            FROM registry.clusters c
            JOIN nodes.nodes n ON n.server_id = c.server_id AND n.state IN ('active', 'degraded')
-           JOIN nodes.observations x ON x.node_id = n.node_id AND x.cluster_id = c.cluster_id
-            AND x.capability = 'wal.archive_status@1'
+          CROSS JOIN LATERAL (${newestAnswer('$2')}) s
           WHERE c.cluster_id = r.cluster_id
-          ORDER BY x.observed_at DESC LIMIT 1) o ON true
+          ORDER BY s.observed_at DESC LIMIT 1) o ON true
       WHERE r.cluster_id = $1 AND r.state <> 'retired'
       ORDER BY w.max_segment IS NULL, w.repository_id, w.timeline DESC LIMIT 64`,
-    [clusterId],
+    [clusterId, ARCHIVE_STATUS],
   )
   const listed = rows.map((row) => {
     const stored = row.json('gaps')
@@ -725,6 +726,42 @@ export async function activePolicy(
 
 // ----- protection facts of a cluster -----
 
+/** What an agent says about its archiver, by either major: the newest answer counts. */
+export const ARCHIVE_STATUS: readonly NodeCapabilityKey[] = [
+  'wal.archive_status@1',
+  'wal.archive_status@2',
+]
+
+/**
+ * The newest answer of node `n` about cluster `c` by one of the capabilities in `keys`. One look
+ * into the index per capability: observations are kept, and both together would be read and sorted.
+ */
+const newestAnswer = (keys: string) => `
+  SELECT x.result, x.observed_at FROM unnest(${keys}::text[]) AS k(capability)
+   CROSS JOIN LATERAL (
+     SELECT a.result, a.observed_at FROM nodes.observations a
+      WHERE a.node_id = n.node_id AND a.capability = k.capability AND a.cluster_id = c.cluster_id
+      ORDER BY a.observed_at DESC LIMIT 1) x
+   ORDER BY x.observed_at DESC LIMIT 1`
+
+/**
+ * Whether files wait and none leaves, by the newest answer that can say it: an inspection by `@1`
+ * reads the counters again and says nothing about the files. Null when the agent does not know.
+ */
+function agentArchivingFact(
+  result: Record<string, unknown> | null,
+  observedAt: Date | null,
+): ArchivingFact | null {
+  if (observedAt === null || typeof result?.['waitingFiles'] !== 'number') return null
+  const seconds = result['stalledSeconds']
+  return {
+    stalled: typeof seconds === 'number' && seconds >= ARCHIVING_STALLED_SECONDS,
+    // A counted failure is in the counters.
+    attemptFailed: false,
+    observedAtMs: observedAt.getTime(),
+  }
+}
+
 function archivingFact(conditions: unknown, observedAt: Date): ArchivingFact {
   const found = (Array.isArray(conditions) ? conditions : []).find(
     (c) => c?.condition === 'wal_archive_failing',
@@ -788,23 +825,27 @@ export async function protectionFacts(
   }))
   const { rows: archiveRows } = await q.query(
     'backups.protection.archive',
-    `SELECT o.result, o.observed_at, (n.heartbeat ->> 'clockSkewMs')::bigint AS skew_ms
+    `SELECT o.result, o.observed_at, w.result AS waiting, w.observed_at AS waiting_at,
+            (n.heartbeat ->> 'clockSkewMs')::bigint AS skew_ms
        FROM registry.clusters c
        JOIN nodes.nodes n ON n.server_id = c.server_id AND n.state IN ('active', 'degraded')
-       LEFT JOIN LATERAL (
-         SELECT result, observed_at FROM nodes.observations
-          WHERE node_id = n.node_id AND cluster_id = c.cluster_id AND capability = 'wal.archive_status@1'
-          ORDER BY observed_at DESC LIMIT 1) o ON true
+       LEFT JOIN LATERAL (${newestAnswer('$2')}) o ON true
+       LEFT JOIN LATERAL (${newestAnswer("ARRAY['wal.archive_status@2']")}) w ON true
       WHERE c.cluster_id = $1 AND c.management_mode = 'agent'
       ORDER BY n.last_heartbeat_at DESC NULLS LAST LIMIT 1`,
-    [clusterId],
+    [clusterId, ARCHIVE_STATUS],
   )
   let archive: ArchiveFact | null = null
+  let agentArchiving: ArchivingFact | null = null
   let clockSkewSeconds: number | null = null
   const a = archiveRows[0]
   if (a !== undefined) {
     const skew = a.intOrNull('skew_ms')
     clockSkewSeconds = skew === null ? null : Math.ceil(Math.abs(skew) / 1000)
+    agentArchiving = agentArchivingFact(
+      a.json('waiting') as Record<string, unknown> | null,
+      a.dateOrNull('waiting_at'),
+    )
     const result = a.json('result') as Record<string, unknown> | null
     const observedAt = a.dateOrNull('observed_at')
     if (result !== null && observedAt !== null) {
@@ -892,6 +933,7 @@ export async function protectionFacts(
     wal,
     archive,
     archiving,
+    agentArchiving,
     drills,
     policy,
     clockSkewSeconds,

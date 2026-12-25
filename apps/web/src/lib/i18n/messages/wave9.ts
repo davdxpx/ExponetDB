@@ -172,7 +172,7 @@ export const wave9Messages = {
     'If the running cluster is lost, this repository cannot bring back what it does not hold by then.',
   'wave9.preview.lastCopy.unknown': 'Unknown: the last archived WAL has no measured time',
   'wave9.preview.archiveRead': 'Archive listed',
-  'wave9.preview.archiveFailing': 'Archiving was failing when the node last checked:',
+  'wave9.preview.archiveFailing': 'Archiving was not working when last checked:',
   'wave9.preview.archiveUnknown': 'Whether archiving works is not known.',
   'wave9.preview.fromBackup': 'Built from the backup that finished',
   'wave9.preview.others.unread': 'The migration lists of {count} of them were never read.',
