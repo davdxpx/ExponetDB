@@ -222,12 +222,13 @@ describe('schema access', () => {
     expect(out).toContain('SELECT by policy, UPDATE none; TRUNCATE all')
     expect(out).toMatch(/SET ROLE service +every row, past the policies/)
     expect(out).toContain('Showing 1 of 4 tables and views.')
+    expect(out).toContain('Looked for in 1 of the 4 tables and views it reaches')
     expect(out).toContain('- public.notes shows rows of public.letters')
     expect(out).toContain('1 directly, 2 by another way')
     expect(out).toContain('intern')
     expect(out).toContain('attach to a table of its own')
     expect(out).toContain('superuser, no check applies')
-    expect(out).toContain('any other')
+    expect(out).toMatch(/\bany\b/)
   })
 
   it('says for one table who reaches it and which other ways lead to its rows', async () => {

@@ -943,3 +943,44 @@ say any more how it went, so its operation needs attention and holds the
 backups and the configuration of the server's clusters. End it with what you
 found: `exponetdb operation force-release <operation> --outcome <outcome>
 --reason "<what you found>"`.
+
+## 13. The system schema of a database is not a superuser's alone
+
+An operation, the setup or the removal stops before it begins and names
+`system_schema_shared`: in the database it names, or in `postgres`, a role that
+is no superuser may create objects in the schema `pg_catalog`, or owns some
+there. PostgreSQL does not come like that; a superuser once gave the right.
+Backups go on ([capabilities.md §5](../07-node-agent/capabilities.md#5-implementation-wave-5-phase-5)).
+
+As the owner of the cluster, in that database (`\c`), read who it is, with
+this query alone: until its list is empty, use no other command of psql there
+(`\d` and the like). On a standby read there and repair at its primary:
+
+```sql
+SET search_path = pg_catalog;
+SELECT 'owns the schema' AS what, o.rolname::text AS role
+  FROM pg_catalog.pg_namespace n JOIN pg_catalog.pg_authid o ON o.oid = n.nspowner WHERE n.nspname = 'pg_catalog' AND NOT o.rolsuper
+UNION ALL SELECT 'may create', coalesce(g.rolname::text, 'PUBLIC')
+  FROM pg_catalog.pg_namespace n CROSS JOIN LATERAL pg_catalog.aclexplode(n.nspacl) a LEFT JOIN pg_catalog.pg_authid g ON g.oid = a.grantee
+  WHERE n.nspname = 'pg_catalog' AND a.privilege_type = 'CREATE'::text AND g.rolsuper IS NOT TRUE
+UNION ALL SELECT 'operator ' || p.oid::regoperator::text, o.rolname::text
+  FROM pg_catalog.pg_operator p JOIN pg_catalog.pg_authid o ON o.oid = p.oprowner WHERE p.oprnamespace = 'pg_catalog'::regnamespace AND NOT o.rolsuper
+UNION ALL SELECT 'function ' || p.oid::regprocedure::text, o.rolname::text
+  FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_authid o ON o.oid = p.proowner WHERE p.pronamespace = 'pg_catalog'::regnamespace AND NOT o.rolsuper
+UNION ALL SELECT 'relation ' || p.oid::regclass::text, o.rolname::text
+  FROM pg_catalog.pg_class p JOIN pg_catalog.pg_authid o ON o.oid = p.relowner WHERE p.relnamespace = 'pg_catalog'::regnamespace AND NOT o.rolsuper
+UNION ALL SELECT 'type ' || p.oid::regtype::text, o.rolname::text
+  FROM pg_catalog.pg_type p JOIN pg_catalog.pg_authid o ON o.oid = p.typowner WHERE p.typnamespace = 'pg_catalog'::regnamespace AND NOT o.rolsuper;
+```
+
+1. Take the right away: `REVOKE CREATE ON SCHEMA pg_catalog FROM <role>;`, and
+   `ALTER SCHEMA pg_catalog OWNER TO <superuser>;` where the role owns it. A
+   role that passed the right on is refused ("dependent privileges exist"): add
+   `CASCADE` to this `REVOKE`.
+2. Drop every object that the list names, operators before functions; the
+   array type of a type (`type[]`) and the type of a relation go with it. Do
+   not hand an object to a superuser instead: it would still be there. Never
+   add `CASCADE` to a `DROP` here: a refusal names what uses the object, for
+   example a column of the application, which has to change first. Where an
+   object is one of PostgreSQL's own (a system view), ask for help first.
+3. Run the list again. **Verify:** it is empty, and the operation starts.

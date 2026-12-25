@@ -59,6 +59,23 @@ describe('the lease belief of a worker (VC-040)', () => {
     expect(aborted).toBe(false)
   })
 
+  it('ends two thirds into the lease when it is renewed too seldom, not at once', async () => {
+    vi.useFakeTimers()
+    const seen = await withLease(
+      {} as ControlStore,
+      claim,
+      { ...options, leaseMs: 900, renewMs: 60_000 },
+      async (signal) => {
+        await vi.advanceTimersByTimeAsync(599)
+        const before = signal.aborted
+        await vi.advanceTimersByTimeAsync(2)
+        return [before, signal.aborted]
+      },
+    )
+    expect(seen).toEqual([false, true])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
   it('renews in time as long as renewals are answered', async () => {
     vi.useFakeTimers()
     const answered = { query: async () => ({ rows: [], rowCount: 1 }) } as unknown as ControlStore

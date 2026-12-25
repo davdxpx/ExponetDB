@@ -7,6 +7,7 @@ import {
 } from '@exponetdb/backups'
 import type { ControlStore } from '@exponetdb/control-store'
 import {
+  ArchivingMemory,
   dueDriftTargets,
   ensureHistoryPartitions,
   maintainHistoryPartitions,
@@ -320,6 +321,7 @@ export function observationTasks(
 ): ObservationTasks {
   const operations = connectorFor(rt, 'worker', { breaker: true })
   const probes = connectorFor(rt, 'worker', { breaker: false })
+  const archiving = new ArchivingMemory()
   const deps = { store: rt.store, connector: operations, installationId: rt.installationId }
   const credentialDeps = {
     store: rt.store,
@@ -390,6 +392,7 @@ export function observationTasks(
               store: rt.store,
               connector: probes,
               installationId: rt.installationId,
+              archiving,
               suspend: (targetId, observed) =>
                 suspendForIdentityMismatch(rt.store, accept, targetId, observed),
             },

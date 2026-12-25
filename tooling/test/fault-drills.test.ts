@@ -159,7 +159,7 @@ describe('the fault drills', () => {
       mkdirSync(repo)
       git('init', '-q')
       write(SCRIPT, read(SCRIPT))
-      for (const f of ['host-world', 'installed-agent']) {
+      for (const f of ['host-world', 'installed-agent', 'free-port']) {
         write(`apps/server/test/support/${f}.ts`, '')
       }
       commit('old')

@@ -6,8 +6,9 @@
 #   old-server [n]  the n-th newest release exponetdb@*, with the agent of this commit
 #
 # The scenarios are those of the server's side. The world they run in (host-world.ts and installed-agent.ts:
-# they build the agent and know its shipped units) is always the one of this commit, because an old
-# one does not know the units of a newer agent; the server stays the released one. Needs the release tags
+# they build the agent and know its shipped units; free-port.ts, which the first one imports) is always the one of
+# this commit, because an old one does not know the units of a newer agent; the server stays the released
+# one (tooling/test/mixed-versions.test.ts checks that the two fit). Needs the release tags
 # (`git fetch --tags`). For development and CI: the checkout is a git worktree
 # at <directory>, which must not exist; remove it with `git worktree remove --force`.
 #
@@ -59,7 +60,7 @@ done <tooling/dev/agent-abilities.txt
 git worktree add --quiet --detach "$dir" "$server" >&2
 rm -rf "$dir/agent/node"
 git archive "$agent" agent/node | tar -x -C "$dir"
-for world in host-world installed-agent; do
+for world in host-world installed-agent free-port; do
   world="apps/server/test/support/$world.ts"
   git show "$here:$world" > "$dir/$world"
 done

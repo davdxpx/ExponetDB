@@ -93,7 +93,9 @@ func (e *Env) instance(args canon.Object) (config.Instance, error) {
 	return in, nil
 }
 
-// connect opens a session as the agent's role over the instance's socket.
+// connect opens a session as the agent's role over the instance's socket. It
+// leaves out the check of session: one that a job opens in the middle of its
+// change never fails for that.
 func (e *Env) connect(ctx context.Context, in config.Instance, database string) (*pgwire.Conn, error) {
 	if database == "" {
 		database = "postgres"
@@ -103,8 +105,24 @@ func (e *Env) connect(ctx context.Context, in config.Instance, database string) 
 	})
 }
 
-// session opens the job's cluster after checking its system identifier.
-func (e *Env) session(ctx context.Context, args canon.Object, database string) (config.Instance, *pgwire.Conn, error) {
+// session opens the job's cluster after checking its system identifier, and
+// that the database's system schema is a superuser's alone. A job opens it
+// before its first change. The check is left out only for an operation that
+// began to change the host with an earlier job, which must come to its end.
+func (e *Env) session(ctx context.Context, run *agent.Run, args canon.Object, database string) (config.Instance, *pgwire.Conn, error) {
+	in, c, err := e.identified(ctx, args, database)
+	if err != nil || run.Continues {
+		return in, c, err
+	}
+	if err := c.CheckSystemSchema(ctx, pgwire.SystemSchemaLimit); err != nil {
+		_ = c.Close()
+		return in, nil, err
+	}
+	return in, c, nil
+}
+
+// identified opens a session on the cluster that the arguments name.
+func (e *Env) identified(ctx context.Context, args canon.Object, database string) (config.Instance, *pgwire.Conn, error) {
 	in, err := e.instance(args)
 	if err != nil {
 		return in, nil, err
@@ -124,7 +142,7 @@ func (e *Env) checkIdentity(ctx context.Context, c *pgwire.Conn, args canon.Obje
 	_, want := clusterRef(args)
 	rows, err := c.Query(ctx, `SELECT system_identifier::text AS id FROM pg_catalog.pg_control_system()`)
 	if err != nil {
-		return err
+		return c.SharedIfNotUnique(err)
 	}
 	if got := rows.Each()[0].Text("id"); got != want {
 		return preconditionf("the local cluster has another system identifier")
@@ -138,10 +156,13 @@ func (e *Env) checkIdentity(ctx context.Context, c *pgwire.Conn, args canon.Obje
 func (e *Env) clusterPrecondition(args canon.Object) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	_, c, err := e.session(ctx, args, "")
+	_, c, err := e.identified(ctx, args, "")
 	if err != nil {
 		if errors.Is(err, ErrPrecondition) {
 			return err
+		}
+		if errors.Is(err, pgwire.ErrSystemSchemaShared) {
+			return nil // the job says so itself, with a reason of its own
 		}
 		return preconditionf("the cluster cannot be reached")
 	}

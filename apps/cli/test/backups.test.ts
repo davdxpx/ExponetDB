@@ -396,6 +396,9 @@ describe('backup reads', () => {
       })
       return (await cli(['backup', 'list', CLS])).stdout.replace(/\s+/g, ' ')
     }
+    const archive = await shown({ reasons: ['wal_archive_stalled', 'wal_archive_unknown'] })
+    expect(archive).toContain('because wal_archive_stalled; not proven yet: wal_archive_unknown')
+    expect(archive).toContain('WAL archiving stands still')
     const text = await shown({
       reasons: ['checked_not_off_host', 'drill_cadence_missing', 'no_verified_backup'],
       lastVerifiedBackupAt: null,

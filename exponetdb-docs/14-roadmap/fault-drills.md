@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Built 2026-12-22; runs every night (`.github/workflows/nightly-drills.yml`) |
+| Status | Built 2026-12-22; runs every night (`.github/workflows/nightly-drills.yml`), and for a pull request that changes a drill or what it breaks, after the required checks ([`pull-requests.md`](../12-operations/pull-requests.md) §5) |
 | Read before | [`test-strategy.md`](./test-strategy.md), [`../02-control-plane/operations-engine.md`](../02-control-plane/operations-engine.md) §4 |
 
 A fault drill breaks something on purpose while ExponetDB works, and then compares two things: what
@@ -335,9 +335,10 @@ older agent for a while, and after a way back the server is the older one. Every
 newest agent releases (one after the other on one runner), and the newest server release with the agent
 of this commit. `tooling/dev/mixed-versions.sh` makes such a checkout from the release tags. The
 scenarios are those of the server's side, so the last pair runs the ones that release had. Only the
-world around them (`test/support/host-world.ts` and `installed-agent.ts`, which fit the agent's
-shipped units to the test) is always the one of this commit, because an old one does not know the units
-of a newer agent. A change to these files must not work around something a released server really lacks.
+world around them is always the one of this commit, because an old one does not know the units of a newer
+agent: `test/support/host-world.ts` and `installed-agent.ts`, which fit the agent's shipped units to the
+test, and `free-port.ts`, which the first one imports. A change to these files must not work around
+something a released server really lacks.
 
 A scenario may expect less of an older agent only where that agent cannot do or say something, up to a
 named version or without a named commit, and then it checks that nothing is claimed, or that the refusal names the reason

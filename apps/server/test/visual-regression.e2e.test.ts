@@ -1,5 +1,4 @@
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
-import { createServer } from 'node:net'
 import { fileURLToPath } from 'node:url'
 import { fixedClock } from '@exponetdb/kernel'
 import { MetricsRegistry, silentLogger } from '@exponetdb/observability'
@@ -8,6 +7,7 @@ import { type Browser, type BrowserContext, chromium } from 'playwright-core'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { loadWebAssets } from '../src/composition/access.ts'
 import { createPublicApp, httpMetrics } from '../src/interfaces/http/app.ts'
+import { freePort } from './support/free-port.ts'
 import { baselineSetHint } from './support/visual-hint.ts'
 
 /**
@@ -70,18 +70,6 @@ let browser: Browser
 let context: BrowserContext
 let origin = ''
 let close: () => void = () => undefined
-
-async function freePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const server = createServer()
-    server.once('error', reject)
-    server.listen(0, '127.0.0.1', () => {
-      const address = server.address()
-      const chosen = typeof address === 'object' && address !== null ? address.port : 0
-      server.close(() => resolve(chosen))
-    })
-  })
-}
 
 const slug = (id: string) => id.replaceAll('/', '--')
 
