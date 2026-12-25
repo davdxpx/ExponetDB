@@ -134,7 +134,9 @@ the page. Changes has the pages All changes (`/changes`), Plans
 (`/changes/plans`, `G` then `P`), Operations (`/changes/operations`, `G` then
 `O`) and Approvals (`/approvals`). The rail expands on hover (the default),
 stays open or stays collapsed, kept per browser; small screens get it as a
-sheet with the section pages listed under each section. An unknown path below
+sheet with the section pages listed under each section. The page stays as it is
+when a window or a turned phone crosses that width: nothing typed and nothing
+shown only once is lost. An unknown path below
 the shell renders "page not found" inside the shell.
 
 **[OBSERVED]** (Wave 8 Phase 14, `apps/web/src/features/{access,audit,settings}/`)
