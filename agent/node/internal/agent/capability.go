@@ -97,6 +97,8 @@ type Run struct {
 	// Open opens a sealed value of the job (field name from the catalog);
 	// the caller zeroes the plaintext when done.
 	Open func(field string, value canon.Value) ([]byte, bool)
+	// Continues: an earlier job of the same operation began to change the host.
+	Continues bool
 
 	mu       sync.Mutex
 	effect   string

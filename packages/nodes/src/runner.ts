@@ -453,6 +453,8 @@ const EXCERPT_CAUSES: readonly (readonly [string, NodeFailureReason])[] = [
   ['interrupted: ', 'interrupted'],
   ['the capability produced a result outside its schema', 'result_invalid'],
   ['helper unavailable', 'helper_unavailable'],
+  ['system_schema_shared: ', 'system_schema_shared'],
+  ['system_schema_unread: ', 'system_schema_unread'],
 ]
 
 export function excerptCause(excerpt: unknown): NodeFailureReason | undefined {

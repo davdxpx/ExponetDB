@@ -500,8 +500,9 @@ cancel and terminate, drift accept, verification revisions) do not take it
 yet, so an abandoned check of theirs reads on until its own statement
 timeout; it holds no Control Store transaction then. Every way a start can end without
 committing, a throw, the deadline (`bindings_timeout`), a lease lost
-before the transition, a kind or plan the worker cannot read, is a **failed
-start**: in its own transaction the worker records a `step_finished` event
+before the transition or given up during the binding check (what a check cut
+off that way reports is no finding about the target), a kind or plan the
+worker cannot read, is a **failed start**: in its own transaction the worker records a `step_finished` event
 of the step `start` with the failure's stable code (never a message), and
 gives the lease back. A queued operation whose start failed is not claimed
 again before a backoff has passed (5 s, doubled per failed start, the shape
@@ -602,8 +603,8 @@ only that COMMIT itself can still outlast the lease. Not fenced are records of
 what a worker already did or read: a registration's snapshot, the audit event
 of an observed registration, and the rows and results of backup runs.
 A renewal without an answer counts like a failed one: one renewal interval
-before the lease ends the worker aborts the step's signal and sends no further
-renewal.
+(at most a third of the lease) before the lease ends the worker aborts the
+step's signal and sends no further renewal.
 The fence covers those writes; a credential rotation's later decisions
 (writing the pending credential, failing or activating it) are not fenced
 but compare and set on locked rows instead: the pending credential is

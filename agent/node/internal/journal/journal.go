@@ -107,6 +107,11 @@ type job struct {
 	// kept until the job is settled: a restart reports them, nothing else.
 	capability, argsHash string
 	steps                []StepRecord
+	// operationID is that of the accepted record. began: a step that is
+	// running was journaled, the first of them before the host changes
+	// (Run.BeginEffect).
+	operationID string
+	began       bool
 }
 
 // position is where a job stands: its last lifecycle kind ("" before the
@@ -243,11 +248,13 @@ func (st *job) apply(kind string, r canon.Object, at time.Time) {
 	case KindAccepted:
 		st.state = kind
 		st.capability, st.argsHash = member(r, "capability"), member(r, "argsHash")
+		st.operationID = member(r, "operationId")
 	case KindStep:
 		v, _ := r.Get("index")
 		n, _ := v.(canon.Number)
 		st.lastStep = int(n)
 		st.state = kind
+		st.began = st.began || member(r, "state") == "running"
 		st.steps = append(st.steps, StepRecord{Index: st.lastStep, Name: member(r, "name"), State: member(r, "state"), At: member(r, "at")})
 	default:
 		st.state = kind
@@ -529,6 +536,18 @@ func (j *Journal) Steps(jobID string) []StepRecord {
 		return nil
 	}
 	return append([]StepRecord(nil), st.steps...)
+}
+
+// Began reports whether a job of the operation began to change the host.
+func (j *Journal) Began(operationID string) bool {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	for _, st := range j.jobs {
+		if st.began && operationID != "" && st.operationID == operationID {
+			return true
+		}
+	}
+	return false
 }
 
 // ArgsHash returns the argsHash the job was accepted with ("" if the journal

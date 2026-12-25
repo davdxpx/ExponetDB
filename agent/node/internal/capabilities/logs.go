@@ -259,7 +259,7 @@ func (p logInspect) Run(ctx context.Context, job *verify.Job, run *agent.Run) (c
 	var lines []logLine
 	switch text(job.Args, "source") {
 	case "postgresql":
-		_, c, err := p.env.session(ctx, job.Args, "")
+		_, c, err := p.env.session(ctx, run, job.Args, "")
 		if err != nil {
 			return nil, err
 		}
@@ -272,7 +272,7 @@ func (p logInspect) Run(ctx context.Context, job *verify.Job, run *agent.Run) (c
 			pg_catalog.pg_read_binary_file($1, greatest(st.size - $2::bigint, 0), $2::bigint) END AS content,
 			coalesce(st.size > $2::bigint, false) AS partial,
 			pg_catalog.version() AS version,
-			pg_catalog.current_setting('log_line_prefix') AS prefix,
+			pg_catalog.current_setting('log_line_prefix'::pg_catalog.text) AS prefix,
 			(SELECT pg_catalog.string_agg(name, ',') FROM pg_catalog.pg_settings) AS names
 			FROM pg_catalog.pg_stat_file($1, true) st`, "/var/log/postgresql/postgresql-"+major+"-"+cluster+".log", maxLogBytes)
 		if err != nil {

@@ -91,7 +91,7 @@ it.
 runners (unchanged), plus:
 
 - **`ci-ok`**, the single check a ruleset requires. It always runs
-  (`if: always()`), depends on every other job and is green only when each
+  (`if: always()`), depends on every other job except the fault drills and is green only when each
   succeeded, or when a heavy job was skipped for a documentation-only pull
   request. A failed, cancelled or otherwise skipped job makes it red, so a
   skipped job can never pass as green.
@@ -102,7 +102,7 @@ runners (unchanged), plus:
   (PostgreSQL, browser, image, MCP lab, Go, node host, backup lab, host
   scenarios) are skipped. The TypeScript and unit test jobs always run: the
   unit tests read the documentation (gate records, metrics, limits, third-party register). A
-  push to `main` always runs everything, and an unreadable diff counts as
+  push to `main` always runs everything but the fault drills, and an unreadable diff counts as
   code. The node agent's update lab (`update-lab`) is skipped too when nothing
   under `agent/node`, `ci.yml` or `changes.ts` changed; `ci-ok` accepts that
   skip only then.
@@ -113,9 +113,11 @@ runners (unchanged), plus:
   the longest part, not for the sum: the unit tests (`unit`: the Web App in
   two shards, every other package), the integration tests (`postgres`: the
   server, the migration engine in two shards, every other package; each part
-  with its own PostgreSQL servers), the lab suites (`image`, `mcp-lab`) and
+  with its own PostgreSQL servers), the node agent on real PostgreSQL servers
+  (`node-pg`: the cluster checks with the lab's major version changes, the rest of the
+  switchover lab), the lab suites (`image`, `mcp-lab`) and
   the host scenarios (groups of about the same length; a failed scenario does
-  not stop the next of its group). The last part of a split is written as an
+  not stop the next of its group). One part of a split is written as an
   exclusion, so a new package runs without a change to `ci.yml`, and
   `tooling/test/workflows.test.ts` fails when a part, a lab file or a host
   scenario is left out. Locally `bun run test` and
@@ -125,6 +127,18 @@ runners (unchanged), plus:
   alone took 11 to 13 minutes, but the median over the day was 19, because
   jobs waited for a runner, up to 27 minutes. A short suite therefore shares
   a runner with others, and only what decides the end of a run is split.
+- **Order.** GitHub starts waiting jobs roughly in the order of `ci.yml`, so the
+  longest stand first there: a long job that starts last is what a pull request
+  waits for.
+- **Fault drills** (`drills`, [`fault-drills.md`](../14-roadmap/fault-drills.md)).
+  A pull request that changes a drill, the node agent or another of the
+  `DRILL_PATHS` in `tooling/ci/changes.ts` also runs the drills of the night, all
+  of them. They take more than an hour and start only when every required job has
+  ended, red or green. **[OBSERVED]** On the morning of 2026-12-24 they started
+  with the required checks and used about a third of the runner minutes. They are not part of `ci-ok`. Such a pull
+  request is done when the whole run of `ci` is, not when `ci-ok` is green. A push
+  ends a run with its drills and starts a new one. GitHub starts the failed jobs of
+  a run again only when all of it has ended, so also after the drills.
 - **Downloads**: installs in `ci.yml`, and steps of every workflow that
   install Ubuntu packages, go through `tooling/ci/download.sh`: a short time
   limit, and one more try after a try ran out of time (a slow mirror); a command

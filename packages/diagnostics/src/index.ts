@@ -34,6 +34,7 @@ export {
   runAdvisors,
   skipReasonOf,
 } from './advisors/run.ts'
+export { ArchivingMemory } from './archiving-memory.ts'
 export {
   listTargetRoles,
   listTargetSettings,
@@ -55,6 +56,7 @@ export {
   type SessionBinding,
   type SessionFacts,
   sessionBindings,
+  signalDeadline,
   signalSession,
   TERMINATE_CONDITIONS,
   TERMINATE_KIND,
