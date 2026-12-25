@@ -241,7 +241,7 @@ server itself, through the local socket.
 
 Now enroll it. The token is a secret that works once, for 30 minutes (two
 confirmations: one to create it, one to reveal it). The first command prints
-instructions for a server of your own; here the rest of the block follows them:
+what to do on a server of your own; here the rest of the block does it by hand:
 
 ```sh
 exponetdb node enrollment create "$SERVER" --token-file node.token

@@ -168,6 +168,9 @@ exit codes are in [`README.md`](./README.md).
 | [`session list`](#session-list) | remote | read | Sessions of a target with redacted statements (the pid and start times the session actions take). |
 | [`session cancel`](#session-cancel) | remote | mutation | Cancel a session’s running query (inline, low): only while the same backend runs the same query. |
 | [`session terminate`](#session-terminate) | remote | plan | Plan terminating a session, bound to its pid and backend start; the condition is re-checked when it is terminated. |
+| [`schema access`](#schema-access) | remote | read | Who may do what in a target’s database: every role, the ones that stand out first. |
+| [`schema access role`](#schema-access-role) | remote | read | What one role may do in a target’s database, by which way, and which rows. |
+| [`schema access table`](#schema-access-table) | remote | read | Who may do what with one table or view, and the other ways to the same rows. |
 | [`backup overview`](#backup-overview) | remote | read | Backup protection of every cluster you may read: state, measured RPO, last physical backup checked and drills. |
 | [`backup list`](#backup-list) | remote | read | A cluster’s backups from the catalog mirror, with its protection, repositories and WAL coverage. |
 | [`backup repositories`](#backup-repositories) | remote | read | The backup repositories of a cluster: ownership, lock capability, engine advisory and reconciliation. |
@@ -1793,7 +1796,7 @@ Runs: against the server; effect: plan; action: `node.decommission.plan`; scopes
 
 Enroll a node for a server: plan, apply, reveal the token once into a new private file.
 
-Plans node.enroll for the server, applies it (a fresh confirmation in the browser through a step-up), waits until the token exists, reveals it once and writes it to --token-file (a new 0600 file; nothing is overwritten). The token is never printed. Then follow the instructions on the host.
+Plans node.enroll for the server, applies it (a fresh confirmation in the browser through a step-up), waits until the token exists, reveals it once and writes it to --token-file (a new 0600 file; nothing is overwritten). The token is never printed. Then it shows the line to paste on the new server; the setup there asks for the token.
 
 ```text
 exponetdb node enrollment create <server> [flags]
@@ -3069,6 +3072,50 @@ Runs: against the server; effect: plan; action: `connections.terminate.plan`; sc
 | `--wait` | With --apply: wait until applied and verified (the default). Without --apply nothing is applied. |
 | `--no-wait` | With --apply: return once the server accepted the operation. |
 | `--timeout-wait <duration>` | With --apply: how long to wait for the outcome (default 15m). (default 900000) |
+
+### schema access
+
+Who may do what in a target’s database: every role, the ones that stand out first.
+
+```text
+exponetdb schema access <target>
+```
+
+Runs: against the server; effect: read; action: `database_access.get`; scopes: `diagnostics.read`, `schema.read`; output: `DatabaseAccess`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `target` (required) | A target id or path. |
+
+### schema access role
+
+What one role may do in a target’s database, by which way, and which rows.
+
+```text
+exponetdb schema access role <target> <role>
+```
+
+Runs: against the server; effect: read; action: `database_access.get`; scopes: `diagnostics.read`, `schema.read`; output: `RoleAccess`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `target` (required) | A target id or path. |
+| `role` (required) | A role of the database. |
+
+### schema access table
+
+Who may do what with one table or view, and the other ways to the same rows.
+
+```text
+exponetdb schema access table <target> <name>
+```
+
+Runs: against the server; effect: read; action: `database_access.get`; scopes: `diagnostics.read`, `schema.read`; output: `RelationAccess`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `target` (required) | A target id or path. |
+| `name` (required) | Qualified name, e.g. public.leads. |
 
 ## Backups and restores
 

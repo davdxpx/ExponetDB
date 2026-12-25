@@ -284,6 +284,42 @@ describe('performance: tables and indexes', () => {
     expect(await screen.findByText('Since an unknown time')).toBeInTheDocument()
   })
 
+  it('leads from a table and from the table of an index to the data page, by name', async () => {
+    const user = userEvent.setup()
+    const w = world()
+    w.permissions = ['data.read']
+    mountWave9(PATH, w)
+    await openTables(user)
+    const links = await screen.findAllByRole('link', { name: 'public.orders' })
+    expect(links.length).toBeGreaterThan(1)
+    // The answer does not say table or materialized view: the list is narrowed, no object is claimed.
+    for (const link of links) {
+      expect(link).toHaveAttribute('href', '/t/shop/platform/staging/data?q=orders&schema=public')
+      // The name itself is underlined: a line on the link around it would not show.
+      expect(link.querySelector('[data-untrusted="name"]')).toHaveClass('underline')
+    }
+  })
+
+  it.each([true, false])('shows a long name whole (linked: %s)', async (linked) => {
+    const user = userEvent.setup()
+    const w = world()
+    w.permissions = linked ? ['data.read'] : []
+    const stats = tableStats()
+    const schema = 's'.repeat(63)
+    const name = 't'.repeat(63)
+    w.tableStats = {
+      ...stats,
+      tables: stats.tables.slice(0, 1).map((row) => ({ ...row, schema, name })),
+      indexes: [],
+    }
+    mountWave9(PATH, w)
+    await openTables(user)
+    expect(await screen.findByText(`${schema}.${name}`)).toBeInTheDocument()
+    expect(screen.queryAllByRole('link', { name: `${schema}.${name}` })).toHaveLength(
+      linked ? 1 : 0,
+    )
+  })
+
   it('filters by schema through the server', async () => {
     const user = userEvent.setup()
     const w = world()

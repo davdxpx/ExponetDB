@@ -124,6 +124,11 @@ export const SHORTCUT_DEFINITIONS = {
     label: 'Go to overview',
     group: 'In this database',
   },
+  'db.data': {
+    binding: { type: 'sequence', keys: ['d', 't'] },
+    label: 'Go to data',
+    group: 'In this database',
+  },
   'db.schema': {
     binding: { type: 'sequence', keys: ['d', 's'] },
     label: 'Go to schema',

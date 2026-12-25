@@ -60,6 +60,14 @@ const GIVE_UP_NOT_DONE: Readonly<Record<string, string>> = {
     'Another session held a lock, and nothing was changed: the migration still counts as stopped part-way. Plan giving it up again at a quieter time, or with cleanup: false to leave the INVALID index.',
 }
 
+/** A change of the configuration files of which nothing proves that PostgreSQL loaded it. */
+const NOT_LOADED: Readonly<Record<string, string>> = {
+  'postgres.config.apply':
+    'The configuration file has the new settings, but nothing proves that PostgreSQL loaded them: they may not be in effect. ',
+  'postgres.hba.apply':
+    'The configuration file has the new access rules, but nothing proves that PostgreSQL loaded them: they may not be in effect, and the earlier rules may still decide who gets in. ',
+}
+
 /**
  * The next step after `VERIFICATION_FAILED` or `VERIFICATION_ERROR`, or
  * undefined where the catalog's own text fits: a migration, or another code.
@@ -69,6 +77,7 @@ export function verificationAdvice(
   kind: string,
   errorCode: string | null,
   state: string,
+  reason?: string,
 ): string | undefined {
   if (kind === GIVE_UP_KIND && errorCode !== null && Object.hasOwn(GIVE_UP_NOT_DONE, errorCode))
     return GIVE_UP_NOT_DONE[errorCode]
@@ -85,6 +94,12 @@ export function verificationAdvice(
       'It ran, but the check afterwards did not confirm the result. Nothing is rolled back and nothing runs again by itself. Look at what the operation changed, correct the cause, then plan it again.'
     )
   if (errorCode !== 'VERIFICATION_ERROR') return undefined
+  if (reason === 'reload_not_proven' && Object.hasOwn(NOT_LOADED, kind))
+    return `${NOT_LOADED[kind]}${
+      state === 'needs_attention'
+        ? 'Other changes of this cluster wait until a person ends this operation (force-release, outcome applied). Then plan'
+        : 'Plan'
+    } a reload of PostgreSQL and look whether the change is in effect, or plan the same change again.`
   return state === 'needs_attention'
     ? (NOT_CHECKED[kind] ??
         'It ran, but the check afterwards could not finish, so the result is not confirmed. Nothing runs again by itself: a person looks at what the operation changed and decides how it ends (Web App or CLI).')

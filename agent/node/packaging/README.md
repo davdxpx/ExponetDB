@@ -48,7 +48,11 @@ nothing else. No Docker, Node.js or Bun on a database host.
   enrollment that outlives the setup, several clusters, and a process killed at
   each of 16 steps and run again. The gateway is a stand-in, a killed process is
   not a power cut. Not in it: a standby, an unsynchronized clock, a gateway out
-  of reach, a signed package.
+  of reach, a signed package. Two scenarios paste the line ExponetDB shows
+  (`one-line.txt`, held to `packages/nodes` by that package's test) as a person
+  with `sudo`: from the download over a process that dies in the middle to the
+  running agent, and with a changed, a missing and a foreign download. GitHub is
+  a stand-in there.
   The same lab proves `remove` (§2.3): after a setup and its removal the host is
   file by file as before, also when the removal was killed at one of 15 steps, and
   a new setup works. `LAB_PG` names another version of PostgreSQL for `LAB_IMAGE`.
