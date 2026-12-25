@@ -155,6 +155,14 @@ succeeds and `SELECT $1::int` times out, so the health model sees
 through the fault proxy on PostgreSQL 16, 17 and 18
 (`packages/postgres/test/probes.int.test.ts`).
 
+**[OBSERVED]** Ending a session's connection never waits longer than 2 s for the
+other side to close it: after a refused connection, after a guard or a pinned
+setting that failed, and when a session is closed. PostgreSQL closes after a
+refusal; a pooler, a proxy or a broken path may not. After that the socket is
+destroyed on ExponetDB's side, and the caller gets the reason the open failed
+for. The failed opens are tested against a server that never closes
+(`packages/postgres/test/unclosed.int.test.ts`).
+
 ## 4. Introspection
 
 **[DECIDED]**
