@@ -276,8 +276,12 @@ export async function executeDataRead(
   signal?.addEventListener('abort', onAbort, { once: true })
   const started = Date.now()
   let deadline: ReturnType<typeof setTimeout> | undefined
+  // Set before the session closes: closing it also fails the running statement, and that failure
+  // may arrive first. It is then a consequence of the deadline, not the outcome of the read.
+  let expired = false
   const abandoned = new Promise<DataReadOutcome>((resolve) => {
     deadline = setTimeout(() => {
+      expired = true
       // TARGET_UNAVAILABLE carries no catalog details: the cause travels as the reason.
       void session
         .close()
@@ -417,6 +421,7 @@ export async function executeDataRead(
     running.catch(() => undefined)
     return await Promise.race([running, abandoned])
   } catch (error) {
+    if (expired) return await abandoned
     if (request.restricted && error instanceof TargetError && error.sqlstate === '42501') {
       return refused(
         'DATA_READ_NOT_PERMITTED',
