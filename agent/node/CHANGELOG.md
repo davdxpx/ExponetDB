@@ -3,6 +3,29 @@
 Written by the release train (exponetdb-docs/12-operations/versioning.md); newest first.
 Every entry is the title of a merged pull request.
 
+## 0.10.0 (2026-12-24)
+
+### Features
+
+- **registry:** check a role's first password within seconds ([#239](https://github.com/davdxpx/ExponetDB/pull/239))
+- **node:** heartbeats say how full the agent's job journal is ([#234](https://github.com/davdxpx/ExponetDB/pull/234))
+- **node:** the Control Plane image carries the signed agent release ([#233](https://github.com/davdxpx/ExponetDB/pull/233))
+- **node:** update a node agent by a plan that a person approves ([#232](https://github.com/davdxpx/ExponetDB/pull/232))
+- **node:** download, check and confirm an agent update by signed jobs ([#227](https://github.com/davdxpx/ExponetDB/pull/227))
+- **node:** report the state of every PostgreSQL instance with each heartbeat ([#213](https://github.com/davdxpx/ExponetDB/pull/213))
+- **node:** take the agent off a server with one command ([#217](https://github.com/davdxpx/ExponetDB/pull/217))
+- **node:** set up a new database server with one command ([#210](https://github.com/davdxpx/ExponetDB/pull/210))
+- **node:** switch to another agent version and return by itself ([#193](https://github.com/davdxpx/ExponetDB/pull/193))
+
+### Fixes
+
+- **node:** say why a hold ended when its time runs out in a query ([#247](https://github.com/davdxpx/ExponetDB/pull/247))
+- **node-agent:** go on when a mount hangs ([#226](https://github.com/davdxpx/ExponetDB/pull/226))
+- **node-agent:** keep the connection sound when a clock jumps ([#203](https://github.com/davdxpx/ExponetDB/pull/203))
+- **node-agent:** open and compact a full journal in little memory ([#201](https://github.com/davdxpx/ExponetDB/pull/201))
+- **node-agent:** accept jobs again after a full disk without a restart ([#200](https://github.com/davdxpx/ExponetDB/pull/200))
+- **nodes:** run no event trigger of a database for an extension change ([#194](https://github.com/davdxpx/ExponetDB/pull/194))
+
 ## 0.9.0 (2026-12-23)
 
 ### Features

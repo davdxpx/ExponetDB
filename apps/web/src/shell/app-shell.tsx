@@ -62,7 +62,7 @@ import {
   useThemePreference,
 } from '../lib/preferences/theme.ts'
 import { useMe } from '../lib/session/guard.tsx'
-import { heldPermissions } from '../lib/session/holds-at.ts'
+import { offeredPermissions } from '../lib/session/holds-at.ts'
 import { forgetSqlTabs } from '../lib/storage/sql-tabs.ts'
 import { AppHeader } from './app-header.tsx'
 import { ShellBreadcrumbs } from './breadcrumbs.tsx'
@@ -124,7 +124,7 @@ function ShellFrame({ children }: { readonly children: ReactNode }): ReactNode {
   const target = level === 'target' ? targetOfPathname(pathname) : undefined
   const section = level === 'fleet' ? sectionOf(pathname) : undefined
   const me = useMe()
-  const held = useMemo(() => heldPermissions(me), [me])
+  const held = useMemo(() => offeredPermissions(me), [me])
   const menu = section === undefined ? [] : sectionMenu(section.id, held)
   const identityId = me.identity.id
   const pageScroller = useRef<HTMLElement>(null)

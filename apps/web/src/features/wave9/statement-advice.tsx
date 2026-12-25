@@ -8,12 +8,14 @@ import { t } from '../../lib/i18n/i18n.ts'
 import { toReadable } from '../../lib/query/readable.ts'
 import { LiveReadView, Observation } from '../connections/live-read.tsx'
 import { sqlHref } from '../schema/links.ts'
+import { rowsHref } from '../schema/search.ts'
+import { TableLink } from '../schema/table-link.tsx'
 import { nounPhrase } from '../target/phrases.ts'
 import { useTargetScope } from '../target/scope.tsx'
 import { CopyButton } from '../targets/copy.tsx'
 import { STATS_POLL_MS, statementAdviceQuery } from './keys.ts'
 import { evidenceText } from './model.ts'
-import { draftText, type Proposal, type StatementAdvice } from './statement-model.ts'
+import { draftText, type Proposal, type StatementAdvice, tableOfAdvice } from './statement-model.ts'
 
 const TITLES: Readonly<Record<Proposal['rule'], MessageKey>> = {
   missing_index: 'wave9.advice.rule.missing_index',
@@ -59,6 +61,11 @@ export function StatementAdviceSection(props: {
 }
 
 function AdviceView({ advice }: { readonly advice: StatementAdvice }): ReactNode {
+  const target = useTargetScope().target
+  const hrefOf = (note: StatementAdvice['notes'][number]): string | undefined => {
+    const table = tableOfAdvice(note)
+    return table === undefined ? undefined : rowsHref(target, table)
+  }
   return (
     <div className="flex flex-col gap-4">
       {advice.proposals.length === 0 ? (
@@ -78,7 +85,7 @@ function AdviceView({ advice }: { readonly advice: StatementAdvice }): ReactNode
             <li key={`${note.code}-${note.object ?? ''}`} data-note={note.code}>
               {note.object === null ? null : (
                 <>
-                  <UntrustedName name={note.object} mono />{' '}
+                  <TableLink name={note.object} href={hrefOf(note)} />{' '}
                 </>
               )}
               <UntrustedText text={note.message} maxLines={4} maxCodePoints={1024} />
@@ -94,6 +101,7 @@ function AdviceView({ advice }: { readonly advice: StatementAdvice }): ReactNode
 function ProposalCard({ proposal }: { readonly proposal: Proposal }): ReactNode {
   const target = useTargetScope().target
   const Link = useLinkComponent()
+  const table = tableOfAdvice(proposal)
   const draft = proposal.sql === null ? undefined : sqlHref(target, draftText(proposal), 'draft')
   return (
     <article
@@ -107,7 +115,10 @@ function ProposalCard({ proposal }: { readonly proposal: Proposal }): ReactNode 
         </Badge>
         {proposal.object === null ? null : (
           <span className="text-xs text-foreground-light">
-            <UntrustedName name={proposal.object} mono />
+            <TableLink
+              name={proposal.object}
+              href={table === undefined ? undefined : rowsHref(target, table)}
+            />
           </span>
         )}
       </div>

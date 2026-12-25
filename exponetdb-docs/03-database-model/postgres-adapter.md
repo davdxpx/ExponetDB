@@ -155,6 +155,14 @@ succeeds and `SELECT $1::int` times out, so the health model sees
 through the fault proxy on PostgreSQL 16, 17 and 18
 (`packages/postgres/test/probes.int.test.ts`).
 
+**[OBSERVED]** Ending a session's connection never waits longer than 2 s for the
+other side to close it: after a refused connection, after a guard or a pinned
+setting that failed, and when a session is closed. PostgreSQL closes after a
+refusal; a pooler, a proxy or a broken path may not. After that the socket is
+destroyed on ExponetDB's side, and the caller gets the reason the open failed
+for. The failed opens are tested against a server that never closes
+(`packages/postgres/test/unclosed.int.test.ts`).
+
 ## 4. Introspection
 
 **[DECIDED]**
@@ -302,7 +310,7 @@ a guard changed by a function noticed, forged statements refused).
 | `pg_trgm` | REOSA search indexes | trusted extension |
 | `pg_stat_statements` | performance views | requires `shared_preload_libraries` → configuration change + **restart**; enabling it on `db-01` is a planned node operation. **[OBSERVED]** REOSA's migrations never create it, but the hosted provider has it enabled: REOSA's performance measurements read it on `reosa-production`, cumulative since 2026-07-02 (`REOSA/reosa-docs/09-operations/build-performance.md`). A move to `db-01` must enable it there to keep that visibility. |
 | `amcheck` | restore drills (index/heap checks) | installed in drill clusters only |
-| `dblink`, `postgres_fdw` | a security concern for read paths (a separate read-write session or a remote call) | presence checked; reader and verifier must not have `EXECUTE` |
+| `dblink`, `postgres_fdw` | a security concern for read paths (a separate read-write session or a remote call) | a data read may not call them (function allowlist); a verification run is refused while the verifier may execute one |
 
 ## 9. Testing support
 

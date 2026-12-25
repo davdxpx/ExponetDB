@@ -1,5 +1,10 @@
 import { isJsonObject } from '@exponetdb/kernel'
-import type { ExecutionContext, ExecutionOutcome, PlanRecord } from '@exponetdb/operations'
+import {
+  type ExecutionContext,
+  type ExecutionOutcome,
+  leaseHeld,
+  type PlanRecord,
+} from '@exponetdb/operations'
 import {
   isEmptyLedger,
   ledgerShape,
@@ -200,7 +205,7 @@ export class TargetRegisterKind extends RegistryKind {
             detail: { reason: 'target_state' },
           }
     }
-    const outcome = await this.effect(async (tx) => {
+    const outcome = await this.effect(ctx, async (tx) => {
       // The database row stays locked until commit: a retirement in flight waits, or this waits
       // for it and the placement guard (EXG11) then sees the database retired. The foreign key
       // alone takes a lock a retirement does not conflict with.
@@ -370,32 +375,36 @@ export class TargetRegisterKind extends RegistryKind {
       })
       return 'applied'
     }
-    // Step 4: the audit event; the target stays registered (it is never activated).
-    const audited = await this.effect(async (tx) => {
-      await this.audit(
-        tx,
-        ctx,
-        {
-          mode: 'observed',
-          databaseId: c.text('databaseId'),
-          placementId: c.text('placementId'),
-          generation: c.int('generation'),
-          stamp: 'none',
-          snapshotId: snapshot.snapshotId,
-          fingerprint: snapshot.fingerprint,
-          snapshotComplete: snapshot.complete,
-          baseline: snapshot.baseline,
-        },
-        {
-          targetId: c.text('targetId'),
-          targetPath: c.text('path'),
-          tier: c.oneOf(['prod', 'nonprod'] as const, 'tier'),
-          clusterId: c.text('clusterId'),
-        },
+    // Step 4: the audit event; the target stays registered (it is never activated). Not fenced:
+    // it states what this worker did above, and a successor does not write it.
+    try {
+      await this.deps.store.transaction(`registry.kind.${this.kind}.observed`, (tx) =>
+        this.audit(
+          tx,
+          ctx,
+          {
+            mode: 'observed',
+            databaseId: c.text('databaseId'),
+            placementId: c.text('placementId'),
+            generation: c.int('generation'),
+            stamp: 'none',
+            snapshotId: snapshot.snapshotId,
+            fingerprint: snapshot.fingerprint,
+            snapshotComplete: snapshot.complete,
+            baseline: snapshot.baseline,
+          },
+          {
+            targetId: c.text('targetId'),
+            targetPath: c.text('path'),
+            tier: c.oneOf(['prod', 'nonprod'] as const, 'tier'),
+            clusterId: c.text('clusterId'),
+          },
+        ),
       )
-      return true
-    })
-    return audited === 'unknown' ? 'unknown' : 'applied'
+      return 'applied'
+    } catch {
+      return 'unknown'
+    }
   }
 
   async run(ctx: ExecutionContext, c: Body): Promise<ExecutionOutcome> {
@@ -456,9 +465,12 @@ export class TargetRegisterKind extends RegistryKind {
           // Step 2: the registered target and its placement in the Control Store.
           const result = await this.#record(ctx, c)
           if (result !== 'ok') return { refused: result } as const
-          // Step 3: stamp (the preflight runs again inside, under the same lock).
+          // Step 3: stamp (the preflight runs again inside, under the same lock), committed only
+          // while this worker still holds the operation's lease.
           writing = true
-          const done = await stampTarget(opened.session, stamp, c.text('systemIdentifier'))
+          const done = await stampTarget(opened.session, stamp, c.text('systemIdentifier'), () =>
+            leaseHeld(this.deps.store, ctx.operationId, ctx.leaseOwner),
+          )
           return { status: done.status } as const
         },
         (releaseError) =>
@@ -519,7 +531,7 @@ export class TargetRegisterKind extends RegistryKind {
     }
 
     // Step 6: activate.
-    const activated = await this.effect(async (tx) => {
+    const activated = await this.effect(ctx, async (tx) => {
       const { rowCount } = await tx.query(
         'registry.kind.target.activate',
         `UPDATE registry.targets SET state = 'active', state_changed_by_operation_id = $2

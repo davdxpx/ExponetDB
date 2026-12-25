@@ -13,7 +13,8 @@ import { usePlanAction } from '../../lib/api/plan-action.ts'
 import { describeError, t } from '../../lib/i18n/i18n.ts'
 import { toReadable } from '../../lib/query/readable.ts'
 import { useMe } from '../../lib/session/guard.tsx'
-import { Field, holds, NativeSelect } from '../access/fields.tsx'
+import { holdsForAll } from '../../lib/session/holds-at.ts'
+import { Field, NativeSelect } from '../access/fields.tsx'
 import { ListView } from '../access/list-view.tsx'
 import { StatusLines, useStatusLine } from '../access/status.tsx'
 import { SettingsFrame } from '../settings/settings-frame.tsx'
@@ -47,7 +48,7 @@ export function InboxPage({ search }: { readonly search: InboxSearch }): ReactNo
       description={t('breakGlass.inbox.description')}
     >
       <Inbox filter={search.show === 'all' ? 'all' : 'unacknowledged'} />
-      {holds(me, 'policy.manage') ? (
+      {holdsForAll(me, 'policy.manage') ? (
         <Channels />
       ) : (
         <p className="m-0 text-sm text-foreground-light">{t('breakGlass.channels.ownerOnly')}</p>
@@ -151,7 +152,7 @@ function NotificationRow({
         {notificationText(n, me.identity.id, (iso) => formatUtc(iso) ?? iso)}{' '}
         <TimestampInfo timestamp={n.createdAt} className="text-xs text-foreground-lighter" />
       </span>
-      {grant !== undefined && holds(me, 'policy.manage') ? (
+      {grant !== undefined && holdsForAll(me, 'policy.manage') ? (
         <Link href={grant} className="underline underline-offset-2 focus-ring">
           {t('breakGlass.inbox.grant')}
         </Link>

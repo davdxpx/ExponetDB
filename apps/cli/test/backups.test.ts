@@ -566,7 +566,44 @@ describe('backup reads', () => {
     const policy = await cli(['backup', 'policy', 'show', CLS])
     expect(policy.code).toBe(0)
     expect(policy.stdout).toContain('No backup policy is set.')
+    expect(policy.stdout).toContain('ExponetDB never starts or deletes a backup by itself')
     expect(policy.stdout).toContain(`exponetdb backup policy set ${CLS} --file policy.yaml`)
+  })
+
+  it('says that nothing acts on the times and the retention of a policy', async () => {
+    on(
+      'GET',
+      `/clusters/${CLS}/backup-policy`,
+      ok('getBackupPolicy', {
+        clusterId: CLS,
+        policy: {
+          id: id('bpl', 1),
+          clusterId: CLS,
+          revision: 1,
+          state: 'active',
+          operationId: id('op', 1),
+          createdAt: T,
+          schedules: [{ kind: 'full', repositoryId: BKR, cron: '0 2 * * 0', enabled: true }],
+          retention: { fullCount: 4, differentialCount: null, logicalDays: null },
+          archiveTimeoutSeconds: 60,
+          objectives: { rpoSeconds: 300, rtoSeconds: 3600 },
+          drillCadenceDays: 30,
+          sizeFloorPercent: 50,
+        },
+        source: 'control_store',
+        observedAt: T,
+      }),
+    )
+    const shown = await cli(['backup', 'policy', 'show', CLS])
+    expect(shown.code, shown.stderr).toBe(0)
+    expect(shown.stdout).toContain('0 2 * * 0')
+    const words = (text: string) => text.replace(/\s+/g, ' ')
+    const note = 'ExponetDB never starts or deletes a backup by itself'
+    const which = 'The schedules, the retention and the archive timeout of a policy are notes'
+    expect(words(shown.stdout)).toContain(note)
+    expect(words(shown.stdout)).toContain(which)
+    const help = await cli(['backup', 'policy', 'set', '--help'])
+    expect(words(help.stdout)).toContain(note)
   })
 
   it('lists runs, drills (an offline drill as an attestation) and restores', async () => {

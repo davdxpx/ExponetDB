@@ -9,7 +9,7 @@ import {
   TargetError,
   type TargetSession,
 } from '@exponetdb/postgres'
-import { sensitiveReference } from '@exponetdb/postgres/parser'
+import { ambiguousName, sensitiveReference } from '@exponetdb/postgres/parser'
 import { redactPlan, summarizePlan } from './explain.ts'
 import {
   admissionRefusal,
@@ -32,9 +32,11 @@ import { jsonBytes, typedValue } from './values.ts'
  *    `SET LOCAL` limits (statement, lock, idle in transaction, and on
  *    PostgreSQL 17 and 18 `transaction_timeout`) and
  *    `application_name = 'exponetdb/query/<request id>'`;
- * 3. the statement with bind parameters through a cursor, `FETCH FORWARD
+ * 3. where a relation read has a masked column, a description of the statement
+ *    without running it, and `NULL` in place of the masked columns;
+ * 4. the statement with bind parameters through a cursor, `FETCH FORWARD
  *    <cap + 1>`, then `ROLLBACK`;
- * 4. typed values, the byte cap, masked columns, the relations with RLS.
+ * 5. typed values, the byte cap, the relations with RLS.
  *
  * It returns an outcome, never throws a server message: a runtime error is
  * its SQLSTATE only. It logs nothing; no value leaves it except in the
@@ -44,45 +46,83 @@ const MASKED = null
 const IDLE_IN_TRANSACTION_MS = 30_000
 const LOCK_TIMEOUT_MS = 1_000
 
-/** `schema.table.column` against a pattern of three parts, `*` matching a whole part or a run within it. */
-export function matchesColumn(
-  pattern: string,
-  schema: string,
-  table: string,
-  column: string,
-): boolean {
-  const parts = pattern.split('.')
-  const names = [schema, table, column]
-  return (
-    parts.length === 3 &&
-    parts.every((p, i) => {
-      const re = new RegExp(`^${p.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')}$`)
-      return re.test(names[i] ?? '')
-    })
-  )
+/** One part of a pattern `schema.table.column`; `*` matches the whole part or a run within it. */
+function partMatches(part: string, name: string): boolean {
+  const re = new RegExp(`^${part.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')}$`, 's')
+  return re.test(name)
 }
 
-/** Where each result column comes from (schema, table, column), for masking. */
+/** Whether a column of a relation is masked, by the relation's oid. */
+type Masks = (rel: number, column: string) => boolean
+
+/**
+ * The masks of some relations. A read of a table returns the rows of its partitions and
+ * inheritance children too, and such a row belongs to every parent of the relation that stores it,
+ * under the same column name. So a pattern counts for a read of `rel` when it names a relation
+ * `rel` returns rows of, or any relation above one of those.
+ */
+async function masksOf(
+  session: TargetSession,
+  relations: readonly number[],
+  patterns: readonly string[],
+): Promise<Masks> {
+  if (patterns.length === 0 || relations.length === 0) return () => false
+  const rows = await session.query(
+    sql`WITH RECURSIVE read(rel) AS (
+            SELECT DISTINCT r.rel FROM pg_catalog.unnest($1::oid[]) AS r(rel)
+          ), stored(rel, member) AS (
+            SELECT rel, rel FROM read
+            UNION
+            SELECT s.rel, i.inhrelid FROM stored s JOIN pg_catalog.pg_inherits i ON i.inhparent = s.member
+          ), line(rel, member) AS (
+            SELECT rel, member FROM stored
+            UNION
+            SELECT l.rel, i.inhparent FROM line l JOIN pg_catalog.pg_inherits i ON i.inhrelid = l.member
+          )
+        SELECT l.rel::int8 AS rel, n.nspname AS schema, c.relname AS "table"
+          FROM line l
+          JOIN pg_catalog.pg_class c ON c.oid = l.member
+          JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace`,
+    [`{${relations.join(',')}}`],
+  )
+  const split = patterns.map((p) => p.split('.')).filter((p) => p.length === 3)
+  const columns = new Map<number, Set<string>>()
+  for (const row of rows) {
+    const rel = Number(row.text('rel'))
+    for (const [schema = '', table = '', column = ''] of split) {
+      if (partMatches(schema, row.text('schema')) && partMatches(table, row.text('table'))) {
+        columns.set(rel, (columns.get(rel) ?? new Set()).add(column))
+      }
+    }
+  }
+  return (rel, column) => [...(columns.get(rel) ?? [])].some((part) => partMatches(part, column))
+}
+
+/** The result columns (`relation oid:attribute`) that come from a table column, and whether it is masked. */
 async function origins(
   session: TargetSession,
-  raw: RawRead,
-): Promise<Map<string, { schema: string; table: string; column: string }>> {
-  const refs = raw.fields
+  fields: RawRead['fields'],
+  patterns: readonly string[],
+): Promise<Map<string, { readonly masked: boolean }>> {
+  const refs = fields
     .filter((f) => f.tableOid !== 0 && f.columnNumber > 0)
     .map((f) => ({ rel: f.tableOid, att: f.columnNumber }))
-  if (refs.length === 0) return new Map()
+  if (patterns.length === 0 || refs.length === 0) return new Map()
   const rows = await session.query(
-    sql`SELECT r.rel::text || ':' || r.att::text AS key, n.nspname AS schema, c.relname AS "table", a.attname AS "column"
+    sql`SELECT r.rel::int8 AS rel, r.att::text AS att, a.attname AS "column"
           FROM pg_catalog.json_to_recordset($1::json) AS r(rel oid, att int2)
-          JOIN pg_catalog.pg_attribute a ON a.attrelid = r.rel AND a.attnum = r.att
-          JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
-          JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace`,
+          JOIN pg_catalog.pg_attribute a ON a.attrelid = r.rel AND a.attnum = r.att`,
     [JSON.stringify(refs)],
+  )
+  const masks = await masksOf(
+    session,
+    refs.map((r) => r.rel),
+    patterns,
   )
   return new Map(
     rows.map((r) => [
-      r.text('key'),
-      { schema: r.text('schema'), table: r.text('table'), column: r.text('column') },
+      `${r.text('rel')}:${r.text('att')}`,
+      { masked: masks(Number(r.text('rel')), r.text('column')) },
     ]),
   )
 }
@@ -95,20 +135,27 @@ async function sensitiveNames(
 ): Promise<Set<string>> {
   if (patterns.length === 0 || read.relations.length === 0) return new Set()
   const rows = await session.query(
-    sql`SELECT n.nspname AS schema, c.relname AS "table", a.attname AS "column"
+    sql`SELECT c.oid::int8 AS rel, a.attname AS "column"
           FROM pg_catalog.json_to_recordset($1::json) AS r(schema text, name text)
           JOIN pg_catalog.pg_namespace n ON n.nspname = r.schema
           JOIN pg_catalog.pg_class c ON c.relnamespace = n.oid AND c.relname = r.name
           JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped`,
     [JSON.stringify(read.relations.map((r) => ({ schema: r.schema ?? 'public', name: r.name })))],
   )
-  return new Set(
-    rows
-      .filter((r) =>
-        patterns.some((p) => matchesColumn(p, r.text('schema'), r.text('table'), r.text('column'))),
-      )
-      .map((r) => r.text('column')),
+  const masks = await masksOf(
+    session,
+    rows.map((r) => Number(r.text('rel'))),
+    patterns,
   )
+  return new Set(
+    rows.filter((r) => masks(Number(r.text('rel')), r.text('column'))).map((r) => r.text('column')),
+  )
+}
+
+/** Whether the database compares names as the parser reads them (UTF-8). */
+async function isUtf8(session: TargetSession): Promise<boolean> {
+  const rows = await session.query(sql`SELECT pg_catalog.getdatabaseencoding() = 'UTF8' AS utf8`)
+  return rows[0]?.bool('utf8') === true
 }
 
 async function rlsRelations(session: TargetSession, read: AdmittedRead): Promise<string[]> {
@@ -127,9 +174,9 @@ async function rlsRelations(session: TargetSession, read: AdmittedRead): Promise
 
 async function typeNames(
   session: TargetSession,
-  raw: RawRead,
+  fields: RawRead['fields'],
 ): Promise<Map<number, { readonly name: string; readonly typname: string }>> {
-  const oids = [...new Set(raw.fields.map((f) => f.typeOid))]
+  const oids = [...new Set(fields.map((f) => f.typeOid))]
   if (oids.length === 0) return new Map()
   const rows = await session.query(
     sql`SELECT t.oid::int8 AS oid, pg_catalog.format_type(t.oid, NULL) AS name, t.typname
@@ -229,8 +276,12 @@ export async function executeDataRead(
   signal?.addEventListener('abort', onAbort, { once: true })
   const started = Date.now()
   let deadline: ReturnType<typeof setTimeout> | undefined
+  // Set before the session closes: closing it also fails the running statement, and that failure
+  // may arrive first. It is then a consequence of the deadline, not the outcome of the read.
+  let expired = false
   const abandoned = new Promise<DataReadOutcome>((resolve) => {
     deadline = setTimeout(() => {
+      expired = true
       // TARGET_UNAVAILABLE carries no catalog details: the cause travels as the reason.
       void session
         .close()
@@ -254,7 +305,11 @@ export async function executeDataRead(
         // A masked column may only be output (and masked there): any other use is refused
         // before the statement runs, so neither rows, their order nor an error answer for it.
         const masked = await sensitiveNames(session, read, request.sensitiveColumns)
-        const reference = sensitiveReference(session.facts.major, text, masked)
+        const reference =
+          sensitiveReference(session.facts.major, text, masked) ??
+          (request.sensitiveColumns.length > 0 && !(await isUtf8(session))
+            ? ambiguousName(session.facts.major, text)
+            : undefined)
         if (reference !== undefined) {
           return refused(
             'QUERY_CONSTRUCT_UNSUPPORTED',
@@ -272,11 +327,24 @@ export async function executeDataRead(
             'agent_role_unfit',
           )
         }
+        const hides = async (fields: RawRead['fields']): Promise<boolean[]> => {
+          const from = await origins(session, fields, request.sensitiveColumns)
+          return fields.map(
+            (f) => from.get(`${f.tableOid}:${f.columnNumber}`)?.masked ?? masked.size > 0,
+          )
+        }
+        // The masked columns are known before the statement runs: their values stay on the server.
+        const described =
+          masked.size > 0 && request.kind === 'query'
+            ? await session.describeAdmittedRead(read, request.params)
+            : undefined
+        const hidden = described === undefined ? [] : await hides(described)
         const raw = await session.runAdmittedRead(
           read,
           request.params,
           request.kind === 'explain' ? 1 : request.maxRows,
           request.maxBytes,
+          hidden,
         )
         if (raw.overflow === true) {
           // One value or row was larger than the receive bound: nothing of it is kept.
@@ -298,29 +366,19 @@ export async function executeDataRead(
             durationMs: Date.now() - started,
           } satisfies DataReadOutcome
         }
-        const names = await typeNames(session, raw)
-        const from = await origins(session, raw)
-        const patterns = request.sensitiveColumns
-        const expressionsMasked = masked.size > 0
-        const columns: QueryColumn[] = raw.fields.map((f) => {
-          const origin = from.get(`${f.tableOid}:${f.columnNumber}`)
-          const masked =
-            patterns.length > 0 &&
-            (origin === undefined
-              ? expressionsMasked
-              : patterns.some((p) => matchesColumn(p, origin.schema, origin.table, origin.column)))
-          return {
-            name: f.name.slice(0, 63),
-            type: names.get(f.typeOid)?.name ?? 'unknown',
-            masked,
-          }
-        })
+        const fields = described ?? raw.fields
+        const names = await typeNames(session, fields)
+        const columns: QueryColumn[] = fields.map((f, i) => ({
+          name: f.name.slice(0, 63),
+          type: names.get(f.typeOid)?.name ?? 'unknown',
+          masked: hidden[i] === true,
+        }))
         const rows: JsonValue[][] = []
         let bytes = 2
         let byBytes = false
         for (const row of raw.rows) {
           const typed = row.map((v, i) => {
-            const field = raw.fields[i]
+            const field = fields[i]
             const column = columns[i]
             if (field === undefined || column === undefined) return null
             return column.masked
@@ -363,6 +421,7 @@ export async function executeDataRead(
     running.catch(() => undefined)
     return await Promise.race([running, abandoned])
   } catch (error) {
+    if (expired) return await abandoned
     if (request.restricted && error instanceof TargetError && error.sqlstate === '42501') {
       return refused(
         'DATA_READ_NOT_PERMITTED',

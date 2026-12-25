@@ -268,7 +268,8 @@ as PID 1 and run in the CI job `node-host-scenarios` only (its scenario `capabil
 **[DECIDED]** (Wave 6, Part A §8 and §9.) The same flows also run as
 **independent host scenarios** in `apps/server/test/host/` (enrollment,
 config, hba, roles and TLS, job keys, crash points of the agent and of the
-helper, partition, journal, identity, production, secrets, update). The
+helper, partition, journal, identity, production, secrets, update, agent in
+place). The
 end-to-end test above does not repeat them; at its end it kills the agent
 once after a configuration change and once around a restart. Each builds its
 own world
@@ -279,8 +280,11 @@ never reach another. The script removes the cluster's configuration and data
 directories after `pg_dropcluster`, which keeps files it did not create (a
 managed fragment, TLS files, `*.exponetdb-previous` copies); a recreated
 cluster that still holds such a file is refused as `fixture_stale`.
-The scenario `update` (ADR-0042) installs the agent at the places of a real
-host and needs systemd as PID 1; it refuses a machine that has an agent.
+The scenarios `update` (ADR-0042), `agent-in-place` and `backup-storage` install
+the agent at the places of a real host and need systemd as PID 1; they refuse a
+machine that has an agent. `agent-in-place` builds the newest released agent from
+its tag (`git fetch --tags`); `backup-storage` needs pgBackRest and brings its own
+object storage.
 
 ```sh
 cd apps/server && sudo -E env "PATH=$PATH" EXDB_NODE_E2E_AGENT_USER=exdbagent \

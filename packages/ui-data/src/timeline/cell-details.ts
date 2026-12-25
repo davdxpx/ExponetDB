@@ -6,6 +6,7 @@ import type { ResolvedCell } from './model.ts'
 /** A state whose "when" is worth saying: the others (not applied, pending, unknown) have no time. */
 const STATES_WITH_TIME: ReadonlySet<string> = new Set([
   'applied',
+  'covered',
   'verified',
   'failed',
   'drifted',

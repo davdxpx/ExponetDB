@@ -161,6 +161,13 @@ describe('the access review', () => {
       },
       requirements: [
         expect.objectContaining({
+          ruleId: 'access.approval-above',
+          appliesTo: ['access.role_binding.create'],
+          approvals: 1,
+          source: 'default',
+          targetOverrides: 0,
+        }),
+        expect.objectContaining({
           ruleId: 'access.erase-approval',
           appliesTo: ['access.identity.erase'],
           approvals: 1,
