@@ -71,7 +71,7 @@ natively (Studio's shell is not on the ADR-0030 allowlist):
 |---|---|---|
 | **Overview** | `/` | the answer to "is everything all right?" in one sentence, with the five areas it rests on (§2.5 "Overview"); what stopped or is critical, only while there is such a thing; the databases, the one in need first; the latest changes; Control Plane health; while no target is connected, the four steps to the first one for a person with installation-wide `registry.manage`, for anyone else whom to ask |
 | **Projects** | `/projects`, `/p/<product>/<project>`, `/p/<product>/<project>/execution-roles` | the portfolio of projects and each project's home ([ADR-0035](../01-architecture/adr/0035-studio-information-architecture.md)); a project's execution roles ([ADR-0034](../01-architecture/adr/0034-execution-roles-for-adopted-schemas.md)); administration of projects stays at `/settings/projects` |
-| **Databases** | `/targets` | all targets, filterable by product, project, environment, tier, cluster, state; register target |
+| **Databases** | `/targets` | all targets, searchable, filterable by product, project, tier, state, health; register database |
 | **Changes** | `/changes` | plans (awaiting approval, approved, expired), operations (running, failed, needs attention), migration streams per project with environment promotion view (staging ahead of production) |
 | **Infrastructure** | `/infrastructure/servers`, `/clusters`, `/nodes`, `/certificates` | servers, PostgreSQL clusters with placements, node agents (version, capabilities, heartbeat, clock skew), certificates (agent, PostgreSQL server, gateway) with expiry |
 | **Backups** | `/backups` | per cluster: protection state, RPO measured vs objective, last verified backup, PITR window, drills and their evidence |
@@ -224,7 +224,7 @@ distinct states (§6); a failed read is never an empty list.
 | `/projects`, `/p/<product>/<project>` | `features/projects/` | Projects portfolio and a project's home (§2.5, ADR-0035, proposed) |
 | `/p/<product>/<project>/execution-roles[?show=all]` | `features/projects/execution-roles-page.tsx` | A project's execution roles (ADR-0034): the project map, each environment's bindings with "Change roles", the BYPASSRLS exceptions in force (`show=all` adds revoked ones) with "Declare an exception" and "Revoke"; each a plan that opens its review page |
 | `/` | `features/fleet/` | Overview: the answer to "is everything all right?" with the areas it rests on, what stopped or is critical, the databases, the latest changes and the Control Plane's own health (§2.5) |
-| `/targets` | `features/targets/` | Databases: search, filters and sort kept in the URL (validated), table and grid, cursor followed to a bound with a note when more exist; health per row is the one the list carries |
+| `/targets` | `features/targets/` | Databases: search and sort in view, the filters behind one button that counts those that are on (open when the address brings one; their choices are read only then), all kept in the URL (validated); table and grid, always cards on a phone; the lifecycle state is named only where it is not "active"; an empty registry shows the first steps instead of the toolbar; cursor followed to a bound with a note when more exist; health per row is the one the list carries |
 | `/targets/register` | `features/targets/register-page.tsx` | Register a target: product, project, environment, cluster and database; shows the cluster's declared tier; creates a registration plan (`POST /targets`) and opens it for review |
 | `/changes` | `features/changes/changes-page.tsx` | Entry page to plans, operations and promotion; reads nothing itself |
 | `/changes/plans`, `/changes/plans/$planId` | `features/plans/` | Plan list and the plan review page (§5). **[DECIDED]** (maturation walkthroughs UXT-2 F5/F10, UXT-3 F-4, UXT-4 F7) the review page renders the server's `confirmation`: "In words" (the change in one sentence with its facts, names as untrusted text; the stored JSON stays under "Technical details: the stored change"), "Before you start" (the applier's proof, approvals, cooling and the approver's own re-authentication, stated before anyone starts), and the production frame and the confirm dialog in terms of the real subject (a person, a server, a cluster or the installation is never called a target; the typed text is the subject's name, never a plan id; an unknown tier says so and stays treated as production). After an apply the page names the operation without a state that would go stale beside its badge |
@@ -757,9 +757,9 @@ else on this page still holds.
   to Query mode. The account's session list shows when each session ends if
   unused (`idleExpiresAt`) beside when it ends at the latest.
 - **[DECIDED, UXT-1 round 2 F-16, F-14; UXT-2 F18]** Without
-  `registry.manage` the databases list offers no "Register target" and no
-  links to add servers, register clusters or enroll nodes (which are small
-  outline buttons for those who may). Without `nodes.read` the overview says
+  `registry.manage` the databases list offers no "Register database". It links
+  no servers, clusters or nodes for anybody: these are under Infrastructure in
+  the menu. Without `nodes.read` the overview says
   in one quiet line that the Control Plane's health is for people who may
   read the servers of the whole installation, and reads nothing; without `backups.read` the
   target overview's Backups fact says it is not shown to the person, never
