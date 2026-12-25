@@ -2,7 +2,6 @@ import { randomBytes } from 'node:crypto'
 import { mkdtemp, rm, stat } from 'node:fs/promises'
 import { connect as http2Connect } from 'node:http2'
 import { request as httpsRequest } from 'node:https'
-import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { connect as tlsConnect } from 'node:tls'
@@ -19,6 +18,7 @@ import { createRuntime } from '../src/composition/runtime.ts'
 import type { GatewayConfig } from '../src/config/env.ts'
 import { listenAgentApi } from '../src/interfaces/gateway/agent-listener.ts'
 import { runGateway } from '../src/roles/roles.ts'
+import { freePort } from './support/free-port.ts'
 
 /**
  * The gateway's agent listener and the PKI ceremony against PostgreSQL 17
@@ -52,17 +52,6 @@ function io(env: Record<string, string>) {
     out,
     err,
   }
-}
-
-async function freePort(): Promise<number> {
-  return new Promise((resolve) => {
-    const s = createServer()
-    s.listen(0, '127.0.0.1', () => {
-      const address = s.address()
-      const port = typeof address === 'object' && address !== null ? address.port : 0
-      s.close(() => resolve(port))
-    })
-  })
 }
 
 async function eventually<T>(fn: () => Promise<T>, ok: (v: T) => boolean, ms = 20_000): Promise<T> {

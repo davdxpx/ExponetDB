@@ -1,7 +1,6 @@
 import { spawn } from 'node:child_process'
 import { createHash, generateKeyPairSync, randomBytes } from 'node:crypto'
 import { mkdtemp, rm, stat } from 'node:fs/promises'
-import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -22,6 +21,7 @@ import { runCommand } from '../src/commands/index.ts'
 import { loadWebAssets } from '../src/composition/access.ts'
 import type { ServeConfig } from '../src/config/env.ts'
 import { runServe } from '../src/roles/roles.ts'
+import { freePort } from './support/free-port.ts'
 
 /**
  * G3A item 27 (order §58): the built Web App in a real Chromium with a
@@ -59,18 +59,6 @@ let lastTotpStep = 0
 let recoveryCodes: string[] = []
 let cliConfig = ''
 const cspViolations: string[] = []
-
-async function freePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const server = createServer()
-    server.once('error', reject)
-    server.listen(0, '127.0.0.1', () => {
-      const address = server.address()
-      const chosen = typeof address === 'object' && address !== null ? address.port : 0
-      server.close(() => resolve(chosen))
-    })
-  })
-}
 
 /** A TOTP code for a step the server has not seen yet (codes are single-use per step). */
 function nextTotp(): string {

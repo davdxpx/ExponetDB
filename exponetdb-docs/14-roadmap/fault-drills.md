@@ -335,9 +335,10 @@ older agent for a while, and after a way back the server is the older one. Every
 newest agent releases (one after the other on one runner), and the newest server release with the agent
 of this commit. `tooling/dev/mixed-versions.sh` makes such a checkout from the release tags. The
 scenarios are those of the server's side, so the last pair runs the ones that release had. Only the
-world around them (`test/support/host-world.ts` and `installed-agent.ts`, which fit the agent's
-shipped units to the test) is always the one of this commit, because an old one does not know the units
-of a newer agent. A change to these files must not work around something a released server really lacks.
+world around them is always the one of this commit, because an old one does not know the units of a newer
+agent: `test/support/host-world.ts` and `installed-agent.ts`, which fit the agent's shipped units to the
+test, and `free-port.ts`, which the first one imports. A change to these files must not work around
+something a released server really lacks.
 
 A scenario may expect less of an older agent only where that agent cannot do or say something, up to a
 named version or without a named commit, and then it checks that nothing is claimed, or that the refusal names the reason
