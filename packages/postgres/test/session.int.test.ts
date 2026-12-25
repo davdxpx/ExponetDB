@@ -30,7 +30,7 @@ import {
   isWholeRowCallable,
   loadParser,
 } from '../src/parser/index.ts'
-import { endpoint, open, prepareDatabase, spec } from './targets.ts'
+import { endpoint, open, prepareDatabase, prepareServer, spec } from './targets.ts'
 
 /**
  * G4 items 6 and 7 against real PostgreSQL 16, 17 and 18: TLS verify-full
@@ -408,6 +408,7 @@ describe('a server without TLS', () => {
 describe.each(matrix().map((s) => [s.major, s] as const))(
   'data.read admission against PostgreSQL %i',
   (_m, server) => {
+    prepareServer(server)
     it('refuses views and foreign tables by their kind on the target, admits tables', async () => {
       const database = await prepareDatabase(server, `adm_${server.major}`, undefined, [
         'CREATE TABLE public.t (id integer)',

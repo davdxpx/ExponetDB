@@ -38,7 +38,16 @@ function data(bundles: TimelineBundle[], extra: Partial<MigrationTimelineData> =
 
 describe('markerStateFromStream', () => {
   it('keeps the states the timeline shows', () => {
-    for (const state of ['not_applied', 'applied', 'verified', 'failed', 'reverted', 'pending']) {
+    for (const state of [
+      'not_applied',
+      'applied',
+      'covered',
+      'verified',
+      'failed',
+      'reverted',
+      'discarded',
+      'pending',
+    ]) {
       expect(markerStateFromStream(state)).toBe(state)
     }
   })

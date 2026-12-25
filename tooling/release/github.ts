@@ -196,6 +196,21 @@ export class GitHub {
     }
   }
 
+  /** Whether a commit or tag is part of the history of `branch`, as GitHub has it now. */
+  async isOnBranch(ref: string, branch: string): Promise<boolean> {
+    const r = await this.request<{ status: string }>(
+      'GET',
+      this.r(`/compare/${encodeURIComponent(branch)}...${encodeURIComponent(ref)}?per_page=1`),
+    )
+    return r.status === 'behind' || r.status === 'identical'
+  }
+
+  /** The commit a tag names now, also through an annotated tag. */
+  async commitOfTag(tag: string): Promise<string> {
+    const path = `/commits/${encodeURIComponent(`tags/${tag}`)}`
+    return (await this.request<{ sha: string }>('GET', this.r(path))).sha
+  }
+
   createRef(ref: string, sha: string): Promise<unknown> {
     return this.request('POST', this.r('/git/refs'), { ref: `refs/${ref}`, sha })
   }

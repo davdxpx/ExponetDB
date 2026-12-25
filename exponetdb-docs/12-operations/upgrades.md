@@ -99,7 +99,9 @@ about 6 s after the gateway.
    within the window: roll forward (fix, a newer image) or restore. Restore:
    RB-10 with the pre-upgrade dump (about 7 s for a 1.25 MB dump on the
    stack); everything written after the dump is lost (audit events,
-   operations, plans, revisions, ledger-mirror rows). Then sign in again
+   operations, plans, revisions, ledger-mirror rows). Keep the public address
+   closed until everything that was taken away since the dump is taken away
+   again (RB-10 step 5): the restored store does not know it. Then sign in again
    (sessions after the dump are gone), reconcile every target the new release
    touched (RB-10 step 6), and expect the node agents to reconnect within
    about a minute.

@@ -170,6 +170,9 @@ type Member struct {
 	EpochFile string
 	Server    Server
 	Connect   func(ctx context.Context) (*pgwire.Conn, error)
+	// removed says of a temporary copy whether it was removed. nil for a server of
+	// its own.
+	removed func() (bool, error)
 }
 
 // ----- reading -----
@@ -768,7 +771,7 @@ func (m *Member) accept(ctx context.Context, c *pgwire.Conn, epoch int64, end Po
 	}
 	// The order may be a late one, and the slot dropped since. Nobody would read
 	// it any more, and it would hold WAL for ever.
-	if closed, err := m.slotsClosed(); err != nil {
+	if closed, err := m.closed(slotsSuffix); err != nil {
 		return Promotion{}, err
 	} else if closed >= epoch {
 		return Promotion{}, ErrSuperseded
@@ -1016,7 +1019,7 @@ func (m *Member) EnsureSlot(ctx context.Context, epoch int64, slot string) error
 	if rec.Epoch > epoch {
 		return ErrSuperseded
 	}
-	if closed, err := m.slotsClosed(); err != nil {
+	if closed, err := m.closed(slotsSuffix); err != nil {
 		return err
 	} else if closed >= epoch {
 		return ErrSuperseded

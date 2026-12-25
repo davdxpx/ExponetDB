@@ -38,7 +38,7 @@ import {
   SUPPORTED_MAJORS,
   survivingExpectations,
 } from '../src/parser/index.ts'
-import { open, prepareDatabase } from './targets.ts'
+import { open, prepareDatabase, prepareServer } from './targets.ts'
 
 /**
  * The adapter's execution path of a transactional migration on PostgreSQL
@@ -190,6 +190,7 @@ beforeAll(async () => {
 describe.each(matrix().map((s) => [s.major, s] as const))(
   'the migration execution path on PostgreSQL %i',
   (_m, server) => {
+    prepareServer(server)
     it('lets an execution role own its database, and keeps every other predefined role protected (pg_database_owner)', async () => {
       const db = await prepared(server, `mx_dbo_${server.major}`)
       // As Supabase-origin and most self-managed installations: the owner owns the database,

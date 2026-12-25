@@ -179,11 +179,16 @@ export function reloadProven(end: JobEnd | undefined, capability: NodeCapability
   if (end.end === 'succeeded') {
     return end.result['reloaded'] === true
   }
-  if (end.end !== 'failed') {
+  return stepFollowed(end, definition.effectStep, definition.reloadStep)
+}
+
+/** Whether a failed job's signed statement lists both steps as succeeded, `step` after `effect`. */
+export function stepFollowed(end: JobEnd | undefined, effect: string, step: string): boolean {
+  if (end?.end !== 'failed') {
     return false
   }
-  const effect = end.steps.indexOf(`${definition.effectStep}:succeeded`)
-  return effect >= 0 && end.steps.indexOf(`${definition.reloadStep}:succeeded`, effect + 1) > effect
+  const at = end.steps.indexOf(`${effect}:succeeded`)
+  return at >= 0 && end.steps.indexOf(`${step}:succeeded`, at + 1) > at
 }
 
 export async function judgedEnd(

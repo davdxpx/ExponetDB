@@ -16,6 +16,7 @@ import {
   accessHarness,
   bindRole,
   invitePerson,
+  leased,
   signIn,
 } from './support/access.ts'
 import { type Enrolled, enrollFirstOwner, type Harness, harness } from './support/flows.ts'
@@ -241,6 +242,7 @@ describe('the access review', () => {
       }),
     )
     const kind = a.kinds.get('access.policy_settings.update')
+    const ctx = await leased(h, a, ownerSession, planned)
     expect(await kind?.checkBindings?.(planned)).toEqual([])
     // Changed after the worker's own check of the plan.
     await h.db.asSuperuser((c) =>
@@ -250,8 +252,7 @@ describe('the access review', () => {
         [ids.op],
       ),
     )
-    const operationId = newId('op', Date.now())
-    expect(await kind?.execute({ plan: planned, operationId } as never)).toEqual({
+    expect(await kind?.execute(ctx)).toEqual({
       outcome: 'not_applied',
       errorCode: 'PLAN_STALE',
       detail: { changedBindings: ['installationSettingsRevision'] },

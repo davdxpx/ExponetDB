@@ -1,3 +1,4 @@
+import { setTimeout } from 'node:timers/promises'
 import type {
   HealthCondition,
   HealthSummary,
@@ -14,12 +15,14 @@ import {
 } from '@exponetdb/control-store'
 import { isJsonObject, type JsonObject, newId } from '@exponetdb/kernel'
 import {
+  type DatabaseLimit,
   type ExecutionRoleFacts,
   executionRoleFacts,
   probeExtended,
   probeSimple,
   readActivity,
   readCapacity,
+  readDatabaseLimit,
   TargetError,
 } from '@exponetdb/postgres'
 import {
@@ -53,6 +56,7 @@ import {
   type ReadSample,
   reduceHealth,
   type Thresholds,
+  TOO_MANY_CONNECTIONS,
 } from './reducer.ts'
 
 /**
@@ -113,11 +117,14 @@ const errorClass = (error: unknown): string => {
   return 'internal'
 }
 
+type Opened = Awaited<ReturnType<Connector['open']>>
+
 async function probeEndpoint(
   deps: HealthDeps,
   target: TargetRecord,
   endpoint: EndpointRecord,
   deadline: number,
+  limitOf: (session: Opened['session']) => Promise<void>,
 ): Promise<EndpointSample> {
   const base = { endpointId: endpoint.endpointId, kind: endpoint.kind, label: endpoint.label }
   const placement = target.placement
@@ -145,6 +152,7 @@ async function probeEndpoint(
     const extended = opened.session.usable
       ? await probeExtended(opened.session, deadline)
       : undefined
+    if (extended?.status === 'ok') await limitOf(opened.session)
     return {
       ...base,
       connect: { ok: true },
@@ -180,6 +188,7 @@ async function diagnosticReads(
   deps: HealthDeps,
   target: TargetRecord,
   roles: readonly string[],
+  limitOf: (session: Opened['session']) => Promise<void>,
 ): Promise<DiagnosticReads> {
   let opened: Awaited<ReturnType<Connector['forTarget']>>
   try {
@@ -244,6 +253,7 @@ async function diagnosticReads(
           : opened.session.usable
             ? await read(() => opened.session.readOnly((rtx) => executionRoleFacts(rtx, roles)))
             : { status: 'failed', errorClass: 'session_closed' }
+    if (opened.session.usable) await limitOf(opened.session)
     return {
       diagnosticEndpointId: opened.endpoint.endpointId,
       identity,
@@ -251,6 +261,38 @@ async function diagnosticReads(
       activity,
       exceptionRoles,
     }
+  } finally {
+    await opened.session.close()
+  }
+}
+
+/** A refused backend still counts for a moment after its client was told. */
+const REFUSED_PAUSE_MS = 250
+
+async function askAgain(
+  deps: HealthDeps,
+  target: TargetRecord,
+  placement: NonNullable<TargetRecord['placement']>,
+  endpointId: string,
+  limitOf: (session: Opened['session']) => Promise<void>,
+): Promise<void> {
+  let opened: Opened
+  try {
+    opened = await deps.connector.open({
+      clusterId: placement.clusterId,
+      database: placement.databaseName,
+      role: 'observer',
+      purpose: `health/limit/${target.targetId}`,
+      endpointId,
+      guardProtocol: 'simple',
+    })
+  } catch (error) {
+    // No session, no answer (the database may be full by now); the sample already has the refusal.
+    if (error instanceof TargetError || error instanceof RegistryError) return
+    throw error
+  }
+  try {
+    await limitOf(opened.session)
   } finally {
     await opened.session.close()
   }
@@ -289,12 +331,31 @@ async function takeSample(
   }
   const deadline = deps.probeDeadlineMs ?? 5000
   const endpoints = await listEndpoints(deps.store, placement.clusterId, 'active')
+  // Near the limit one of the two sessions is refused, and it can be either: both ask, so that
+  // the one that got in names the limit. An unanswered question says nothing.
+  let databaseLimit: DatabaseLimit | null = null
+  let answered = false
+  const limitOf = async (session: Opened['session']) => {
+    try {
+      const found = await readDatabaseLimit(session, deadline)
+      answered = true
+      if (found !== null) {
+        databaseLimit = {
+          limit: found.limit,
+          others: Math.max(found.others, databaseLimit?.others ?? 0),
+          held: Math.max(found.held, databaseLimit?.held ?? 0),
+        }
+      }
+    } catch (error) {
+      if (!(error instanceof TargetError)) throw error
+    }
+  }
   let samples: EndpointSample[]
   let diagnostics: DiagnosticReads
   try {
     ;[samples, diagnostics] = await Promise.all([
-      Promise.all(endpoints.map((e) => probeEndpoint(deps, target, e, deadline))),
-      diagnosticReads(deps, target, roles),
+      Promise.all(endpoints.map((e) => probeEndpoint(deps, target, e, deadline, limitOf))),
+      diagnosticReads(deps, target, roles, limitOf),
     ])
   } catch (error) {
     // ExponetDB itself cannot probe (no observer credential, no usable endpoint).
@@ -315,6 +376,13 @@ async function takeSample(
     }
     throw error
   }
+  const refused = samples.find((e) => !e.connect.ok && e.connect.reason === TOO_MANY_CONNECTIONS)
+  if (!answered && refused !== undefined) {
+    // Two sessions that start at once can take the last place from each other. One more session,
+    // now that both are gone, asks for the limit only: the recorded probes stay as they were.
+    await setTimeout(REFUSED_PAUSE_MS)
+    await askAgain(deps, target, placement, refused.endpointId, limitOf)
+  }
   return {
     sample: {
       lifecycle,
@@ -323,6 +391,7 @@ async function takeSample(
       identity: diagnostics.identity,
       settings: diagnostics.settings,
       activity: diagnostics.activity,
+      databaseLimit,
       observedAt,
     },
     exceptionRoles: diagnostics.exceptionRoles,

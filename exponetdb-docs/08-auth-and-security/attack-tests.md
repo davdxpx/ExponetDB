@@ -38,6 +38,9 @@ A token, a session, a key or a second factor in the wrong hands.
 | The administrator of one project makes a colleague an approver of their own changes | somebody above has to approve that role | `apps/server/test/http-scope-roles.int.test.ts` "is approved by somebody above only: not the giver, not the receiver, not a peer" |
 | They give a role that lasts longer than their own | shortened to their own end | `apps/server/test/http-scope-roles.int.test.ts` "a role never lasts longer than the giver’s own" |
 | They lose their role while a role they gave is being written | nothing is written | `apps/server/test/http-scope-roles.int.test.ts` "writes nothing when the giver lost the role after the apply" |
+| A person who was only invited gets a role after the link was sent | the link works only while its issuer holds every permission of that role | `packages/auth/test/invitation-links.int.test.ts` "stops working when the person gets a role its issuer does not hold in full" |
+| The role is written while the person completes the enrollment | the role that was written counts | `packages/auth/test/invitation-links.int.test.ts` "judges the roles again after waiting for a role that is being written" |
+| The person sets themselves up between the plan of a role and its writing | the plan is stale and nothing is written | `packages/auth/test/invitation-links.int.test.ts` "is not written when they set themselves up while the worker waits to write it" |
 | They try addresses to learn who has an account | one answer, then slowed down and locked | `apps/server/test/http-scope-roles.int.test.ts` "answers the same for an unknown, an invited and a disabled person, then slows down" |
 
 ## 2. Forged agent
@@ -118,6 +121,7 @@ Code or a migration comes in under a known name.
 | A package comes from elsewhere or with other content | only exact registry versions with their hash | `tooling/test/supply-chain.test.ts` "are versions of the npm registry with their hash" |
 | A script installs past the lockfile or runs a download unseen | refused in review by this test | `tooling/test/supply-chain.test.ts` "come from the lockfile or are one exact content" |
 | The manifest of an agent release is changed after it was signed, or signed by another key | the signature check refuses it | `agent/node/internal/agentrelease/agentrelease_test.go` "TestGoldenAgentRelease" |
+| A release tag is set on a commit beside `main`, or moved after the build | the package is neither signed nor attached | `tooling/test/release-agent-package.test.ts` "refuses a commit that is not on main, and a tag that moved, before any write" |
 | A migration names a dependency that does not exist | refused | `packages/migrations/test/graph.test.ts` "refuses a missing dependency" |
 | Other content arrives under the id of an applied migration | refused | `packages/migrations-engine/test/ledger-integrity.int.test.ts` "refuses other bytes under an applied id although the mirror does not hold its row yet" |
 | A dependency was exchanged in the target's ledger | plans stop and name the row | `packages/migrations-engine/test/failures.int.test.ts` "E22: a dependency whose ledger checksum changed blocks plans with the row named" |
@@ -134,9 +138,10 @@ in an exact version.
 
 - **[PLANNED]** One agent identity used on two hosts at the same time
   ([enrollment.md](../07-node-agent/enrollment.md)).
-- **[PLANNED]** A bill of materials and a signature for the Control Plane
-  image. The release job of the agent package makes both; its signature starts
-  with the first release key.
+- **[PLANNED]** A signature that covers the image a server builds itself. What
+  has a signed bill of materials today is in
+  [versioning.md §8](../12-operations/versioning.md#8-images-and-deployment); no
+  server checks one before it starts an image.
 - **[PLANNED]** The matrix of §5 with a real model that reads the planted text
   and chooses the calls itself (layer D in
   [ai-agent-safety.md](./ai-agent-safety.md)).

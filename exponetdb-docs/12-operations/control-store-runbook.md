@@ -156,7 +156,10 @@ Trigger: Control Plane `down` (every role not ready with
 1. **Triage.** Is the resource running (Coolify)? Disk full? Network between
    the roles and the resource? Login refused (password rotated without
    updating the roles)? Do not restore before ruling these out.
-2. **Restore** (data loss only). Create a new isolated PostgreSQL 17 resource
+2. **Restore** (data loss only). First stop `serve`, `worker` and `gateway`,
+   and keep them stopped until step 5: a role that still runs connects by
+   itself as soon as the restored store answers at the old address, and then
+   everybody whose access ended since the dump is let in again. Then create a new isolated PostgreSQL 17 resource
    with maintenance database `postgres` and a temporary superuser with a
    **fresh name for this recovery**, for example `restore_admin_20261102_1530`,
    different from every role in the saved export (**[DECIDED]** VC-141: the
@@ -200,8 +203,33 @@ Trigger: Control Plane `down` (every role not ready with
    is a security incident (RB-12).
 4. **Keys.** `keyring status` with the offline keyring: no missing key. If
    the keyring is lost too, follow RB-14.
-5. **Roles.** Update `EXPONETDB_CONTROL_STORE_URL` of each resource if the
-   passwords changed; start worker, serve, gateway; all must become ready.
+5. **Roles, in this order.** **[DECIDED]** (2026-12-24) The restored store
+   knows nothing of what was taken away since the dump: a removed person, a
+   revoked API key and an old password work again. So take it away before
+   anybody else can reach ExponetDB:
+   1. Update `EXPONETDB_CONTROL_STORE_URL` of each resource if the host changed,
+      or if a password was changed since the dump: the restored store has the
+      passwords of the time of the dump. If one was changed because somebody
+      else knew it, change it again now ([`bootstrap.md` §8](./bootstrap.md#8-credential-rotation)).
+   2. At the reverse proxy, let only the address of the person who restores
+      through to the public host (later also that of a person who has to change a
+      sign-in, §4b). All paths are closed for everybody else, also `/api/v1`,
+      `/mcp` and `/oauth`.
+   3. Start `worker`, then `serve`; both must become ready. `gateway` stays
+      stopped. **At once** open the public address from another network: the
+      proxy itself must refuse it (for example 403). An error because nothing
+      runs behind the proxy proves nothing. If any answer of ExponetDB appears,
+      stop `serve` and correct the limit.
+   4. Sign in as somebody who was an owner at the time of the dump, with the
+      sign-in of that time. Without that sign-in: if the restored store knows no
+      other active owner, `exponetdb auth recover-owner`
+      ([`bootstrap.md` §3](./bootstrap.md#3-first-owner)); if it knows one, the
+      command refuses, and that owner does the next step.
+   5. Take away again what was taken away since the dump: every row of §4b, with
+      a second person or the incident channel at hand. If you are not sure about
+      something, take it away: it can be given again.
+   6. Start `gateway`; it must become ready. Then remove the limit at the proxy
+      and open the public address from the other network again.
 6. **Reconcile every managed target** (**[DECIDED]** VC-010, 2026-11-02).
    The restored mirror misses what was planned and applied after the dump;
    each such target answers `LEDGER_DIVERGENCE` and blocks schema changes
@@ -234,10 +262,11 @@ databases themselves lose nothing: they do not depend on it.
 | A change was applied to a database | The operation, its plan and its approval are gone. The change and the id of its operation are in the ledger of the database, which is why new changes are refused with `LEDGER_DIVERGENCE` until step 6 | step 6 |
 | A change that was **running** at the time of the dump | The worker takes it over, asks the database and records the true end; it is never run again | nothing |
 | A change that was **waiting for its approval** at the time of the dump and was applied since | It waits again. An approval does not run it a second time | reject it (it also ends by itself after 4 hours), then step 6 |
+| A change that was **queued** at the time of the dump, and was canceled or applied since | The worker starts it as soon as it runs, after checking again that it still fits. A migration that was applied never runs twice; another change, such as giving a role, is made again | look at the newest operations and undo it if it was not wanted |
 | Files of migrations sent since | gone from the Control Store; the repository has them | send them again with the next plan |
 | Backups, restores and drills | the backups are in their repository, and the next reading of it lists them; the record of who started what is gone | nothing |
 | Settings, policies, new targets, invited people, passkeys, API keys | as they were at the time of the dump | make the change again |
-| **Something was taken away**: a member removed, a grant, an API key or a node revoked, a permission lowered | **It is valid again** | take it away again first, before the public address is open to others |
+| **Something was taken away**: a member removed, a grant, an API key or a node revoked, a permission lowered, a password changed | **It is valid again** | §4b, before the public address is open to others (step 5) |
 | A cluster credential was rotated | The old password is stored: ExponetDB cannot sign in to that cluster | agent-managed: first make sure that the node is served (next row), then `exponetdb cluster credential rotate`; external: set a password on the cluster and hand it over with `exponetdb cluster credential submit` |
 | A node renewed its certificate | The gateway knows only the old one and refuses the node | revoke the node and enroll it again ([`node-runbook.md`](./node-runbook.md)) |
 | A person signed in or proved their identity again | Their session is unknown; everybody signs in again. A session older than 12 hours never comes back | sign in |
@@ -253,6 +282,30 @@ The rows about changes are proven by a nightly drill
 one waits for its approval while the store is saved, a third comes later, the
 store is deleted and restored, and no change runs twice. The other rows follow
 from how each part works; they are not rehearsed.
+
+### 4b. What to take away again first
+
+Go through all rows, also when nobody remembers a change: the audit events that
+would say so are gone with the lost day. Do it in the Web App (Access, Settings,
+Infrastructure, Changes); each change asks you to prove your identity again. The
+CLI only lists most of it: sign in again first (`exponetdb login --preset admin`)
+and add `--all`.
+
+| Look at | Take away again | Why it cannot wait |
+|---|---|---|
+| People (`exponetdb access identities`) | disable who left since the dump, with everything they are responsible for | they can sign in with their old passkey or password |
+| People still shown as invited | issue a new invitation, which ends the old link, or disable them | an invitation link is valid for 24 hours, also one that was used or replaced since |
+| Passwords, passkeys, authenticator apps and recovery codes that were changed or used up | let that person's address through the proxy too: they sign in with the old one and change it now. If they cannot, disable them. Enabling them later makes the old one work again, so do it only while the proxy lets nobody but the two of you through | the old one works, the new one does not |
+| Roles (`exponetdb access bindings`) | remove or lower what was removed or lowered | the old rights hold on the next request |
+| API keys, and service accounts with their client keys | revoke what was revoked, also keys that were replaced because somebody else knew them | they need no sign-in of a person |
+| Connected applications of people | revoke what was revoked, all of them when in doubt | a renewed token is unknown and the one before it works again; the honest program must be connected again anyway |
+| OAuth clients (`exponetdb access clients`) | disable what was disabled | a person could consent to one again |
+| Nodes (`exponetdb node list`) | revoke what was revoked (`exponetdb node revoke <node> --apply`) | `gateway` would let the node in, so this comes before its start |
+| Rules for approvals and for data reads by agents | tighten again what was tightened | the looser rule decides |
+| Targets, clusters and exceptions for execution roles | suspend, declare as production or revoke again what was | changes would run where they were stopped, or without the approval production asks for |
+| Notification channels | disable what was disabled | the worker sends to every channel that is on |
+| Break-glass grants, if the dump is younger than two hours | revoke all | an ended one is live again until its time is over |
+| Changes that wait for an approval (`exponetdb operation list`) | reject what was rejected, canceled or already applied | somebody could approve it |
 
 ## 5. RB-17 Control Store disk full (`ENOSPC`)
 
