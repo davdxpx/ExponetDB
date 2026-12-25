@@ -241,7 +241,7 @@ server itself, through the local socket.
 
 Now enroll it. The token is a secret that works once, for 30 minutes (two
 confirmations: one to create it, one to reveal it). The first command prints
-instructions for a server of your own; here the rest of the block follows them:
+what to do on a server of your own; here the rest of the block does it by hand:
 
 ```sh
 exponetdb node enrollment create "$SERVER" --token-file node.token
@@ -348,6 +348,9 @@ yours. The reasons:
   storage at another place. An installation leaves backup runs and drills off
   until its operator switches them on
   ([adoption §5](./09-backups-and-restore/adoption.md#5-activation)).
+- **Set up a timer on the database server** (systemd or cron) that starts the
+  backups. ExponetDB never starts or deletes one by itself; the times and the
+  retention in a backup policy are only notes.
 - **When the worst has happened:** [recovery from
   backup](./12-operations/backup-runbooks.md#3-rb-08-recovery-from-backup).
 

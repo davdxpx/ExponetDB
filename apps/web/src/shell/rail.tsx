@@ -15,6 +15,7 @@ import {
 } from '@exponetdb/ui'
 import {
   type CommandShortcutId,
+  readableValue,
   ShortcutKeys,
   useActiveShortcuts,
   useLinkComponent,
@@ -22,20 +23,19 @@ import {
 import { Fragment, type ReactNode, useMemo } from 'react'
 import { ACCOUNT_TABS } from '../features/account/account-area.tsx'
 import { isRecoverySession } from '../features/account/account-model.ts'
+import { mayReadRows } from '../features/schema/browse-gate.ts'
 import type { TargetRoute } from '../features/target/params.ts'
 import { useTarget } from '../features/target/queries.ts'
-import { openFindingCount, targetNavItems } from '../features/target/target-nav.tsx'
+import {
+  openFindingCount,
+  sectionShortcut,
+  targetNavItems,
+} from '../features/target/target-nav.tsx'
 import { t } from '../lib/i18n/i18n.ts'
 import { useLetterShortcuts } from '../lib/preferences/shortcuts.ts'
 import { useMe } from '../lib/session/guard.tsx'
 import { offeredPermissions } from '../lib/session/holds-at.ts'
-import {
-  isCurrent,
-  type NavSection,
-  sectionMenu,
-  shownSections,
-  TARGET_SHORTCUTS,
-} from './navigation.ts'
+import { isCurrent, type NavSection, sectionMenu, shownSections } from './navigation.ts'
 
 /**
  * What the rail lists, by level (information-architecture.md §2): the fleet's
@@ -201,6 +201,7 @@ export function TargetRail({
   // The same read the layout and the header make (one query, one request).
   const read = useTarget(target.path)
   const tooltip = useRailTooltip()
+  const rows = mayReadRows(useMe(), readableValue(read.readable))
   if (read.notFound) return fallback
   const items = targetNavItems(target, pathname, openFindingCount(read.readable))
   const groups = ([1, 2, 3, 4] as const).map((group) =>
@@ -215,7 +216,7 @@ export function TargetRail({
             <SidebarMenuButton
               asChild
               isActive={item.active}
-              tooltip={tooltip(item.label, TARGET_SHORTCUTS[item.section.id])}
+              tooltip={tooltip(item.label, sectionShortcut(item.section.id, rows))}
             >
               <Link href={item.href} aria-current={item.active ? 'page' : undefined}>
                 <item.section.icon aria-hidden="true" strokeWidth={1.5} />

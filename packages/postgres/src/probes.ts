@@ -113,6 +113,39 @@ export async function readCapacity(session: TargetSession): Promise<CapacitySett
   }
 }
 
+/** The `CONNECTION LIMIT` of the session's database, and who else holds connections to it. */
+export interface DatabaseLimit {
+  readonly limit: number
+  /** Client backends of every role but the session's own (ExponetDB's observer). */
+  readonly others: number
+  /** Every client backend of the database, ExponetDB's own among them: PostgreSQL counts them too. */
+  readonly held: number
+}
+
+// `usesysid` and `datid` are visible to every role; a hidden kind of session counts as a client.
+const DATABASE_LIMIT = sql`SELECT d.datconnlimit AS connection_limit, c.others, c.held
+  FROM pg_catalog.pg_database d
+ CROSS JOIN LATERAL (
+       SELECT count(*) AS held,
+              count(*) FILTER (WHERE a.usesysid IS DISTINCT FROM
+                (SELECT r.oid FROM pg_catalog.pg_roles r WHERE r.rolname = session_user)) AS others
+         FROM pg_catalog.pg_stat_get_activity(NULL) a
+        WHERE a.datid = d.oid AND coalesce(a.backend_type, 'client backend') = 'client backend') c
+ WHERE d.datname = current_database() AND d.datconnlimit >= 0`
+
+/** `null`: the database has no limit of its own. */
+export async function readDatabaseLimit(
+  session: TargetSession,
+  deadlineMs = 5000,
+): Promise<DatabaseLimit | null> {
+  const row = (
+    await session.query(DATABASE_LIMIT, [], { protocol: 'simple', timeoutMs: deadlineMs })
+  )[0]
+  return row === undefined
+    ? null
+    : { limit: row.int('connection_limit'), others: row.int('others'), held: row.int('held') }
+}
+
 /** One stuck or notable session; `pid` and `backendStart` together identify the backend. */
 export interface SessionNote {
   readonly pid: number

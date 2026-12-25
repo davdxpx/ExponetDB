@@ -1,7 +1,7 @@
 import { matrix, runAsSuperuser } from '@exponetdb/testkit'
 import { describe, expect, it } from 'vitest'
 import { provenNotNullColumns } from '../src/index.ts'
-import { open, prepareDatabase } from './targets.ts'
+import { open, prepareDatabase, prepareServer } from './targets.ts'
 
 /**
  * VC-030: the documented NOT NULL recipe (a CHECK added NOT VALID, validated, then SET NOT NULL)
@@ -11,6 +11,7 @@ import { open, prepareDatabase } from './targets.ts'
 describe.each(matrix().map((s) => [s.major, s] as const))(
   'validated CHECK (column IS NOT NULL) constraints on PostgreSQL %i',
   (_m, server) => {
+    prepareServer(server)
     it('lists the validated ones on one column and no other check', async () => {
       const db = await prepareDatabase(server, `pnn_${server.major}`)
       await runAsSuperuser(server, db, [

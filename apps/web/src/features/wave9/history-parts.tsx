@@ -42,38 +42,37 @@ const HISTORY_SAMPLING_KEYS: Readonly<
   },
 }
 
-/** The links between the pages of Performance; the page itself is named, not linked. */
+/** The pages of Performance; the current one is marked. */
 export function PerformanceLinks({
   current,
 }: {
-  readonly current: 'statements' | 'activity' | 'growth' | 'roles' | 'observing'
+  readonly current: 'statements' | 'tables' | 'activity' | 'growth' | 'roles' | 'observing'
 }): ReactNode {
   const href = useTargetHref()
   const Link = useLinkComponent()
   const pages = [
     { id: 'statements', to: '/performance', label: t('wave9.history.links.statements') },
+    { id: 'tables', to: '/performance?view=tables', label: t('wave9.history.links.tables') },
     { id: 'activity', to: '/performance/activity', label: t('wave9.history.links.activity') },
     { id: 'growth', to: '/performance/growth', label: t('wave9.history.links.growth') },
     { id: 'roles', to: '/performance/roles', label: t('wave9.history.links.roles') },
     { id: 'observing', to: '/performance/observing', label: t('wave9.history.links.observing') },
   ] as const
   return (
-    <nav aria-label={t('wave9.history.links')} className="flex flex-wrap gap-x-5 gap-y-2 text-sm">
-      {pages.map((page) =>
-        page.id === current ? (
-          <span key={page.id} aria-current="page" className="font-medium text-foreground">
-            {page.label}
-          </span>
-        ) : (
-          <Link
-            key={page.id}
-            href={href(page.to)}
-            className="text-foreground-light underline focus-ring"
-          >
-            {page.label}
-          </Link>
-        ),
-      )}
+    <nav aria-label={t('wave9.history.links')} className="border-b border-default">
+      <ul className="m-0 -mb-px flex list-none flex-wrap gap-x-5 p-0 text-sm">
+        {pages.map((page) => (
+          <li key={page.id}>
+            <Link
+              href={href(page.to)}
+              aria-current={page.id === current ? 'page' : undefined}
+              className="block border-b-2 border-transparent py-2 text-foreground-light focus-ring hover:text-foreground aria-[current=page]:border-foreground aria-[current=page]:font-medium aria-[current=page]:text-foreground"
+            >
+              {page.label}
+            </Link>
+          </li>
+        ))}
+      </ul>
     </nav>
   )
 }

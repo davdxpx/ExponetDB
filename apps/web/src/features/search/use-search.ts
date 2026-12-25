@@ -10,6 +10,7 @@ import { ACCESS_PAGE_LIMIT } from '../access/keys.ts'
 import { identitiesQuery } from '../access/people-keys.ts'
 import { useSettled } from '../fleet/settled.ts'
 import { clustersQuery, serversQuery } from '../infrastructure/keys.ts'
+import { mayReadRows } from '../schema/browse-gate.ts'
 import { splitTargetPath, type TargetRoute } from '../target/params.ts'
 import { targetListQuery } from '../targets/keys.ts'
 import {
@@ -267,7 +268,15 @@ export function useSearch(typed: string, me: Me, first: readonly string[]): Sear
     ),
     objects: rank(
       objectReads.flatMap(({ route, read }) =>
-        objectHits(route, read?.data?.items ?? [], plan.words),
+        objectHits(
+          route,
+          read?.data?.items ?? [],
+          plan.words,
+          mayReadRows(
+            me,
+            known.find((target) => target.path === route.path),
+          ),
+        ),
       ),
       (hit) => hit.score,
       SHOWN.objects,

@@ -477,15 +477,6 @@ export function columnKeys(object: SchemaObject): ReadonlyMap<string, ColumnKeys
 }
 
 /**
- * The kinds whose rows the row browser reads: a table or a materialized view. The server refuses
- * every read of a plain view, because a view can run code the statement does not name
- * (`READABLE_RELKINDS` of the read admission), so none is offered.
- */
-export function isBrowsableKind(kind: string): boolean {
-  return kind === 'table' || kind === 'materialized_view'
-}
-
-/**
  * The diagram of one table in its surroundings: the table, the tables it
  * references and the tables that reference it, with the foreign keys among
  * them. An id that is not in the read gives the data unchanged (nothing to

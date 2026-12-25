@@ -113,11 +113,6 @@ export const infrastructureMessages = {
   'infra.tier.noneDerived': 'No database yet',
   'infra.source.agent': 'Reported by the agent',
   'infra.source.store': 'Read from the Control Store',
-  'infra.expiry.expired': 'Expired {time}',
-  'infra.expiry.soon': 'Expires soon: {time}',
-  'infra.expiry.valid': 'Valid until {time}',
-  'infra.expiry.not_yet': 'Not valid yet; valid until {time}',
-  'infra.expiry.unknown': 'Validity not known',
 
   // Servers.
   'infra.servers.title': 'Servers',
@@ -271,7 +266,19 @@ export const infrastructureMessages = {
   'infra.enroll.token.copyFailed': 'Could not copy the token. Select it and copy it by hand.',
   'infra.enroll.commands.title': 'On the host',
   'infra.enroll.commands.body':
-    'Put the token into a file of mode 0600, never onto a command line, enroll as the agent user, then remove the file.',
+    'Put the token into a file of mode 0600, never onto a command line, enroll as the agent user, and remove the file at the end. For JOB_KEY_FINGERPRINT, run "exponetdb node enrollment instructions" with a file that holds the token on your computer.',
+  'infra.enroll.setup.title': 'Paste this line on the new server',
+  'infra.enroll.setup.body':
+    'It installs node agent {version}. It asks for the token above, lists what it will change, and goes on only when you type yes. The server needs systemd and a running PostgreSQL. As root on a server without sudo, leave the word sudo out.',
+  'infra.enroll.setup.copy': 'Copy line',
+  'infra.enroll.setup.copied': 'Line copied',
+  'infra.enroll.setup.copyFailed': 'Could not copy the line. Select it and copy it by hand.',
+  'infra.enroll.setup.none':
+    'This ExponetDB carries no signed agent release that sets a server up with one line. Use the package of a release (node runbook, section 2.1, "Without the line"), or install the agent by hand (section 2.2) and enroll it with these commands.',
+  'infra.enroll.setup.incomplete':
+    'There is no line to paste: the agent release of this ExponetDB does not name the packages for both amd64 and arm64. Use a release that has a package for this server (node runbook, section 2.1, "Without the line"), or install the agent by hand (section 2.2) and enroll it with these commands.',
+  'infra.enroll.setup.unread':
+    'Could not read whether there is one line for this. This page asks again by itself; do not reload it, or the token is gone. Without the line: node runbook, section 2.1.',
 
   // Clusters.
   'infra.clusters.title': 'Clusters',
@@ -343,7 +350,6 @@ export const infrastructureMessages = {
   'infra.cluster.endpoints.what': 'Endpoints',
   'infra.cluster.endpoints.none': 'This cluster has no endpoint.',
   'infra.cluster.endpoints.truncated': 'Endpoints beyond the first page',
-  'infra.cluster.endpoints.label': 'Label',
   'infra.cluster.endpoints.kind': 'Kind',
   'infra.cluster.endpoints.address': 'Address',
   'infra.cluster.endpoints.tls': 'TLS server name',
@@ -540,19 +546,8 @@ export const infrastructureMessages = {
   'infra.nodes.column.heartbeat': 'Last heartbeat',
   'infra.nodes.column.skew': 'Clock skew',
   'infra.nodes.column.capabilities': 'Capabilities',
-  'infra.node.state.active': 'Active',
-  'infra.node.state.degraded': 'Degraded',
-  'infra.node.state.offline': 'Offline: no heartbeat within 60 s',
-  'infra.node.state.revoked': 'Revoked',
-  'infra.node.state.unknown': 'State not known',
-  'infra.node.state.pending_enrollment': 'Enrolled, not bound yet',
-  'infra.node.state.decommissioned': 'Decommissioned',
-  'infra.node.state.binding_failed': 'Binding failed',
   'infra.node.version.none': 'Not reported',
   'infra.node.heartbeat.none': 'No heartbeat received',
-  'infra.node.skew.notReported': 'Not reported',
-  'infra.node.skew.value': '{ms} ms',
-  'infra.node.skew.beyond': '(beyond the 30 s jobs tolerate)',
   'infra.node.capabilities.count': '{count} capabilities',
 
   // Node detail.

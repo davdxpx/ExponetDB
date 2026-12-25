@@ -168,13 +168,23 @@ async function deploy(keyring: string, step: string): Promise<void> {
 
 /** Makes the worker's re-wrap task due and waits until it ran. */
 async function rewrapNow(): Promise<void> {
-  const before = await db.asSuperuser(async (c) => {
-    const { rows } = await c.query(
-      `UPDATE control.maintenance_tasks SET next_run_at = now()
-        WHERE task = 'secrets.rewrap' RETURNING now() AS at`,
+  let before: unknown
+  // The first worker registers its tasks a moment after it is ready. A run that is under way would
+  // set the time of the next one when it ends.
+  await expect
+    .poll(
+      () =>
+        db.asSuperuser(async (c) => {
+          const { rows } = await c.query(
+            `UPDATE control.maintenance_tasks SET next_run_at = now()
+              WHERE task = 'secrets.rewrap' AND lease_owner IS NULL RETURNING now() AS at`,
+          )
+          before = rows[0]?.at
+          return rows.length
+        }),
+      { timeout: 10_000 },
     )
-    return rows[0]?.at
-  })
+    .toBe(1)
   await expect
     .poll(
       () =>

@@ -1,4 +1,10 @@
-export { type AgentPackage, type AgentRelease, loadAgentPackage } from './agent-package.ts'
+export {
+  type AgentDownload,
+  type AgentPackage,
+  type AgentRelease,
+  loadAgentPackage,
+} from './agent-package.ts'
+export { agentSetup, setupCommand } from './agent-setup.ts'
 export { newerVersion } from './agent-version.ts'
 export { type BindingReport, bindPendingNodes } from './binding.ts'
 export {
@@ -8,6 +14,9 @@ export {
   configHostState,
   configRuns,
   fragmentHolds,
+  hbaHostState,
+  hbaLeftAsItWas,
+  hbaLoaded,
   hbaRuleShows,
   NODE_OPERATION_KINDS,
   NodeAgentUpdateKind,
@@ -158,6 +167,7 @@ export {
   runJob,
   settleJob,
   startJob,
+  stepFollowed,
 } from './runner.ts'
 export { generatedPassword, scramVerifier } from './scram.ts'
 export {

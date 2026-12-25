@@ -1,6 +1,6 @@
 import type { BindingScope, BuiltInRoleId, DisableIdentityRequest } from '@exponetdb/contracts'
 import type { Tx } from '@exponetdb/control-store'
-import { newId, type OAuthClientId, type OperationId } from '@exponetdb/kernel'
+import type { OAuthClientId } from '@exponetdb/kernel'
 import { exportJWK, generateKeyPair, SignJWT } from 'jose'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import {
@@ -24,6 +24,7 @@ import {
   bindRole,
   idn,
   invitePerson,
+  leased,
   signIn,
   work,
 } from './support/access.ts'
@@ -1298,6 +1299,7 @@ describe('erasing a person', () => {
     const kind = a.kinds.get('access.identity.erase')
     const check = () => kind?.checkBindings?.(planned)
     expect(await check()).toEqual([])
+    const ctx = await leased(h, a, session, planned)
 
     // A key set up after planning stops it, and so does an account given to the person.
     const k = await key(lead.session, foreign)
@@ -1320,8 +1322,7 @@ describe('erasing a person', () => {
           ).rows[0],
       )
     const before = await epochs()
-    const operationId = newId('op', Date.now()) as OperationId
-    expect(await kind?.execute({ plan: planned, operationId } as never)).toBe('not_applied')
+    expect(await kind?.execute(ctx)).toBe('not_applied')
     expect(await state(lead.id)).toBe('active')
     // A refused erasure leaves the person as they were: nobody is signed out by it.
     expect(await epochs()).toEqual(before)

@@ -5,6 +5,7 @@ import {
   type TimelineBundle,
 } from '@exponetdb/ui-data'
 import type { Readable } from '@exponetdb/ui-patterns'
+import { shownState } from './cell-state.ts'
 
 /**
  * The migrations page as data: the server's answers turned into the props of
@@ -36,7 +37,7 @@ export function timelineDataOf(stream: MigrationStream): MigrationTimelineData {
     dependsOn: bundle.dependsOn,
     cells: bundle.states.map((cell) => ({
       environmentId: cell.environment,
-      state: markerStateFromStream(cell.state),
+      state: markerStateFromStream(shownState(bundle, cell)),
       at: cell.verification?.verifiedAt ?? cell.appliedAt,
       observedAt: cell.observedAt,
     })),

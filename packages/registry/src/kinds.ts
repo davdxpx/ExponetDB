@@ -59,7 +59,7 @@ export class ProductCreateKind extends RegistryKind {
   }
 
   async run(ctx: ExecutionContext, c: Body) {
-    return this.effect(async (tx) => {
+    return this.effect(ctx, async (tx) => {
       await tx.query(
         'registry.kind.product.insert',
         `INSERT INTO registry.products (product_id, slug, display_name, created_by_operation_id)
@@ -116,7 +116,7 @@ export class EnvironmentCreateKind extends RegistryKind {
   }
 
   async run(ctx: ExecutionContext, c: Body) {
-    return this.effect(async (tx) => {
+    return this.effect(ctx, async (tx) => {
       await tx.query(
         'registry.kind.environment.insert',
         `INSERT INTO registry.environments (environment_id, product_id, slug, display_name, tier, evidence_from, rank,
@@ -193,7 +193,7 @@ export class EnvironmentUpdateKind extends RegistryKind {
 
   async run(ctx: ExecutionContext, c: Body) {
     const changes = c.object('changes')
-    return this.effect(async (tx) => {
+    return this.effect(ctx, async (tx) => {
       const { rowCount } = await tx.query(
         'registry.kind.environment.update',
         `UPDATE registry.environments
@@ -254,7 +254,7 @@ export class ProjectCreateKind extends RegistryKind {
   }
 
   async run(ctx: ExecutionContext, c: Body) {
-    return this.effect(async (tx) => {
+    return this.effect(ctx, async (tx) => {
       await tx.query(
         'registry.kind.project.insert',
         `INSERT INTO registry.projects (project_id, product_id, slug, display_name, managed_scope, evidence_override,
@@ -315,7 +315,7 @@ export class ProjectUpdateKind extends RegistryKind {
 
   async run(ctx: ExecutionContext, c: Body) {
     const changes = c.object('changes')
-    return this.effect(async (tx) => {
+    return this.effect(ctx, async (tx) => {
       const { rowCount } = await tx.query(
         'registry.kind.project.update',
         `UPDATE registry.projects
@@ -382,7 +382,7 @@ export class ServerCreateKind extends RegistryKind {
   }
 
   async run(ctx: ExecutionContext, c: Body) {
-    return this.effect(async (tx) => {
+    return this.effect(ctx, async (tx) => {
       await tx.query(
         'registry.kind.server.insert',
         `INSERT INTO registry.servers (server_id, display_name, provider, provider_ref, location, created_by_operation_id)
@@ -476,7 +476,7 @@ export class ClusterRegisterKind extends RegistryKind {
 
   async run(ctx: ExecutionContext, c: Body) {
     const clusterId = c.id('cls', 'clusterId')
-    return this.effect(async (tx) => {
+    return this.effect(ctx, async (tx) => {
       await tx.query(
         'registry.kind.cluster.insert',
         `INSERT INTO registry.clusters (cluster_id, server_id, management_mode, display_name, state, ca_bundle,
@@ -566,7 +566,7 @@ export class ClusterConfirmKind extends RegistryKind {
           detail: { reason: 'system_identifier_taken' },
         }
       }
-      return await this.effect(async (tx) => {
+      return await this.effect(ctx, async (tx) => {
         const { rowCount } = await tx.query(
           'registry.kind.cluster.confirm',
           `UPDATE registry.clusters SET state = 'active', system_identifier = $2, server_version_num = $3,
@@ -639,7 +639,7 @@ export class ClusterDeclareTierKind extends RegistryKind {
   async run(ctx: ExecutionContext, c: Body) {
     const clusterId = c.id('cls', 'clusterId')
     const declaredTier = c.oneOf(['prod', 'nonprod'] as const, 'declaredTier')
-    return this.effect(async (tx) => {
+    return this.effect(ctx, async (tx) => {
       const { rows } = await tx.query(
         'registry.kind.cluster.declared_tier_before',
         `SELECT declared_tier FROM registry.clusters WHERE cluster_id = $1 AND state <> 'retired' FOR UPDATE`,
@@ -715,7 +715,7 @@ export class ClusterDeclareMemoryLimitKind extends RegistryKind {
   async run(ctx: ExecutionContext, c: Body) {
     const clusterId = c.id('cls', 'clusterId')
     const memoryLimit = c.oneOf(['cgroup', 'overcommit', 'none'] as const, 'memoryLimit')
-    return this.effect(async (tx) => {
+    return this.effect(ctx, async (tx) => {
       const { rows } = await tx.query(
         'registry.kind.cluster.memory_limit_before',
         `SELECT memory_limit FROM registry.clusters WHERE cluster_id = $1 AND state <> 'retired' FOR UPDATE`,
@@ -835,7 +835,7 @@ export class ClusterAdoptAgentKind extends RegistryKind {
     const systemIdentifier = c.text('systemIdentifier')
     const expected = Body.expected(ctx.plan)
     let stale: ChangedBinding[] = []
-    const outcome = await this.effect(async (tx) => {
+    const outcome = await this.effect(ctx, async (tx) => {
       const { rows } = await tx.query(
         'registry.kind.cluster.adoption_before',
         `SELECT management_mode, state, system_identifier, server_id, adopted_by_operation_id
@@ -947,7 +947,7 @@ export class EndpointAddKind extends RegistryKind {
   async run(ctx: ExecutionContext, c: Body) {
     const clusterId = c.id('cls', 'clusterId')
     const e = c.object('endpoint')
-    return this.effect(async (tx) => {
+    return this.effect(ctx, async (tx) => {
       await insertEndpoint(tx, clusterId, e, ctx.operationId)
       await this.audit(
         tx,
@@ -1001,7 +1001,7 @@ export class EndpointRetireKind extends RegistryKind {
   }
 
   async run(ctx: ExecutionContext, c: Body) {
-    return this.effect(async (tx) => {
+    return this.effect(ctx, async (tx) => {
       const { rowCount } = await tx.query(
         'registry.kind.endpoint.retire',
         `UPDATE registry.endpoints SET state = 'retired', retired_by_operation_id = $2
@@ -1053,7 +1053,7 @@ export class DatabaseRetireKind extends RegistryKind {
   }
 
   async run(ctx: ExecutionContext, c: Body) {
-    return this.effect(async (tx) => {
+    return this.effect(ctx, async (tx) => {
       // The guard refuses a current placement (EXG09); retirement is final. The update's row
       // lock waits for a registration that locked the row first (FOR SHARE), and the guard then
       // sees its placement.
@@ -1115,7 +1115,7 @@ export class ServerRetireKind extends RegistryKind {
 
   async run(ctx: ExecutionContext, c: Body) {
     const serverId = c.id('srv', 'serverId')
-    return this.effect(async (tx) => {
+    return this.effect(ctx, async (tx) => {
       const { rows } = await tx.query(
         'registry.kind.server.retire.lock',
         'SELECT state FROM registry.servers WHERE server_id = $1 FOR UPDATE',
@@ -1187,7 +1187,7 @@ export class ClusterRetireKind extends RegistryKind {
 
   async run(ctx: ExecutionContext, c: Body) {
     const clusterId = c.id('cls', 'clusterId')
-    return this.effect(async (tx) => {
+    return this.effect(ctx, async (tx) => {
       const { rows } = await tx.query(
         'registry.kind.cluster.retire.lock',
         'SELECT state FROM registry.clusters WHERE cluster_id = $1 FOR UPDATE',
@@ -1340,7 +1340,7 @@ export class DatabaseRegisterKind extends RegistryKind {
           detail: { reason: 'database_not_found' },
         }
       }
-      return await this.effect(async (tx) => {
+      return await this.effect(ctx, async (tx) => {
         await tx.query(
           'registry.kind.database.insert',
           `INSERT INTO registry.databases (database_id, cluster_id, name, state, observed_oid, observed_owner,
@@ -1442,7 +1442,7 @@ export class TargetStateKind extends RegistryKind {
         return refusalOf(error)
       }
     }
-    return this.effect(async (tx) => {
+    return this.effect(ctx, async (tx) => {
       const { rowCount } = await tx.query(
         'registry.kind.target.state',
         `UPDATE registry.targets SET state = $2, state_reason = $3, state_changed_by_operation_id = $4
