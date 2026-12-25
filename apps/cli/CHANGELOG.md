@@ -3,6 +3,23 @@
 Written by the release train (exponetdb-docs/12-operations/versioning.md); newest first.
 Every entry is the title of a merged pull request.
 
+## 0.12.0 (2026-12-25)
+
+### Features
+
+- **web:** show who may do what in a database ([#260](https://github.com/davdxpx/ExponetDB/pull/260))
+- **breakglass:** a critical grant waits ten minutes while another owner can object ([#310](https://github.com/davdxpx/ExponetDB/pull/310))
+- **access:** show who may do what in a target's database ([#288](https://github.com/davdxpx/ExponetDB/pull/288))
+- **node:** show the one line that sets a new server up ([#287](https://github.com/davdxpx/ExponetDB/pull/287))
+- **diagnostics:** name a database's own connection limit in its health ([#275](https://github.com/davdxpx/ExponetDB/pull/275))
+
+### Fixes
+
+- **backups:** say that a backup policy starts and deletes nothing ([#301](https://github.com/davdxpx/ExponetDB/pull/301))
+- **operations:** writes of access, registry and backup records check the worker's lease ([#299](https://github.com/davdxpx/ExponetDB/pull/299))
+- **postgres:** never wait without end for a server to close a refused connection ([#297](https://github.com/davdxpx/ExponetDB/pull/297))
+- **api:** show discarded and baseline-checked migrations as what they are ([#280](https://github.com/davdxpx/ExponetDB/pull/280))
+
 ## 0.11.0 (2026-12-24)
 
 ### Features
