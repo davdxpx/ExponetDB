@@ -264,7 +264,7 @@ visualizer is adapted from the Supabase reference
 
 ## 4. Advisors
 
-**[DECIDED]** shape; catalog version 1 **[OBSERVED]** (Wave 9 Part B, see below).
+**[DECIDED]** shape; catalog version 2 **[OBSERVED]** (Wave 9 Part B, see below).
 
 An advisor is a rule over introspection and statistics that produces
 **findings** (`fnd_`) with severity, subject, evidence, remediation and, where
@@ -288,7 +288,7 @@ PostgREST) are not copied; where a consumer needs them, they become
 consumer-specific advisor packs registered for that consumer's targets.
 
 **[OBSERVED]** (Wave 9 Part B, `packages/diagnostics/src/advisors/`) Catalog
-version 1, written clean-room from the PostgreSQL documentation of the
+version 2 (raised with every rule that is added or changed), written clean-room from the PostgreSQL documentation of the
 catalogs it reads (no third-party lint SQL). `POST /targets/{id}/advisor-runs`
 (`advisor.run`, MCP `advisors_run`; default categories security and
 performance) runs the rules of the requested categories on one observer
@@ -298,6 +298,7 @@ managed scope without ExponetDB's and the system schemas.
 | Rule | Category | Level | Facts |
 |---|---|---|---|
 | `rls_disabled_with_grants` | security | warning | table without RLS where a role other than the owner and not `exponetdb_*` (or `PUBLIC`) holds SELECT, INSERT, UPDATE or DELETE (`aclexplode(relacl)`) |
+| `tenant_column_without_rls` | security | info | table without RLS and without the grants of the rule above, with a column (name and type) that policies of at least 3 managed tables with RLS on, and of more than half of all that have it, refer to (`pg_depend`); children, partitions and tables of an extension left out. A proposal: a policy can also refer to a column that does not say whose row it is, so every such column is counted and the first are named (up to five, 256 characters). A table with grants on single columns only is proposed here, as the rule above reads the grants of whole tables. A policy that reaches the column through a function of the whole row or through another table is not seen |
 | `rls_enabled_without_policy` | security | info | RLS enabled, no `pg_policy` row |
 | `security_definer_without_search_path` | security | warning | `prosecdef` and no `search_path=` in `proconfig`; extension members left out; draft |
 | `bypassrls_login_role` | security | warning | `rolcanlogin`, `rolbypassrls`, not a superuser, not `exponetdb_*` |

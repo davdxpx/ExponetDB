@@ -10,7 +10,7 @@ export const fleetMessages = {
   'fleet.first.body':
     'Four steps. Every change is a plan you review and apply; ExponetDB itself writes to your database only in the last one.',
   'fleet.first.done': 'Done',
-  'fleet.first.failed': 'Could not be read, press Refresh',
+  'fleet.first.failed': 'Could not be read',
   'fleet.first.project.title': 'Say where it belongs',
   'fleet.first.project.body':
     'Create a product, an environment such as staging, and a project. Together they name the database: shop/platform/staging.',
@@ -127,11 +127,12 @@ export const fleetMessages = {
   'globalFindings.occurrences': 'Recorded {count, plural, one {# time} other {# times}}',
   // The targets list.
   'targets.title': 'Databases',
-  'targets.description':
-    'Every target you may see: one database of one project in one environment.',
-  'targets.read.what': 'Target list',
-  'targets.search.label': 'Search targets',
-  'targets.search.placeholder': 'Search by product, project or environment',
+  'targets.description': 'Every database you may see, by project and environment.',
+  'targets.read.what': 'Database list',
+  'targets.search.label': 'Search databases',
+  'targets.search.placeholder': 'Product, project or environment',
+  'targets.filters': 'Filters',
+  'targets.filters.active': 'Filters ({count} on)',
   'targets.filter.tier': 'Tier',
   'targets.filter.tier.all': 'All tiers',
   'targets.filter.tier.prod': 'Production',
@@ -147,7 +148,7 @@ export const fleetMessages = {
   'targets.filter.health.all': 'Any health',
   'targets.filter.health.none': 'No health sample',
   'targets.sort.label': 'Sort by',
-  'targets.sort.path': 'Path',
+  'targets.sort.path': 'Project',
   'targets.sort.tier': 'Tier, production first',
   'targets.sort.health': 'Health, worst first',
   'targets.view.label': 'View',
@@ -169,21 +170,18 @@ export const fleetMessages = {
   'targets.filter.none.products': 'The read succeeded and no product is registered.',
   'targets.filter.none.projects': 'The read succeeded and no project is registered.',
   'targets.filter.notListed': '{slug} (not in the list)',
-  'targets.count': 'Showing {shown} of {total} targets',
-  'targets.noResults.title': 'No target matches',
+  'targets.count': 'Showing {shown} of {total} databases',
+  'targets.noResults.title': 'No database matches',
+  'targets.noResults.clear': 'Clear search and filters',
   'targets.noResults.filtered':
-    'The read succeeded and the server lists no target for this product and project.',
+    'The list was read. This product and project have no database you may see.',
   'targets.noResults.body':
-    'The list was read and holds {total} targets, none of which match these filters.',
-  'targets.empty.title': 'No target is registered',
-  'targets.empty.body':
-    'The read succeeded and no target is visible to you. Register one to bring a database under management.',
+    'The list was read and holds {total} databases, none of which match the search and filters.',
   'targets.more':
-    'More targets exist than the {count} this page loads. The list is partial: search and filters apply to these only.',
-  'targets.caption': 'Targets',
-  'targets.column.path': 'Target',
+    'More databases exist than the {count} this page loads. The list is partial: search and filters apply to these only.',
+  'targets.caption': 'Databases',
+  'targets.column.path': 'Database',
   'targets.column.tier': 'Tier',
-  'targets.column.state': 'State',
   'targets.column.health': 'Health',
   'targets.open': 'Open {target}',
   'targets.actions': 'Actions',
@@ -195,15 +193,9 @@ export const fleetMessages = {
   'targets.state.active': 'Active',
   'targets.state.suspended': 'Suspended',
   'targets.state.decommissioned': 'Decommissioned',
-  'targets.healthNote':
-    'Health comes from the list read, with its source and age, and is not read again per row. The PostgreSQL version is on the target page; this list does not carry it.',
-  'targets.register.action': 'Register target',
-  'targets.entry.title': 'Register',
-  'targets.entry.server': 'Add server',
-  'targets.entry.cluster': 'Register cluster',
-  'targets.entry.node': 'Enroll node',
+  'targets.register.action': 'Register database',
   // Register target.
-  'register.title': 'Register target',
+  'register.title': 'Register database',
   'register.description':
     'Bring one database of a cluster under management as a target. This creates a plan; nothing changes until the plan is reviewed and applied.',
   'register.back': 'Back to databases',

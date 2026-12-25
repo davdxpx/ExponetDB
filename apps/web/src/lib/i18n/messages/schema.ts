@@ -157,8 +157,6 @@ export const schemaMessages = {
   'schema.kind.publications': 'Publications',
   'schema.kind.roles': 'Roles',
   'schema.kind.visualizer': 'Visualizer',
-  'schema.roles.requires':
-    'A cluster-level read of roles; the schema inventory of a database does not hold them',
 
   // The classes in the counts.
   'schema.class.schema': 'Schemas',
@@ -238,6 +236,7 @@ export const schemaMessages = {
   'schema.actions.copiedLink': 'Copied the link.',
   'schema.actions.copyFailed':
     'Could not copy to the clipboard. Select the text and copy it yourself.',
+  'schema.actions.rows': 'See its rows',
   'schema.actions.queryTable': 'Query this table',
   'schema.actions.queryMaterializedView': 'Query this materialized view',
   'schema.actions.openDefinition': 'Open definition in SQL editor',
@@ -270,6 +269,8 @@ export const schemaMessages = {
   'schema.data.none': 'No table chosen yet',
   'schema.data.noneBody': 'Its rows appear here once you choose one from the list.',
   'schema.data.structure': 'See its structure',
+  'schema.data.outside':
+    'Tables of an extension and tables in schemas this project does not manage are not listed here, even when another page names them. A table may also have been dropped, renamed or created a moment ago.',
   'schema.data.notRows':
     'Only the rows of tables are shown here. The rows of a view are not read, because a view can run code that is not visible.',
 

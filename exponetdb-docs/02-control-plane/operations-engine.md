@@ -864,6 +864,73 @@ Wave 6 notification rule above ("refused without a channel"):
   `degraded_acknowledged` and capped at 30 minutes and 3 uses. An owner can
   require a channel (`breakglass.notification-minimum`, `degradedAllowed:
   false`).
+- **Objection window for critical rules (OD-75 (b), D-33).** `[IMPLEMENTED]`
+  A grant that names a `critical` rule (today only
+  `migration.destructive-backup`, on production) cannot be used for the first
+  **10 minutes** while there is another owner. In that time every owner and
+  admin can **object** by revoking it, and another owner can **release** it
+  so that it is usable at once.
+  - **With one owner nothing changes:** the grant is usable at once, critical
+    or not. Admins alone cause no wait, although they can revoke: only
+    another owner could release it. The protection exists only from the second
+    owner on.
+  - **After an objection** the person may ask again. A grant that somebody
+    else revoked before it could be used does not count toward the day's
+    activations (`breakglass.rate`); it still needs its review.
+  - **The wait comes on top of other waits.** No plan can be made under a
+    waiting grant, so a production rollback that its own author approves
+    starts its cooling period of 10 minutes only after it: at least 20
+    minutes when the other owner does not release.
+  - **Fixed at the activation.** The database writes the window
+    (`breakglass.objection_windows`) with the activation itself, from its own
+    clock, and it never changes. An owner removed, disabled or added during
+    the wait makes it neither shorter nor longer. "Another owner" also counts
+    a person who was an owner within the last 24 hours, so nobody avoids the
+    wait by removing the other owner first; an installation that just went
+    from two owners to one therefore waits for a day more.
+  - **Release** `POST /break-glass-grants/{id}/release` (`breakglass.release`,
+    Web App, re-authenticated within 300 s, audited as `breakglass.released`):
+    by an active owner other than the holder, and only if **both** already
+    were owners, without a change, 24 hours before the activation. The person
+    who asked is refused (`BREAK_GLASS_RELEASE_NOT_INDEPENDENT`), and so is a
+    release where one of the two was made an owner, enrolled or enabled again
+    later than that: one person could have set up the other to ask or to
+    release. The price: for a day, a truly new owner can object but not
+    release, and nobody can release what they ask for. An owner set up more
+    than a day ahead counts as independent; the rule stops a quick set-up, not
+    a planned one. A grant that does not wait is `CONFLICT`. A release is
+    audited and sent to the webhook channels; there is no notification of it
+    in the product, where the grant itself shows it.
+  - **One active grant per person and target counts a waiting grant too.** If
+    a `high` rule is needed at once, activate it without the critical one.
+  - **The database refuses an early use as well** (a trigger,
+    `grants_use_needs_open_window`), and compares with its own clock. It
+    relies on the activation record the server writes: the risk tier it states
+    and the link between grant and activation decide whether there is a
+    window. A plan
+    under a grant that still waits is refused with `BREAK_GLASS_UNAVAILABLE`,
+    `grant_not_usable`.
+  - **The time box starts when the window opens**, so a wait costs none of the
+    requested minutes. The frozen table still ends every grant 2 hours after
+    its creation: if the cap of critical rules is raised to its maximum of 120
+    minutes, 110 of them are left. A release does not move the end: a grant
+    released at once can therefore be used for up to 10 minutes more than was
+    requested and than the cap of its tier says.
+  - **The announcement** says who asked, for which rules and target, from when
+    the grant is usable (`opensAt`) and where to object (`objectUrl` in the
+    webhook, the grant's page). An activation on several targets has one grant
+    and one page per target, and an objection ends only its own grant. The wait does not depend on any delivery:
+    if none arrives, the grant still waits and shows it
+    (`objectionWindow` on every read of a grant).
+  - The grant's `state` stays `active` while it waits
+    (`objectionWindow.waiting` tells the difference), because older clients
+    refuse an unknown state. The active-grant summary of a target counts a
+    grant only once it can be used.
+  - **Limit:** it is an objection, not an approval. If nobody reads the
+    announcement within 10 minutes, the grant opens; the reminder for an
+    unacknowledged activation comes only after 15 minutes; and an owner who acts
+    against the others can still disable them during the wait, which is
+    announced and audited but stops their objection.
 - **Limits as policy rules (D-5).** The policy engine evaluates
   `breakglass.activate` with the rules `breakglass.one-active` (one active
   grant per person and target), `breakglass.rate` (4 activations per person
@@ -1022,7 +1089,7 @@ Wave 6 notification rule above ("refused without a channel"):
   |---|---|---|
   | 1 | identity rows (`auth.identities`), id order | update: sign-out everywhere, recovery (self-service, recovery code, recovery link, operator), erasure (all through `end_for_identity` or first in the transaction), identity disable, role-binding create and delete, the binding-expiry sweep (id order). Share: an activation (`lock_active_owner`). Key share: `breakglass.hold_rows` (activation recipients, revoke, revoke-all, approval and batch approval, the worker's system revocations, reviews, escalation and delivery abandonment), and the foreign key of an approval row written before the audit |
   | 2 | owner bindings, sign-out epoch, session or OAuth grant of one person | share: an activation (`lock_active_owner`), after the person; updated by binding changes and sign-outs after the person |
-  | 3 | grant rows (`breakglass.grants`), id order | update: revoke, revoke-all (all its grants at once), an acceptance under a grant. Share: an approval and a batch approval (after the approver's identity). Key share: `hold_rows` (every worker lifecycle step); the foreign keys of grant events, revocations, notifications, deliveries and uses, all taken after the grant is held. Row update without a lock first: the revocation trigger, after the identity |
+  | 3 | grant rows (`breakglass.grants`), id order | update: revoke, revoke-all (all its grants at once), a release (after the releaser and the holder), an acceptance under a grant. Share: an approval and a batch approval (after the approver's identity). Key share: `hold_rows` (every worker lifecycle step); the foreign keys of grant events, revocations, notifications, deliveries and uses, all taken after the grant is held. Row update without a lock first: the revocation trigger, after the identity |
   | 4 | plan and operation rows | update: acceptance, approval, dispatch, `stopWorkUnderGrant` (skip locked) |
   | 5 | the audit chain (advisory lock) | every audit append; last |
 
@@ -1068,7 +1135,9 @@ Wave 6 notification rule above ("refused without a channel"):
 - **Availability.** `GET /me/break-glass-availability?plan|target` answers,
   with the activation's own rules and without writing, whether the person
   could activate now, the refusals with and without the degraded
-  acknowledgement, a usable grant, and for a denied migration plan the
+  acknowledgement, a usable grant, a grant that still waits
+  (`waitingGrant`), the wait an activation now would have
+  (`objectionWindow`), and for a denied migration plan the
   re-plan request (walkthrough UXT-4).
 - **Agents (D-6).** No route above is an MCP tool; agents never activate,
   use or revoke a grant and never read a reason. `BREAK_GLASS_REQUIRED`

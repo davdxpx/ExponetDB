@@ -974,13 +974,67 @@ export function hbaRuleShows(planned: JsonObject, seen: JsonObject | undefined):
 /** Refusals of the helper after which the file may have been written all the same. */
 const UNDECIDED_REFUSALS: ReadonlySet<string> = new Set(['failed', 'outcome_unknown', 'replayed'])
 
-/** Whether a failed job's signed statement says that pg_hba.conf stayed, or is again, as it was. */
+/** The agent has PostgreSQL load the new rules after this step, and never before it. */
+const RULES_CHECKED = 'check_rules:succeeded'
+
+/** Whether the signed statement says that the file was put back and PostgreSQL loaded it again. */
+function hbaTakenBack(end: JobEnd | undefined): boolean {
+  return stepFollowed(end, 'restore', 'reload')
+}
+
+/**
+ * Whether PostgreSQL may work with the rules of a job although the file is again as it was. Once
+ * the agent may have had it load them, only a reload that follows the restore proves the earlier
+ * rules; without a usable statement nothing does.
+ */
+function hbaMayBeLoaded(end: JobEnd | undefined): boolean {
+  if (end?.end !== 'failed' || end.steps.length === 0) return true
+  return end.steps.includes(RULES_CHECKED) && !hbaTakenBack(end)
+}
+
+/**
+ * Whether a job's signed statement says that it changed neither pg_hba.conf nor what PostgreSQL
+ * loaded: it never began, the helper refused the write, or the file was put back before anything
+ * loaded it. The agent also puts it back when the helper wrote it and its answer was lost: then no
+ * `write_file` stands before the `restore`.
+ */
 export function hbaLeftAsItWas(end: JobEnd | undefined): boolean {
-  if (end?.end !== 'failed') return false
-  const written = end.steps.includes('write_file:succeeded')
-  return written
-    ? stepFollowed(end, 'write_file', 'restore') && !end.steps.includes('reload:succeeded')
-    : end.helperCode !== undefined && !UNDECIDED_REFUSALS.has(end.helperCode)
+  if (end === undefined || end.end === 'succeeded' || end.end === 'unproven') return false
+  if (end.end !== 'failed' || !end.effectBegan) return true
+  if (end.steps.includes(RULES_CHECKED)) return false
+  return (
+    end.steps.includes('restore:succeeded') ||
+    (!end.steps.includes('write_file:succeeded') &&
+      end.helperCode !== undefined &&
+      !UNDECIDED_REFUSALS.has(end.helperCode))
+  )
+}
+
+/**
+ * What a job did, by its own statement and the file on the host. `same`: the file is byte for byte
+ * the one from before the job; `shows`: it holds the planned rules. Both together: it held them
+ * before, so the bytes do not say that the job changed nothing. PostgreSQL may not have loaded
+ * them then, and the job may have made it do so: the verification finds that out.
+ */
+export function hbaHostState(
+  same: boolean,
+  shows: boolean,
+  end: JobEnd | undefined,
+): 'applied' | 'not_applied' | 'unknown' {
+  // Then the file is as before, or someone else wrote it.
+  if (hbaLeftAsItWas(end) || (!same && hbaTakenBack(end))) return 'not_applied'
+  if (shows) return 'applied'
+  return same && !hbaMayBeLoaded(end) ? 'not_applied' : 'unknown'
+}
+
+/** Whether the job's signed statement proves that PostgreSQL loaded the planned rules, which the file shows. */
+export function hbaLoaded(same: boolean, end: JobEnd | undefined): boolean {
+  if (end?.end === 'succeeded') return end.result['reloaded'] === true
+  // Once the agent began to put the file back, a reload may have loaded that one. It shows the
+  // rules only when it held them before; then it is the same one. Earlier agents list only the end
+  // of the restore, and never the reload after it.
+  const back = end?.end === 'failed' && end.steps.some((s) => s.startsWith('restore:'))
+  return (!back || same) && stepFollowed(end, 'write_file', 'reload')
 }
 
 export class HbaApplyKind extends CapabilityKind {
@@ -1042,11 +1096,9 @@ export class HbaApplyKind extends CapabilityKind {
     // That is the file. PostgreSQL keeps the rules it loaded, and shows no others: only the job's
     // own signed statement proves the reload after its write (ADR-0025). Without it nobody may
     // take the new rules for the ones in effect.
-    const loaded =
-      own.end?.end === 'succeeded'
-        ? own.end.result['reloaded'] === true
-        : stepFollowed(own.end, 'write_file', 'reload')
-    return loaded ? 'passed' : RELOAD_NOT_PROVEN
+    const same =
+      str(read.result['fileDigest']) === Body.expected(ctx.plan).textOrNull('basisDigest')
+    return hbaLoaded(same, own.end) ? 'passed' : RELOAD_NOT_PROVEN
   }
 
   protected override async hostState(ctx: ExecutionContext) {
@@ -1057,14 +1109,9 @@ export class HbaApplyKind extends CapabilityKind {
     }
     const same =
       str(read.result['fileDigest']) === Body.expected(ctx.plan).textOrNull('basisDigest')
-    if (!this.showsPlanned(read.result, c)) {
-      return same ? ('not_applied' as const) : ('unknown' as const)
-    }
-    // The file held the planned rules before. The same bytes do not say that the job changed
-    // nothing; its own statement does when the helper refused the write or put the file back.
-    // Otherwise the verification finds out whether the rules are in effect.
+    // Asked after the read: a statement that came late counts.
     const own = await this.ownJob(ctx.operationId, 'postgres.hba.apply@2')
-    return same && hbaLeftAsItWas(own?.end) ? ('not_applied' as const) : ('applied' as const)
+    return hbaHostState(same, this.showsPlanned(read.result, c), own?.end)
   }
 }
 

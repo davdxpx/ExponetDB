@@ -90,6 +90,9 @@ func (h *Helper) admitEffect(op string, job *verify.Job) *Refusal {
 	case len(done) > 0:
 		return refuse(CodeReplayed, "the job already had its effect")
 	}
+	if r := h.abandoned(op); r != nil {
+		return r
+	}
 	if err := h.Ledger.Record(journal.Effect{
 		JobID: job.JobID, Op: op, IssuedAt: job.IssuedAt, ExpiresAt: job.ExpiresAt,
 	}); err != nil {

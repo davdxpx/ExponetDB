@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -48,6 +49,29 @@ func PeerUID(c *net.UnixConn) (int, error) {
 		return 0, credErr
 	}
 	return int(cred.Uid), nil
+}
+
+// closedByPeer reports whether the other end closed the connection. A caller
+// sends one request and keeps its end open until it has the answer.
+func closedByPeer(c *net.UnixConn) bool {
+	raw, err := c.SyscallConn()
+	if err != nil {
+		return true
+	}
+	closed := false
+	if err := raw.Control(func(fd uintptr) {
+		for {
+			n, _, err := syscall.Recvfrom(int(fd), make([]byte, 1), syscall.MSG_PEEK|syscall.MSG_DONTWAIT)
+			if errors.Is(err, syscall.EINTR) {
+				continue
+			}
+			closed = err == nil && n == 0 || err != nil && !errors.Is(err, syscall.EAGAIN)
+			return
+		}
+	}); err != nil {
+		return true
+	}
+	return closed
 }
 
 // Serve accepts connections until ctx ends, then waits for the requests in
@@ -102,13 +126,17 @@ func (s *Server) serveConn(ctx context.Context, c *net.UnixConn) {
 	}
 	_ = c.SetReadDeadline(time.Now().Add(ioTimeout))
 	data, err := helperproto.ReadFrame(c)
+	if errors.Is(err, io.EOF) {
+		// Nothing was asked: the agent looks whether the helper runs (helperclient.Ready).
+		return
+	}
 	if err != nil {
 		s.logf("helper: unreadable request")
 		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, maxTimeout)
 	defer cancel()
-	resp := s.Helper.Handle(ctx, data)
+	resp := s.Helper.Handle(withAwaited(ctx, func() bool { return !closedByPeer(c) }), data)
 	if resp.Error != nil {
 		s.logf("helper: refused (%s)", resp.Error.Code)
 	}

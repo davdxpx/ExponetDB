@@ -1,5 +1,6 @@
 import type { SchemaObject, SchemaObjectRef } from '@exponetdb/sdk/operations'
 import { describe, expect, it } from 'vitest'
+import { isBrowsableKind } from '../../src/features/schema/object-key.ts'
 import {
   buildErdData,
   columnKeys,
@@ -7,7 +8,6 @@ import {
   formatBytes,
   groupByParent,
   invalidIndexes,
-  isBrowsableKind,
   kindPlan,
   neighborhood,
   parseForeignKey,
@@ -83,13 +83,13 @@ describe('qualifiedName: every part of the canonical key is quoted', () => {
 describe('kindPlan: every route kind has a plan', () => {
   it.each(SCHEMA_KINDS)('plans %s', (kind) => {
     const plan = kindPlan(kind)
-    expect(['objects', 'visualizer', 'unsupported']).toContain(plan.type)
+    expect(['objects', 'visualizer', 'database-access']).toContain(plan.type)
     if (plan.type === 'objects') expect(plan.kinds.length).toBeGreaterThan(0)
   })
 
-  it('lists functions and procedures together, and roles as unsupported', () => {
+  it('lists functions and procedures together, and leads to the access page for roles', () => {
     expect(kindPlan('functions')).toMatchObject({ kinds: ['function', 'procedure'] })
-    expect(kindPlan('roles').type).toBe('unsupported')
+    expect(kindPlan('roles').type).toBe('database-access')
     expect(kindPlan('visualizer').type).toBe('visualizer')
   })
 

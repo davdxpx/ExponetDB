@@ -8,6 +8,7 @@ import {
   Gauge,
   GitCompareArrows,
   House,
+  KeyRound,
   Layers,
   LayoutDashboard,
   Lightbulb,
@@ -490,6 +491,15 @@ export const TARGET_NAV: readonly TargetNavItem[] = [
     icon: SquareTerminal,
     group: 1,
   },
+  // The roles of the database itself; who may use ExponetDB is `/access`.
+  {
+    id: 'access',
+    label: 'Database access',
+    suffix: '/access',
+    requires: ['target.reachable'],
+    icon: KeyRound,
+    group: 1,
+  },
   {
     id: 'migrations',
     label: 'Migrations',
@@ -573,6 +583,7 @@ export const TARGET_NAV: readonly TargetNavItem[] = [
  */
 export const TARGET_SHORTCUTS: Readonly<Partial<Record<TargetSection, CommandShortcutId>>> = {
   overview: 'db.overview',
+  data: 'db.data',
   schema: 'db.schema',
   sql: 'db.sql',
   migrations: 'db.migrations',

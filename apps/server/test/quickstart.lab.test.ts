@@ -2,7 +2,6 @@ import { execFile, spawn } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { createServer as createHttpServer } from 'node:http'
-import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -18,6 +17,7 @@ import {
   type Page,
 } from 'playwright-core'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { freePort } from './support/free-port.ts'
 
 /**
  * The CLI quickstart, executed (order §62, §63, §68;
@@ -64,17 +64,6 @@ interface Step {
 const transcript: Step[] = []
 /** Role passwords per cluster, generated here, never printed by the CLI. */
 const passwords = new Map<string, string>()
-
-async function freePort(): Promise<number> {
-  return new Promise((resolve) => {
-    const s = createServer()
-    s.listen(0, '127.0.0.1', () => {
-      const a = s.address()
-      const p = typeof a === 'object' && a !== null ? a.port : 0
-      s.close(() => resolve(p))
-    })
-  })
-}
 
 /** A TOTP code for a step the server has not seen yet (codes are single-use per step). */
 function nextTotp(): string {

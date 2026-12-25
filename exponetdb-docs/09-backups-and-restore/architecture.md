@@ -7,8 +7,11 @@
 | Read before | [`../00-product/constitution.md` C-35](../00-product/constitution.md#c-35-backups-are-restorable-without-exponetdb), [`../07-node-agent/capabilities.md`](../07-node-agent/capabilities.md), [`backup-engines.md`](./backup-engines.md) |
 
 ExponetDB **orchestrates and proves** backups. The backup engine moves the bytes;
-the node agent runs the engine with fixed arguments; the Control Plane decides
-schedules, records the catalog, measures freshness and runs restore drills. A
+the node agent runs the engine with fixed arguments; the Control Plane records
+the catalog, measures freshness and runs restore drills. **[OBSERVED]** It starts
+no backup and deletes none by itself: timers on the database server must do that,
+and a person sets them up there. The schedules, the retention and the archive
+timeout of a backup policy are notes; ExponetDB acting on them is **[PLANNED]**. A
 backup is only counted as protection once a restore from it has been shown to
 work.
 
@@ -43,7 +46,7 @@ flowchart LR
   ENG -- encrypted, client-side --> R1[(Repository 1<br/>object storage, provider A<br/>object lock)]
   DUMP -- encrypted --> R2[(Repository 2<br/>off-provider copy)]
   AG -- catalog, results --> CP[Control Plane]
-  CP -- schedules, policies, drills --> AG
+  CP -- requested runs, checks, drills --> AG
 ```
 
 | Layer | Purpose | RPO contribution | V1 |
@@ -74,7 +77,7 @@ Rules:
 | Entity | Fields (summary) |
 |---|---|
 | `backup_repositories` (`bkr_`) | cluster, engine, engine version, location (bucket/path, provider), encryption key reference (never the key), lock retention, credentials reference, health (`ok`/`degraded`/`failed` + checked_at) |
-| `backup_policies` | cluster, schedule per kind (full, incremental/differential, logical), retention per kind, `archive_timeout`, RPO/RTO objectives per environment, drill cadence |
+| `backup_policies` | cluster, schedule per kind (full, incremental/differential, logical), retention per kind and `archive_timeout` (all three are notes, see above), RPO/RTO objectives per environment, drill cadence |
 | `backups` (`bkp_`) | repository, engine label, kind, started/finished, LSN start/stop, timeline, size, PostgreSQL major, `system_identifier`, databases contained (logical), verification state + time, source operation |
 | `wal_coverage` | repository, timeline, earliest and latest archived LSN and time, gaps (**[DECIDED]** VC-005, 2026-11-02: the node lists the archive's segment names with `pgbackrest repo-ls`, since pgBackRest reports only the oldest and newest segment, and `backup.list@2` reports every gap with the segment before and after it (`@1`: `gapEnds` per archive id, the newest 64); a listing the node could not make keeps the gaps known before and adds an `unlisted` end at the newest segment, so nothing before it counts as continuous, also on a first listing, and `backup.verify` fails on it (VC-005 review: the listing may hold 64 MiB, about 600,000 segments, not the default 1 MiB; all gaps of `backup.list@2` are kept and a view names the newest 64 with `gapCount`; a log's missing last segment is found from the segment count per log, the smallest power of two above the highest segment number listed); `wal_gap` and `walContinuous` follow from them); **[DECIDED]** VC-062, 2026-11-02: the time the archive reaches is the archiver's `lastArchivedAt` from `wal.archive_status@1` when this repository holds the archiver's last segment in its current archive id (the highest database id; never an older major's archive id after a `stanza-upgrade`, whose WAL names restart) as its newest, or below it as a lower bound; never a segment it does not hold, another timeline or a future time, and `backup.catalog.refresh` reads `wal.archive_status@1` itself before it lists, so a refresh alone makes a point in time selectable; without a time a point-in-time selection is refused `archive_time_unknown` (run a refresh), never `no_backup_selectable`) |
 | `restores` (`rst_`) | source (backup or point in time), destination, purpose (`drill`, `recovery`, `clone`), plan, timings per phase, verification results, disposal |
@@ -194,12 +197,12 @@ their own ([`../13-integrations/reosa-integration.md`](../13-integrations/reosa-
 
 | Action | Class | Who | Notes |
 |---|---|---|---|
-| Scheduled backup | `standard`, pre-approved by the backup policy | system (scheduler) | policy change is the reviewed step |
+| Scheduled backup **[PLANNED]** | `standard`, pre-approved by the backup policy | system (scheduler) | policy change is the reviewed step |
 | `backup.run` (manual) | `standard` | human or agent with `backups.run` | non-destructive; exclusivity domain `cluster:<id>:backup` |
 | `backup.verify` | `low` | human or agent | engine verify + checksum + size floor |
-| Retention expiry | `standard`, part of the policy | system | never deletes the last verified backup of a kind; never deletes inside the lock window |
+| Retention expiry by policy **[PLANNED]** | `standard`, part of the policy | system | never deletes the last verified backup of a kind; never deletes inside the lock window |
 | Ad-hoc deletion of a backup | `high`, approval | human | refused while it is the newest verified backup or inside the lock window |
-| Repository or policy change | `high` | human with `registry.manage` | shows the effect on RPO, PITR window and retention |
+| Repository or policy change | `high` | human with `registry.manage` | **[PLANNED]** shows the effect on RPO, PITR window and retention |
 | Restore (any) | see [`restore.md`](./restore.md) | | |
 
 Policy hooks that depend on backups (`migration.destructive-backup`,

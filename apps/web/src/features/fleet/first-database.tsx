@@ -1,8 +1,8 @@
 import { Circle, CircleCheck } from '@exponetdb/icons'
 import { Button, cn } from '@exponetdb/ui'
 import { EmptyState, useLinkComponent } from '@exponetdb/ui-patterns'
-import { useQueries, useQuery } from '@tanstack/react-query'
-import type { ReactNode } from 'react'
+import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
+import { type ReactNode, useState } from 'react'
 import { useApi } from '../../lib/api/context.tsx'
 import { t } from '../../lib/i18n/i18n.ts'
 import { useMe } from '../../lib/session/guard.tsx'
@@ -66,7 +66,7 @@ function listed<T>(query: {
 }
 
 /**
- * At the top of the overview while no database is connected: the four steps to the first one, each
+ * On the overview and the databases list while no database is connected: the four steps to the first one, each
  * with its page and whether it is done (getting-started.md is the same way on the command line).
  * The steps need `registry.manage` for the whole installation; anyone else sees only the databases
  * of their own roles, so the page says that none is visible to them and whom to ask.
@@ -95,6 +95,11 @@ function Steps(): ReactNode {
     environments.map((query) => listed(query)),
     listed(useQuery(clustersQuery(client))),
   )
+  const queryClient = useQueryClient()
+  const [asked, setAsked] = useState(false)
+  const states = [state.project, state.server, state.confirmed]
+  // Stays in place, busy, while the reads it asked for are under way.
+  const reading = asked && states.includes('loading')
   const pendingPath =
     state.pendingClusterId === undefined ? undefined : clusterPath(state.pendingClusterId)
   const steps = [
@@ -117,6 +122,21 @@ function Steps(): ReactNode {
           {t('fleet.first.title')}
         </h2>
         <p className="m-0 max-w-prose text-sm text-foreground-light">{t('fleet.first.body')}</p>
+        {states.includes('failed') || reading ? (
+          <Button
+            type="button"
+            size="tiny"
+            variant="default"
+            className="mt-2 self-start"
+            loading={reading}
+            onClick={() => {
+              setAsked(true)
+              void queryClient.invalidateQueries({ queryKey: ['registry'] })
+            }}
+          >
+            {t('state.retry')}
+          </Button>
+        ) : null}
       </div>
       <ol className="m-0 flex list-none flex-col p-0">
         {steps.map(([id, step, href]) => (

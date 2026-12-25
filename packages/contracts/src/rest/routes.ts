@@ -150,6 +150,13 @@ import {
   NotificationSchema,
 } from './breakglass.ts'
 import {
+  DatabaseAccessSchema,
+  RelationAccessParamsSchema,
+  RelationAccessSchema,
+  RoleAccessParamsSchema,
+  RoleAccessSchema,
+} from './database-access.ts'
+import {
   BaselinePlanRequestSchema,
   BreakGlassActivateRequestSchema,
   BreakGlassGrantListQuerySchema,
@@ -1030,6 +1037,39 @@ export const ROUTES = [
     pathParams: targetParams,
     response: { status: 200, schema: PgRoleListSchema },
     errors: LIVE_TARGET_ERRORS,
+  },
+  {
+    operationId: 'getDatabaseAccess',
+    method: 'get',
+    path: '/targets/{target}/access',
+    summary:
+      'Every role of the target database at a glance: how much it reads and changes, what stands out, and which roles it may take on. Needs diagnostics.read and schema.read.',
+    action: 'database_access.get',
+    pathParams: targetParams,
+    response: { status: 200, schema: DatabaseAccessSchema },
+    errors: [...LIVE_TARGET_ERRORS, 'CATALOG_TOO_LARGE'],
+  },
+  {
+    operationId: 'getRoleAccess',
+    method: 'get',
+    path: '/targets/{target}/access/roles/{role}',
+    summary:
+      'What one role may do: each table and view it reaches, the way it gets there, and whether row policies hold it. Needs diagnostics.read and schema.read.',
+    action: 'database_access.get',
+    pathParams: RoleAccessParamsSchema,
+    response: { status: 200, schema: RoleAccessSchema },
+    errors: [...LIVE_TARGET_ERRORS, 'CATALOG_TOO_LARGE', 'NOT_FOUND'],
+  },
+  {
+    operationId: 'getRelationAccess',
+    method: 'get',
+    path: '/targets/{target}/access/relations/{qualifiedName}',
+    summary:
+      'Who may do what with one table or view (schema.name, URL-encoded): each role with its way, and the views, functions and related tables that lead to the same rows. Needs diagnostics.read and schema.read.',
+    action: 'database_access.get',
+    pathParams: RelationAccessParamsSchema,
+    response: { status: 200, schema: RelationAccessSchema },
+    errors: [...LIVE_TARGET_ERRORS, 'CATALOG_TOO_LARGE', 'NOT_FOUND'],
   },
   {
     operationId: 'getQueryStats',
@@ -3070,6 +3110,23 @@ export const MIGRATION_ROUTES = [
     body: BreakGlassRevokeRequestSchema,
     response: { status: 200, schema: BreakGlassGrantRecordSchema },
     errors: ['NOT_FOUND', 'CONFLICT', 'CSRF_FAILED', 'IDEMPOTENCY_KEY_REUSED', 'VALIDATION_FAILED'],
+  },
+  {
+    operationId: 'releaseBreakGlassGrant',
+    method: 'post',
+    path: '/break-glass-grants/{grant}/release',
+    summary:
+      'Release a critical grant before its objection window ends: by an owner other than its holder, both of them active owners since 24 hours before the activation, re-authenticated within 300 s in the Web App. To object, revoke the grant.',
+    action: 'breakglass.release',
+    pathParams: z.strictObject({ grant: BreakGlassGrantIdSchema }),
+    response: { status: 200, schema: BreakGlassGrantRecordSchema },
+    errors: [
+      'NOT_FOUND',
+      'CONFLICT',
+      'CSRF_FAILED',
+      'REAUTH_REQUIRED',
+      'BREAK_GLASS_RELEASE_NOT_INDEPENDENT',
+    ],
   },
   {
     operationId: 'revokeAllBreakGlassGrants',

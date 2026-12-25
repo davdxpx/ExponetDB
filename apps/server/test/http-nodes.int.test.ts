@@ -353,6 +353,8 @@ describe('node routes over REST', () => {
     ])
     expect(Date.parse(own.body.items[0].revealUntil)).toBeGreaterThan(Date.now())
     expect(JSON.stringify(own.body)).not.toMatch(/exdbt1\.|sha256:/)
+    // A program run from its source is no image and carries no agent release.
+    expect(own.body.agentSetup).toEqual({ state: 'no_release', version: null, command: null })
 
     // The reveal: re-authentication, once, never stored.
     await staleReauth()

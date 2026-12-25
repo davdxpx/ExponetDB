@@ -26,7 +26,8 @@ export type KindPlan =
       readonly groupBy?: 'parent'
     }
   | { readonly type: 'visualizer' }
-  | { readonly type: 'unsupported'; readonly titleKey: MessageKey; readonly reasonKey: MessageKey }
+  /** Another page of the target shows it. */
+  | { readonly type: 'database-access'; readonly titleKey: MessageKey }
 
 export function kindPlan(kind: SchemaKind): KindPlan {
   switch (kind) {
@@ -75,11 +76,7 @@ export function kindPlan(kind: SchemaKind): KindPlan {
     case 'publications':
       return { type: 'objects', kinds: ['publication'], titleKey: 'schema.kind.publications' }
     case 'roles':
-      return {
-        type: 'unsupported',
-        titleKey: 'schema.kind.roles',
-        reasonKey: 'schema.roles.requires',
-      }
+      return { type: 'database-access', titleKey: 'schema.kind.roles' }
     case 'visualizer':
       return { type: 'visualizer' }
   }
@@ -474,15 +471,6 @@ export function columnKeys(object: SchemaObject): ReadonlyMap<string, ColumnKeys
     }
   }
   return keys
-}
-
-/**
- * The kinds whose rows the row browser reads: a table or a materialized view. The server refuses
- * every read of a plain view, because a view can run code the statement does not name
- * (`READABLE_RELKINDS` of the read admission), so none is offered.
- */
-export function isBrowsableKind(kind: string): boolean {
-  return kind === 'table' || kind === 'materialized_view'
 }
 
 /**
