@@ -1,13 +1,14 @@
 import { createHash } from 'node:crypto'
 import { acquireAdvisory, releaseAdvisory } from './advisory.ts'
-import { runAsSuperuser, type TestServer, uniqueDatabaseName, withSuperuser } from './servers.ts'
+import { boundStatements, type TestServer, uniqueDatabaseName, withSuperuser } from './servers.ts'
 
 /**
  * Template-database cache ([postgres-adapter.md §9](../../../exponetdb-docs/03-database-model/postgres-adapter.md#9-testing-support)):
  * a fixture is built once per server into `exdb_tpl_<hash of its SQL>` and
  * every suite copies it (`CREATE DATABASE … TEMPLATE …`), which is fast even
  * for the 2,000-table catalog. Building takes a cluster-wide advisory lock,
- * so parallel suites never build the same template twice.
+ * so parallel suites never build the same template twice. One lock for all templates: a suite may
+ * wait for the build of another's, so a test takes its template in a hook, never in its body.
  */
 export interface Fixture {
   readonly name: string
@@ -36,12 +37,17 @@ async function templateExists(s: TestServer, name: string): Promise<boolean> {
   })
 }
 
-export async function ensureTemplate(s: TestServer, fixture: Fixture): Promise<string> {
+export async function ensureTemplate(
+  s: TestServer,
+  fixture: Fixture,
+  statementMs?: number,
+): Promise<string> {
   const name = templateName(fixture)
   if (await templateExists(s, name)) {
     return name
   }
   await withSuperuser(s, 'postgres', async (c) => {
+    await boundStatements(c, statementMs)
     await acquireAdvisory(c, TEMPLATE_LOCK)
     try {
       const done = await c.query('SELECT 1 FROM pg_database WHERE datname = $1 AND datistemplate', [
@@ -56,7 +62,10 @@ export async function ensureTemplate(s: TestServer, fixture: Fixture): Promise<s
       const building = `${name}_b`.slice(0, 63)
       await c.query(`DROP DATABASE IF EXISTS "${building}" WITH (FORCE)`)
       await c.query(`CREATE DATABASE "${building}"`)
-      await runAsSuperuser(s, building, fixture.database)
+      await withSuperuser(s, building, async (b) => {
+        await boundStatements(b, statementMs)
+        for (const statement of fixture.database) await b.query(statement)
+      })
       await c.query(`ALTER DATABASE "${building}" RENAME TO "${name}"`)
       await c.query(`ALTER DATABASE "${name}" WITH IS_TEMPLATE true ALLOW_CONNECTIONS false`)
     } finally {

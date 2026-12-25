@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom/vitest'
-import { cleanup, screen, within } from '@testing-library/react'
+import { cleanup, fireEvent, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { axeViolations } from '../../../../packages/ui/test/support/axe.ts'
 import { firstSteps } from '../../src/features/fleet/first-database.tsx'
@@ -73,6 +73,17 @@ describe('the overview without a database', () => {
     await expect.poll(() => step('server').dataset['state'], { timeout: 15_000 }).toBe('failed')
     expect(step('server').textContent).toContain('Could not be read')
     expect(step('project')).toHaveAttribute('aria-current', 'step')
+  }, 20_000)
+
+  it('reads a step that failed again, also on the databases list', async () => {
+    const world = emptyWorld()
+    world.failures.set('GET /api/v1/clusters', { status: 500, code: 'INTERNAL' })
+    mountApp('/targets', world)
+    await expect.poll(() => step('server')?.dataset['state'], { timeout: 15_000 }).toBe('failed')
+    world.failures.delete('GET /api/v1/clusters')
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    await expect.poll(() => step('server').dataset['state']).toBe('open')
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
   }, 20_000)
 
   it('tells a person who may not register anything whom to ask', async () => {

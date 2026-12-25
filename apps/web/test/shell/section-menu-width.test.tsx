@@ -35,7 +35,7 @@ vi.mock('@exponetdb/ui', async (importOriginal) => {
       return original.ResizablePanelGroup(props)
     },
     ResizablePanel: (props: Parameters<typeof original.ResizablePanel>[0]) => {
-      if (props.id === 'section-menu') seen.panel = props
+      if (String(props.id).startsWith('section-menu')) seen.panel = props
       return original.ResizablePanel(props)
     },
   }
@@ -130,6 +130,38 @@ describe('the section menu in the shell', () => {
     expect(seen.panel?.defaultSize).toBe(320)
     expect(seen.panel?.minSize).toBe(SECTION_MENU_MIN_WIDTH)
     expect(seen.panel?.maxSize).toBe(SECTION_MENU_MAX_WIDTH)
+  })
+
+  it('comes back at the width chosen last, as a panel the library has no layout for', async () => {
+    const wide = window.innerWidth
+    const listeners = new Set<() => void>()
+    vi.spyOn(window, 'matchMedia').mockImplementation(
+      () =>
+        ({
+          matches: false,
+          addEventListener: (_type: string, listener: () => void) => listeners.add(listener),
+          removeEventListener: (_type: string, listener: () => void) => listeners.delete(listener),
+        }) as unknown as MediaQueryList,
+    )
+    const resizeTo = (value: number) =>
+      act(() => {
+        Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value })
+        for (const listener of [...listeners]) listener()
+      })
+    try {
+      mountApp('/changes/plans', new World())
+      await screen.findByRole('separator', { name: 'Resize the section menu' })
+      const before = seen.panel?.id
+      act(() => rememberSectionMenuWidth(300))
+      resizeTo(390)
+      expect(screen.queryByRole('separator', { name: 'Resize the section menu' })).toBeNull()
+      resizeTo(wide)
+      expect(screen.getByRole('separator', { name: 'Resize the section menu' })).toBeInTheDocument()
+      expect(seen.panel?.defaultSize).toBe(300)
+      expect(seen.panel?.id).not.toBe(before)
+    } finally {
+      resizeTo(wide)
+    }
   })
 
   it('starts at the default width when none was chosen', async () => {
