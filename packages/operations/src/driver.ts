@@ -136,31 +136,39 @@ export async function withLease<T>(
   const leaseMs = options.leaseMs ?? LEASE_MS
   // A failed renewal does not lose the lease: it is lost when the store says
   // another worker holds it, or when it ran out without a renewal (a margin
-  // of one renewal interval before its end).
+  // of one renewal interval before its end). A renewal that gets no answer at
+  // all (a connection that went silent) counts like a failed one.
   // The belief is kept on the monotonic clock: a wall clock stepped by NTP or by hand must neither
   // keep an expired lease alive nor end a healthy one (VC-040). The store judges in database time.
   let heldUntil = performance.now() + leaseMs
   const renewMs = options.renewMs ?? LEASE_RENEW_MS
+  const giveUp = () => {
+    clearInterval(timer)
+    clearTimeout(end)
+    controller.abort()
+  }
+  const armed = () => setTimeout(giveUp, Math.max(0, heldUntil - renewMs - performance.now()))
+  let end = armed()
   const timer = setInterval(() => {
     const attempt = performance.now()
     renewLease(store, claim.operation.operationId, options.workerId, leaseMs)
       .then((held) => {
+        if (controller.signal.aborted) return
         if (!held) {
-          controller.abort()
+          giveUp()
         } else {
           heldUntil = attempt + leaseMs
+          clearTimeout(end)
+          end = armed()
         }
       })
-      .catch(() => {
-        if (performance.now() >= heldUntil - renewMs) {
-          controller.abort()
-        }
-      })
+      .catch(() => undefined)
   }, renewMs)
   try {
     return await fn(controller.signal)
   } finally {
     clearInterval(timer)
+    clearTimeout(end)
   }
 }
 

@@ -76,6 +76,14 @@ export function agentUpTo(version: string): boolean {
   return release !== undefined && release.localeCompare(version, 'en', { numeric: true }) <= 0
 }
 
+/**
+ * The agent under test is of a release without `ability` (tooling/dev/agent-abilities.txt;
+ * mixed-versions.sh asks the history). Never true for the agent of this commit.
+ */
+export function agentLacks(ability: string): boolean {
+  return (process.env['EXDB_NODE_AGENT_LACKS'] ?? '').split(' ').includes(ability)
+}
+
 export interface Instance {
   readonly localName: string
   readonly port: number
