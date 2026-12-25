@@ -184,6 +184,8 @@ export type AvailabilityStatus =
       readonly expiresAt: string
       readonly usesLeft: number | null
     }
+  /** A grant the person holds still waits for its objection window (OD-75 (b)). */
+  | { readonly kind: 'waiting'; readonly grantId: string; readonly opensAt: string }
   | { readonly kind: 'available'; readonly degraded: false }
   | { readonly kind: 'available'; readonly degraded: true }
   | { readonly kind: 'required' }
@@ -191,7 +193,8 @@ export type AvailabilityStatus =
 
 /**
  * What the person can do now. A grant they hold that names every rule
- * comes first (re-plan under it). Then activation with an external
+ * comes first (re-plan under it), then one that names them and still waits
+ * for its objection window. Then activation with an external
  * channel, then in degraded mode (acknowledged in the dialog), then
  * "required": only the degraded mode is possible but the policy demands a
  * channel. Otherwise the refusals the server would return, without the
@@ -206,6 +209,10 @@ export function availabilityStatus(av: Availability): AvailabilityStatus {
       usesLeft: av.usableGrant.usesLeft,
     }
   }
+  const waiting = av.waitingGrant ?? null
+  if (waiting !== null) {
+    return { kind: 'waiting', grantId: waiting.grantId, opensAt: waiting.opensAt }
+  }
   if (av.modes.external.possible) return { kind: 'available', degraded: false }
   if (av.modes.degraded.possible) return { kind: 'available', degraded: true }
   const refusals = (
@@ -218,6 +225,17 @@ export function availabilityStatus(av: Availability): AvailabilityStatus {
     }
   }
   return { kind: 'unavailable', refusals }
+}
+
+/**
+ * The minutes a grant of this risk tier waits before it can be used, while another owner can
+ * object or release it; undefined when it can be used at once.
+ */
+export function objectionMinutes(av: Availability, risk: RiskTier | null): number | undefined {
+  const window = av.objectionWindow ?? null
+  return window !== null && risk !== null && window.riskTiers.includes(risk)
+    ? window.minutes
+    : undefined
 }
 
 /** The rules the person may choose in the dialog: overridable and applicable on the target. */
@@ -307,6 +325,14 @@ export function usesOf(grant: { readonly uses: number; readonly maxUses: number 
   return grant.maxUses === null
     ? t('breakGlass.banner.mineUnlimited', { uses: grant.uses })
     : t('breakGlass.banner.mineUses', { uses: grant.uses, max: grant.maxUses })
+}
+
+/**
+ * From when a grant can be used while it still waits for its objection window, else undefined.
+ * The server judged the wait at its database's clock when it was read; this clock never decides.
+ */
+export function waitsUntil(grant: Pick<GrantRecord, 'objectionWindow'>): string | undefined {
+  return grant.objectionWindow?.waiting === true ? grant.objectionWindow.opensAt : undefined
 }
 
 /** A person as the break-glass reads name them: `identityId` with the audit's label when sent. */
@@ -463,6 +489,16 @@ export function notificationText(
   switch (n.kind) {
     case 'breakglass.activated': {
       const who = personText(n.subject.activatedBy, viewer)
+      const opensAt = n.subject.opensAt ?? null
+      if (opensAt !== null) {
+        return t('breakGlass.banner.activatedWaiting', {
+          target,
+          who,
+          rules: n.subject.rules.join(', '),
+          opens: at(opensAt),
+          until: n.subject.expiresAt === null ? '?' : at(n.subject.expiresAt),
+        })
+      }
       return t('breakGlass.banner.activated', {
         target,
         who,
