@@ -185,7 +185,7 @@ export class NotificationChannelCreateKind extends RegistryKind {
   }
 
   async run(ctx: ExecutionContext, c: Body) {
-    return this.effect(async (tx) => {
+    return this.effect(ctx, async (tx) => {
       const before = await enabledChannelIds(tx)
       const { rowCount } = await tx.query(
         'registry.kind.notify.channel_create',
@@ -250,7 +250,7 @@ export class NotificationChannelChangeKind extends RegistryKind {
 
   async run(ctx: ExecutionContext, c: Body) {
     const state = c.oneOf(['enabled', 'disabled'] as const, 'state')
-    return this.effect(async (tx) => {
+    return this.effect(ctx, async (tx) => {
       const before = await enabledChannelIds(tx)
       const { rowCount } = await tx.query(
         'registry.kind.notify.channel_change',
