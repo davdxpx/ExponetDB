@@ -1088,6 +1088,29 @@ describe('break-glass v2 end to end (UXT-4)', () => {
     )
     expect(granted.status, granted.text).toBe(201)
     expect(granted.body.notificationMode).toBe('degraded_acknowledged')
+    // In its objection window (OD-75) no plan is made under the grant, and the read names it apart.
+    await db.asSuperuser((c) =>
+      c.query(
+        `INSERT INTO breakglass.objection_windows (activation_id, opens_at, other_owners)
+         VALUES ($1, clock_timestamp() + interval '10 minutes', 1)`,
+        [granted.body.activationId],
+      ),
+    )
+    const early = await productionPlan('uxt-four-early', granted.body.grantId)
+    expect([early.status, early.body.code, early.body.details]).toEqual([
+      409,
+      'BREAK_GLASS_UNAVAILABLE',
+      { reason: 'grant_not_usable' },
+    ])
+    await db.asSuperuser(async (c) => {
+      await c.query('BEGIN')
+      await c.query('SET LOCAL session_replication_role = replica')
+      await c.query(
+        'UPDATE breakglass.objection_windows SET opens_at = clock_timestamp() WHERE activation_id = $1',
+        [granted.body.activationId],
+      )
+      await c.query('COMMIT')
+    })
     const after = await owner.browser.call(
       'GET',
       `/api/v1/me/break-glass-availability?plan=${denied.body.id}`,

@@ -226,3 +226,15 @@ func TestASessionWithoutTheEventTriggerSettingNeedsAnOlderServer(t *testing.T) {
 		}
 	}
 }
+
+func TestSessionOptionsNameOnlyWhatTheVersionKnows(t *testing.T) {
+	for major, want := range map[int][2]bool{13: {false, false}, 14: {true, false}, 16: {true, false}, 17: {true, true}, 18: {true, true}} {
+		got := SessionOptions(major)
+		if !strings.HasPrefix(got, "-c search_path=pg_catalog -c ") || !strings.Contains(got, " -c role=none ") {
+			t.Errorf("%d: %s", major, got)
+		}
+		if strings.Contains(got, "idle_session_timeout=0") != want[0] || strings.Contains(got, "event_triggers=off") != want[1] {
+			t.Errorf("%d: %s", major, got)
+		}
+	}
+}
