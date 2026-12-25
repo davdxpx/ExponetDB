@@ -207,6 +207,24 @@ const adopt = (id: string, nodeId?: string) =>
     }),
   )
 
+/** A lease of its own on an existing operation, for a kind that is run without the driver (test setup). */
+async function leased(operationId?: string): Promise<{ operationId: string; leaseOwner: string }> {
+  const leaseOwner = newId('prc', Date.now())
+  const id = await h.db.asSuperuser(async (c) => {
+    await c.query('SET session_replication_role = replica')
+    const { rows } = await c.query(
+      `UPDATE operations.operations
+          SET lease_owner = $2, lease_expires_at = clock_timestamp() + interval '1 minute'
+        WHERE operation_id = coalesce($1, (SELECT max(operation_id) FROM operations.operations))
+        RETURNING operation_id`,
+      [operationId ?? null, leaseOwner],
+    )
+    await c.query('SET session_replication_role = DEFAULT')
+    return String(rows[0]?.operation_id)
+  })
+  return { operationId: id, leaseOwner }
+}
+
 const conflictOf = (reason: string) => ({ code: 'REGISTRY_CONFLICT', details: { reason } })
 
 /** The SQLSTATE a statement fails with as `role`, or null when it succeeds. */
@@ -339,11 +357,11 @@ describe('registry.cluster.adopt_agent', () => {
     })
     const ctx = {
       plan: adopted.plan,
-      operationId: adopted.operation.operationId,
       signal: new AbortController().signal,
-      leaseOwner: 'test',
+      ...(await leased(adopted.operation.operationId)),
     }
     expect(await kind.execute(ctx)).toBe('applied')
+    expect(await kind.execute({ ...ctx, leaseOwner: newId('prc', Date.now()) })).toBe('not_applied')
     expect(await kind.verify(ctx)).toBe('passed')
     const events = await h.worker.query(
       'test.adopt.audit_count',
@@ -516,9 +534,8 @@ describe('registry.cluster.adopt_agent', () => {
     expect(
       await kind.execute({
         plan: again,
-        operationId: newId('op', Date.now()),
         signal: new AbortController().signal,
-        leaseOwner: 'test',
+        ...(await leased()),
       }),
     ).toEqual({
       outcome: 'not_applied',

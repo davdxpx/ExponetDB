@@ -579,6 +579,13 @@ jobs:
       - name: Install (lockfile must be current)
         run: bash tooling/ci/download.sh "60 120" bun install --frozen-lockfile
 
+      # The tool that describes a published image (versioning.md §8), on a real one.
+      - name: Bill of materials of the image
+        run: |
+          bash tooling/release/image-contents.sh exponetdb:ci > "$RUNNER_TEMP/contents.tsv"
+          bun tooling/release/sbom.ts image . "$(jq -r .version apps/server/version.json)" "$(git rev-parse HEAD)" \
+            "$(git show -s --format=%ct HEAD)" "$RUNNER_TEMP/contents.tsv" "$RUNNER_TEMP/image.cdx.json"
+
       - name: Local test lab from the image
         run: EXDB_LAB_IMAGE=exponetdb:ci bun run --cwd apps/cli test:lab
 
@@ -851,8 +858,8 @@ jobs:
     # whole flow in one test (control-plane.md §9: REST plans, the gateway and
     # worker roles, the e2e-built agent and helper, a restart through systemd);
     # it is first in its group, because it uses the cluster of the step below as it is.
-    # `update` and `agent-in-place` install an agent at the places of a real host and remove it; both
-    # refuse a machine that has one. `agent-in-place` builds the newest released agent from its tag.
+    # `update`, `agent-in-place`, `agent-stop` and `backup-storage` install an agent at the places of a real host and
+    # remove it; they refuse a machine that has one. `agent-in-place` builds the newest released agent from its tag.
     # The groups take about the same time. A runner per scenario costs more than it
     # saves: preparing one takes longer than most scenarios, and pull requests wait for runners.
     name: Host scenarios ${{ matrix.scenarios }} (systemd)
@@ -866,8 +873,9 @@ jobs:
           - helper-crash-points config
           - partition journal
           - capabilities enrollment
-          - roles-tls-credentials secrets job-keys identity production
+          - roles-tls-credentials secrets job-keys identity production agent-stop
           - update agent-in-place
+          - backup-storage
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         timeout-minutes: 5
@@ -883,7 +891,7 @@ jobs:
           cache: false
 
       - name: PostgreSQL 17 from PGDG
-        run: sudo bash tooling/ci/download.sh "90 300" bash tooling/ci/install-postgresql.sh postgresql-17
+        run: sudo bash tooling/ci/download.sh "90 300" bash tooling/ci/install-postgresql.sh postgresql-17 pgbackrest
 
       - name: Disposable cluster
         run: |

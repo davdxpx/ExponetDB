@@ -178,7 +178,7 @@ func (p tlsRotate) Run(ctx context.Context, job *verify.Job, run *agent.Run) (ca
 	if err := step(run, "check"); err != nil {
 		return nil, err
 	}
-	if err := run.BeginEffect(); err != nil {
+	if err := p.env.beginWithHelper(ctx, run); err != nil {
 		return nil, err
 	}
 	installed, err := p.env.Helper.Call(ctx, helperproto.OpTLSInstall, job.Envelope)
@@ -223,6 +223,8 @@ func (e *Env) presentedCertificate(ctx context.Context, in config.Instance) ([]b
 	}
 	defer nc.Close()
 	_ = nc.SetDeadline(time.Now().Add(10 * time.Second))
+	stop := context.AfterFunc(ctx, func() { _ = nc.SetDeadline(time.Unix(1, 0)) })
+	defer stop()
 	req := binary.BigEndian.AppendUint32(nil, 8)
 	req = binary.BigEndian.AppendUint32(req, 80877103)
 	if _, err := nc.Write(req); err != nil {

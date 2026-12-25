@@ -20,20 +20,24 @@ import {
  */
 export const LIB = '/usr/lib/exponetdb-node'
 export const STATE = '/var/lib/exponetdb-node'
-const ETC = '/etc/exponetdb-node'
+export const ETC = '/etc/exponetdb-node'
 export const UPDATE = '/var/lib/exponetdb-node-update'
 export const HELPER_STATE = '/var/lib/exponetdb-node-helper'
+/** The records and the logs of the backup programs that the root helper starts. */
+export const ENGINE = '/var/lib/exponetdb-node-engine'
+/** The units of the backup programs that the root helper started. */
+const RUNS = 'exponetdb-run-*.service'
 const LAB = '/etc/exponetdb-update-lab.json'
 const DOC = '/usr/share/doc/exponetdb-node'
 export const AGENT_UNIT = 'exponetdb-node.service'
 export const HELPER_SOCKET = 'exponetdb-node-helper.socket'
-const HELPER_UNIT = 'exponetdb-node-helper.service'
+export const HELPER_UNIT = 'exponetdb-node-helper.service'
 const GUARD_UNITS = ['exponetdb-node-update-guard.service', 'exponetdb-node-update-settle.service']
 const COPIED_UNITS = [AGENT_UNIT, HELPER_UNIT, HELPER_SOCKET]
 const UNITS = [...COPIED_UNITS, ...GUARD_UNITS]
 const SYSTEM = '/etc/systemd/system'
 /** What an installed and enrolled agent has on a host; all of it is the test's to remove. */
-const PATHS = [LIB, STATE, ETC, UPDATE, HELPER_STATE, LAB, DOC]
+const PATHS = [LIB, STATE, ETC, UPDATE, HELPER_STATE, ENGINE, LAB, DOC]
 const AGENT = '/usr/bin/exponetdb-node'
 const HELPER = '/usr/sbin/exponetdb-node-helper'
 const DROP_IN = '10-exponetdb-lab.conf'
@@ -56,8 +60,11 @@ export class InstalledAgent {
     return join(this.#w.dir, 'releases', name)
   }
 
-  /** Refuses an unfit machine, then settles how the shipped units run in the test. */
-  async prepare(options: { readonly updateDeadlineSeconds: number }): Promise<void> {
+  /**
+   * Refuses an unfit machine, then settles how the shipped units run in the test. With
+   * `updateDeadlineSeconds` the agent can be updated through ExponetDB; agents up to 0.9 cannot.
+   */
+  async prepare(options: { readonly updateDeadlineSeconds?: number } = {}): Promise<void> {
     if (!SYSTEMD) throw new LabUnavailable('platform', 'the scenario needs systemd as PID 1')
     const units = ['', '.d'].flatMap((end) => UNITS.map((u) => join(SYSTEM, `${u}${end}`)))
     const present = [...PATHS, AGENT, HELPER, ...units].filter((path) => existsSync(path))
@@ -67,12 +74,18 @@ export class InstalledAgent {
         `this machine has a node agent: ${present.join(', ')}`,
       )
     }
-    await run('go', ['build', '-o', this.#pack, './packaging/update-lab/pack'], { cwd: AGENT_DIR })
+    const deadline = options.updateDeadlineSeconds
+    if (deadline !== undefined) {
+      await run('go', ['build', '-o', this.#pack, './packaging/update-lab/pack'], {
+        cwd: AGENT_DIR,
+      })
+    }
 
     this.#installed = true
     this.#since = this.#w.logMark().since
-    const lab = await run(this.#pack, ['-settings', String(options.updateDeadlineSeconds)])
-    await writeFile(LAB, lab.stdout)
+    if (deadline !== undefined) {
+      await writeFile(LAB, (await run(this.#pack, ['-settings', String(deadline)])).stdout)
+    }
     const group = (await run('id', ['-gn', this.#w.agentUser])).stdout.trim()
     const clock = 'Environment=EXPONETDB_NODE_E2E_CLOCK=synchronized'
     const faults = (program: string, path: string) =>
@@ -83,17 +96,19 @@ export class InstalledAgent {
       `Group=${group}`,
       clock,
       faults('NODE', join(STATE, 'faults')),
-      `Environment=EXPONETDB_NODE_E2E_UPDATE=${LAB}`,
+      ...(deadline === undefined ? [] : [`Environment=EXPONETDB_NODE_E2E_UPDATE=${LAB}`]),
     ])
     await dropIn(HELPER_SOCKET, ['[Socket]', `SocketGroup=${group}`])
-    const helperKey = `Environment=EXPONETDB_NODE_HELPER_E2E_UPDATE=${LAB}`
+    const helperKey =
+      deadline === undefined ? [] : [`Environment=EXPONETDB_NODE_HELPER_E2E_UPDATE=${LAB}`]
     await dropIn(HELPER_UNIT, [
       '[Service]',
       clock,
       faults('NODE_HELPER', join(HELPER_STATE, 'faults')),
-      helperKey,
+      ...helperKey,
     ])
-    for (const unit of GUARD_UNITS) await dropIn(unit, ['[Service]', helperKey])
+    if (deadline === undefined) return
+    for (const unit of GUARD_UNITS) await dropIn(unit, ['[Service]', ...helperKey])
   }
 
   /** Builds the agent and the root helper of one version; end-to-end builds append `-e2e` to it. */
@@ -205,7 +220,7 @@ export class InstalledAgent {
   }
 
   /** Enrolls the installed agent as an operator does (node-runbook.md §3) and starts it. */
-  async enroll(): Promise<void> {
+  async enroll(config: { readonly pgbackrestConfig?: string } = {}): Promise<void> {
     const w = this.#w
     const uid = Number((await run('id', ['-u', w.agentUser])).stdout.trim())
     const gid = Number((await run('id', ['-g', w.agentUser])).stdout.trim())
@@ -221,6 +236,7 @@ export class InstalledAgent {
         agentUser: w.agentUser,
         disabledCapabilities: [],
         instances: [w.instance],
+        ...config,
       }),
       { mode: 0o644 },
     )
@@ -256,7 +272,9 @@ export class InstalledAgent {
   async remove(): Promise<void> {
     if (!this.#installed) return
     // A helper that hangs may take minutes to stop, and nothing here needs its end.
-    await run('systemctl', ['kill', '--signal=KILL', ...UNITS]).catch(() => undefined)
+    await run('systemctl', ['kill', '--signal=KILL', ...UNITS, RUNS]).catch(() => undefined)
+    // One call would stop nothing where one of the units is not installed.
+    await run('systemctl', ['stop', RUNS]).catch(() => undefined)
     await run('systemctl', ['stop', ...UNITS]).catch(() => undefined)
     for (const unit of UNITS) {
       await rm(join(SYSTEM, `${unit}.d`), { recursive: true, force: true })

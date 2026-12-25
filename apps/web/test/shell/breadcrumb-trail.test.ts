@@ -179,7 +179,7 @@ describe('the path of a fleet page', () => {
     ])
     expect(
       fleetPath('/targets/register', breadcrumbTrail('/_app/targets/register', {}), ALL),
-    ).toEqual([{ label: 'Databases', href: '/targets' }, { label: 'Register target' }])
+    ).toEqual([{ label: 'Databases', href: '/targets' }, { label: 'Register database' }])
   })
 
   it('leads a section to the first page the person is offered, as the rail does', () => {

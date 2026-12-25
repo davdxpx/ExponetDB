@@ -24,6 +24,7 @@ import {
 } from '@exponetdb/contracts'
 import { isId } from '@exponetdb/kernel'
 import {
+  agentSetup,
   getNode,
   listNodeJobs,
   listNodes,
@@ -483,6 +484,7 @@ export class NodeUseCases {
         expiresAt: r.textOrNull('expires_at'),
       })),
       truncated: rows.length > 50,
+      agentSetup: await agentSetup(this.#h.services?.plans.agentRelease),
       source: 'live',
       observedAt: new Date(this.#h.clock.nowMs()).toISOString(),
     })

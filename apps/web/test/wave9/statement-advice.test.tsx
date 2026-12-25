@@ -2,7 +2,7 @@ import '@testing-library/jest-dom/vitest'
 import { cleanup, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { axeViolations } from '../../../../packages/ui/test/support/axe.ts'
-import { draftText } from '../../src/features/wave9/statement-model.ts'
+import { draftText, tableOfAdvice } from '../../src/features/wave9/statement-model.ts'
 import {
   BIDI,
   mountWave9,
@@ -51,6 +51,21 @@ describe('the proposals', () => {
     expect(await axeViolations(document.body)).toEqual([])
   })
 
+  it('leads from a table to its rows for a person who may read data, and is text for others', async () => {
+    const w = world()
+    w.permissions = ['data.read']
+    mountWave9(PATH, w)
+    const link = await screen.findByRole('link', { name: 'public.orders' })
+    const url = new URL(String(link.getAttribute('href')), 'http://localhost')
+    expect(url.pathname).toBe('/t/shop/platform/staging/data')
+    expect(url.searchParams.get('object')).toBe('["table","public","orders"]')
+    cleanup()
+    mountWave9(PATH, world())
+    await screen.findByRole('heading', { name: 'Add an index' })
+    expect(section()).toHaveTextContent('public.orders')
+    expect(screen.queryByRole('link', { name: 'public.orders' })).toBeNull()
+  })
+
   it('says no proposal with the reason, and offers no draft without SQL', async () => {
     const w = world()
     w.statementAdvice = statementAdvice({
@@ -94,5 +109,24 @@ describe('the proposals', () => {
       'SELECT 1;',
     )
     expect(draftText({ sql: 'SELECT 1;', rollbackSql: null })).toBe('SELECT 1;')
+  })
+})
+
+describe('the table of a proposal', () => {
+  const key = (object: string | null, code?: string) =>
+    tableOfAdvice(code === undefined ? { object } : { object, code })?.key
+
+  it('reads the label as PostgreSQL quotes it', () => {
+    expect(key('public.orders')).toEqual(['public', 'orders'])
+    expect(key('public.orders (status)')).toEqual(['public', 'orders'])
+    expect(key('"My Schema"."a.b ""c""" ("Status")')).toEqual(['My Schema', 'a.b "c"'])
+  })
+
+  it('names no table for a label that is none, or for a table that was not found', () => {
+    for (const label of [null, 'orders', 'public.orders, public.users', 'public.Orders', 'a.b.c']) {
+      expect(key(label), String(label)).toBeUndefined()
+    }
+    expect(key('public.orders', 'table_unresolved')).toBeUndefined()
+    expect(key('public.orders', 'small_table')).toEqual(['public', 'orders'])
   })
 })

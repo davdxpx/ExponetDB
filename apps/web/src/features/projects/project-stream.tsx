@@ -79,6 +79,7 @@ export function ProjectStream({
 
 function StreamSummary({ stream }: { readonly stream: MigrationStream }): ReactNode {
   const rows = streamRows(stream)
+  const discarded = stream.bundles.filter((b) => b.discardedAt !== undefined).length
   return (
     <div className="flex flex-col gap-3">
       <p className="m-0 flex flex-wrap items-baseline gap-x-4 gap-y-1 text-sm text-foreground-light">
@@ -89,6 +90,9 @@ function StreamSummary({ stream }: { readonly stream: MigrationStream }): ReactN
           {t('project.stream.bundlesLabel')}
         </span>
         <span>{t('project.stream.heads', { count: formatCount(stream.heads.length) })}</span>
+        {discarded === 0 ? null : (
+          <span>{t('project.stream.discarded', { count: formatCount(discarded) })}</span>
+        )}
         {stream.graph.valid ? null : (
           <span className="text-destructive">{t('project.stream.invalid')}</span>
         )}

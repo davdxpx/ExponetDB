@@ -189,18 +189,38 @@ export const changesMessages = {
   // The promotion view.
   'changes.promotion.title': 'Promotion',
   'changes.promotion.description':
-    'The migrations of one project across its environments, in evidence order. Each cell is what the Control Store mirror holds for the target there.',
+    'How far each migration of a project has come, from the first environment to production.',
   'changes.promotion.projects': 'Projects',
   'changes.promotion.projects.what': 'Projects',
   'changes.promotion.projectsMore': 'More projects exist than the page reads. The first are shown.',
   'changes.promotion.project': 'Project',
+  'changes.promotion.steps': 'Environments in order',
+  'changes.promotion.step.environment': 'Environment',
+  'changes.promotion.step.noTarget': 'No database you may see',
+  'changes.promotion.step.look': '{count, plural, one {# needs} other {# need}} a look',
+  'changes.promotion.step.divergent': 'Its record needs a look',
+  'changes.promotion.step.waiting': '{count, plural, one {#} other {#}} not applied',
+  'changes.promotion.step.unknown': '{count, plural, one {#} other {#}} not known',
+  'changes.promotion.step.applied': '{count, plural, one {#} other {#}} applied, no check recorded',
+  'changes.promotion.step.covered': '{count, plural, one {#} other {#}} checked by a baseline',
+  'changes.promotion.step.nothing': 'Nothing to apply',
+  'changes.promotion.step.shownNothing': 'Nothing shown here to apply',
+  'changes.promotion.step.discarded': '{count, plural, one {#} other {#}} discarded, not applied.',
+  'changes.promotion.step.reverted': '{count, plural, one {#} other {#}} reverted',
+  'changes.promotion.step.allVerified': 'All verified',
+  'changes.promotion.step.shownVerified': 'All shown here are verified',
+  'changes.promotion.step.verified':
+    '{verified} of {total, plural, one {# migration} other {# migrations}} verified.',
+  'changes.promotion.step.verifiedShown': '{verified} of the {total} shown here verified.',
+  'changes.promotion.step.outside':
+    '{count, plural, one {# more record} other {# more records}} there, such as a baseline or an import.',
+  'changes.promotion.step.recorded': 'Recorded',
+  'changes.promotion.all': 'All migrations',
   'changes.promotion.stream': 'Migration stream',
   'changes.promotion.pick': 'Pick a project to see its migrations across its environments.',
   'changes.promotion.what': 'Migration stream',
   'changes.promotion.projectOnly':
     'What is ready to promote across the environments of this project is shown to people with a role on the whole project or above. Your access covers only some of its databases, so you see their migrations on each database’s page. To promote a change to production, ask an owner, an administrator or someone with a project-wide role.',
-  'changes.promotion.mirrorNote':
-    'From the mirror ExponetDB writes after each operation, not a live read of the targets. A target no operation has touched reads unknown, never not applied.',
   'changes.promotion.truncated':
     'Only the newest {shown} of {total} migrations are shown; older ones are left out.',
   'changes.promotion.graphInvalid':
@@ -262,9 +282,9 @@ export const changesMessages = {
   'changes.code.MAINTENANCE_WINDOW_REQUIRED':
     'This change may only run inside a maintenance window.',
   // Promotion: planning stored bundles on an environment (promotion view, migrations page).
-  'promote.title': 'Plan bundles on an environment',
+  'promote.title': 'Plan migrations on an environment',
   'promote.description':
-    'Bundles of this project that the Control Store mirror holds as not applied on the environment you pick, or holds nothing for. Plan them there; the review page shows what would run.',
+    'Migrations not applied on the environment you pick, or not known there. Nothing runs yet: the review page shows what would run.',
   'promote.noEnvironment':
     'No environment of this project has a target you may see, so nothing can be planned here.',
   'promote.environment': 'Environment',
@@ -273,14 +293,13 @@ export const changesMessages = {
   'promote.truncated':
     'This read holds the {shown} newest of {total} bundles; older bundles are not listed here.',
   'promote.none':
-    'No bundle in this read is waiting for {environment}: the mirror holds each as applied, verified, failed, reverted or divergent there.',
+    'Nothing listed here waits for {environment}. A migration that failed, was reverted, was discarded or needs a look there is not offered here.',
   'promote.caption': 'Bundles not applied on {environment}',
   'promote.column.bundle': 'Bundle',
-  'promote.column.state': 'On {environment}',
   'promote.column.evidence': 'Evidence',
   'promote.column.sql': 'SQL',
   'promote.state.not_applied': 'Not applied',
-  'promote.state.unknown': 'Not known (the mirror holds no record)',
+  'promote.state.unknown': 'Not known whether it is applied (no record)',
   'promote.select.one': 'Select migration {migration}',
   'promote.select.all': 'Select all bundles',
   'promote.evidence.verified': 'Verified on {from}.',

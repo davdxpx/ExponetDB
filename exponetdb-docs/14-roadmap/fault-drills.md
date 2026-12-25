@@ -23,7 +23,8 @@ All drills run in throwaway containers or on throwaway test runners, never on a 
 - **The network is a proxy** in front of the database. It can cut, silence or refuse a connection,
   before or after one exact statement, or show an expired certificate.
 - **The object storage of the backup drills is a stand-in** that speaks the part of S3 that pgBackRest
-  uses. pgBackRest, PostgreSQL and the node helper are real. The helper runs without systemd there.
+  uses. pgBackRest, PostgreSQL and the node helper are real. In the drills 30 to 37 the helper runs
+  without systemd.
 - **The groups of the agent alone run without a host**: against a stand-in gateway, or only its journal.
   The host scenarios run the real agent under systemd.
 
@@ -256,6 +257,45 @@ counted. The next `serve` must show what is true, and the same request sent agai
 | 72 | It dies after a cancellation counted, the answer is lost | `dies after a cancellation counted, before it said so: nothing runs, and it shows as canceled` |
 | 73 | It is stopped for an update in the middle of a request | `is stopped for an update while it accepts a change: the request still gets its answer` |
 
+### Backup storage, and what ExponetDB shows of it
+
+File: `apps/server/test/host/backup-storage.host.test.ts`
+
+The drills 30 to 37 ask the node. These go through ExponetDB: a real host with the shipped units, the
+real pgBackRest, and an object storage that fails on command. After every fault the backups that
+ExponetDB shows are compared with the ones that lie in the storage.
+
+| No. | Fault | Drill |
+|---|---|---|
+| 74 | Away | `is away: nothing starts, its backups stay listed but count for nothing until it is back` |
+| 75 | The access key is refused | `refuses the access key: unreadable, never shown as empty` |
+| 76 | Away in the middle of a backup | `goes away in the middle of a backup: the backup failed, and none is claimed` |
+| 77 | Full | `is full: the backup failed, and the ones before it are still there` |
+| 78 | Slow | `is slow: the backup is shown as running, and as done only when it lies there` |
+| 79 | Away right after a backup ended | `goes away right after a backup ended: not called done, and found later without a second one` |
+| 80 | Away in the middle of a check | `goes away in the middle of a check: the backup was not read, which is not called damaged` |
+| 81 | Back with an old state | `comes back with an old state: a checked backup that is missing counts for nothing` |
+| 82 | Away while the database keeps writing | `is away while the database writes: the archive is shown as failing until it has caught up` |
+
+### Node agent: stopped in good order in the middle of a job
+
+File: `apps/server/test/host/agent-stop.host.test.ts`
+
+As before an update by hand or a restart of the host. The agent carries a change it began to its end and
+reports it before it is gone, so a short change is not left halfway and nobody has to decide anything.
+
+| No. | Fault | Drill |
+|---|---|---|
+| 83 | Stopped before the job started | `before the job started: it never runs, and shows as not applied` |
+| 84 | Stopped while the root helper writes the file | `while its root helper writes the file: the new value is also loaded, and reported at once` |
+| 85 | Stopped together with the root helper | `together with its root helper, as before an update by hand: the change is complete` |
+| 86 | Stopped with the root helper before that was asked | `together with its root helper, right before it needs it: the change is complete` |
+| 87 | Stopped after the change, before its report | `after the change, before its report: the report still arrives` |
+| 88 | Stopped while ExponetDB cannot be reached | `while ExponetDB cannot be reached: it stops in time, and the report comes after the start` |
+| 89 | Stopped while the root helper does not run | `while its root helper does not run yet: the change is complete` |
+| 90 | Stopped together with a root helper that does not run | `together with a root helper that does not run yet: the change is complete` |
+| 91 | Stopped after the root helper died, its request still open | `after its root helper went away: nothing changes once the agent is gone` |
+
 ## 3. Running them
 
 ```bash
@@ -266,6 +306,9 @@ bun run --cwd apps/server test:drills connection       # one file
 
 # Backup storage: root, PostgreSQL 17, pgBackRest 2.59.3 or newer.
 cd agent/node && go test -tags pglab -count=1 -timeout 20m -run '^TestDrill' -v ./internal/helper
+
+# Backup storage through ExponetDB: the host scenario `backup-storage`, about 10 minutes. It needs
+# systemd, root and pgBackRest (../12-operations/local-development.md).
 
 # The full disk of the agent: root, because each drill mounts a small filesystem.
 cd agent/node && go test -count=1 -run 'FullDisk|LostRecords' ./internal/agent ./internal/helper
@@ -296,11 +339,15 @@ world around them (`test/support/host-world.ts` and `installed-agent.ts`, which 
 shipped units to the test) is always the one of this commit, because an old one does not know the units
 of a newer agent. A change to these files must not work around something a released server really lacks.
 
-A scenario may expect less of an older agent only where that agent has no way to say something, up to a
-named version, and then it checks that nothing is claimed, or that the refusal names the reason
-(`EXDB_NODE_AGENT_RELEASE` is set for it). Left out: `update` with agents up to 0.9, which cannot update
-themselves, `agent-in-place` with the older agents, because it makes its own pair (§2), and
-`agent-capabilities.host.test.ts`.
+A scenario may expect less of an older agent only where that agent cannot do or say something, up to a
+named version or without a named commit, and then it checks that nothing is claimed, or that the refusal names the reason
+(`EXDB_NODE_AGENT_RELEASE` is set for it). Left out: `update` with agents up to 0.9.0, which cannot update
+themselves, `agent-stop` with an agent that cuts a running change off when it is stopped,
+`agent-in-place` with the older agents, because it makes its own pair (§2), and
+`agent-capabilities.host.test.ts`. What an older agent lacks is not guessed from
+its number: `tooling/dev/agent-abilities.txt` names the commit that brought an ability, and only a release
+without that commit is excused (`EXDB_NODE_AGENT_LACKS`). `helper-crash-points` then expects what such an
+agent does: the new access rules stay in the file, and the operation asks for a person.
 
 **PostgreSQL servers that start late.** The switchover lab (`agent/node/internal/replica`) runs with every
 server up 3 s later than usual, in PostgreSQL 16, 17 and 18. That shows time limits that are too short, and steps

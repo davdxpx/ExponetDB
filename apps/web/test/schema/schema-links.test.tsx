@@ -279,6 +279,22 @@ describe('copying a name and a link', () => {
     expect(writeText).toHaveBeenCalledWith('"public"."a""; DROP TABLE x; --"')
   })
 
+  it('leads to the rows of a table on the data page, only for a person who may read data', async () => {
+    const w = world()
+    w.permissions = ['data.read']
+    mountBrowse(link(['public', 'orders']), w)
+    const rows = await within(await detail()).findByRole('link', { name: 'See its rows' })
+    const url = new URL(String(rows.getAttribute('href')), 'http://localhost')
+    expect(url.pathname).toBe('/t/shop/platform/staging/data')
+    expect(url.searchParams.get('object')).toBe('["table","public","orders"]')
+    cleanup()
+    const none = world()
+    none.permissions = []
+    mountBrowse(link(['public', 'orders']), none)
+    await within(await detail()).findByRole('button', { name: 'Copy link' })
+    expect(screen.queryByRole('link', { name: 'See its rows' })).toBeNull()
+  })
+
   it('copies a link to the object with its tab and sort, whole, with no name in the path', async () => {
     mountBrowse(
       link(['public', 'orders'], 'table', {

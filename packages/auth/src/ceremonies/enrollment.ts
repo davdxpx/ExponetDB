@@ -6,7 +6,8 @@ import type {
   TotpSetup,
 } from '@exponetdb/contracts'
 import { ControlStoreError, type Tx } from '@exponetdb/control-store'
-import { newId } from '@exponetdb/kernel'
+import { type IdentityId, isId, newId } from '@exponetdb/kernel'
+import { holdsRolesOf } from '../access/reach.ts'
 import { appendAudit, auditRequest, humanActor, webClient } from '../audit.ts'
 import {
   type ChallengeRecord,
@@ -47,6 +48,8 @@ import { creationOptionsView, toRegistrationResponse } from './webauthn-json.ts'
  * is in place. A first owner becomes the owner only through the Control
  * Store's `auth.activate_bootstrap_owner`, which re-checks every
  * precondition under the owner lock; an invited person gets no role.
+ * An invitation works only while whoever issued it holds every permission of
+ * the roles the person has by then; every step asks again (identity.md §9).
  * A recovery replaces every factor of the identity: the old ones are
  * deleted and its sessions end when the link is redeemed.
  */
@@ -59,6 +62,19 @@ interface EnrollmentContext {
   readonly identity: IdentityRecord
   readonly kind: LinkKind
   readonly email: string
+}
+
+/**
+ * Whether an invitation still carries the person's roles: whoever issued it knows the link, so
+ * they hold every permission those roles give. The person's identity is locked by the caller.
+ */
+async function carriesRoles(
+  tx: Tx,
+  link: { readonly kind: LinkKind; readonly issuedBy: string | null },
+  identityId: IdentityId,
+): Promise<boolean> {
+  if (link.kind !== 'invitation') return true
+  return isId('idn', link.issuedBy) && (await holdsRolesOf(tx, link.issuedBy, identityId))
 }
 
 async function enrollmentContext(
@@ -75,7 +91,7 @@ async function enrollmentContext(
   // Only the newest link of its kind may complete: a re-issue ends older ones.
   const { rows } = await tx.query(
     'auth.enrollment.link_kind',
-    `SELECT c.kind FROM auth.capabilities c
+    `SELECT c.kind, c.issued_by_identity_id FROM auth.capabilities c
       WHERE c.capability_id = $1
         AND NOT EXISTS (SELECT 1 FROM auth.capabilities n
                          WHERE n.identity_id = c.identity_id AND n.kind = c.kind
@@ -83,13 +99,15 @@ async function enrollmentContext(
     [challenge.capabilityId],
   )
   const kindText = rows[0]?.text('kind')
+  const issuedBy = rows[0]?.textOrNull('issued_by_identity_id') ?? null
   const kind = (['setup', 'invitation', 'recovery'] as const).find((k) => k === kindText)
   const identity = await readIdentity(tx, challenge.identityId, { forUpdate: true })
   if (
     kind === undefined ||
     identity === undefined ||
     identity.email === null ||
-    identity.state !== (kind === 'recovery' ? 'active' : 'invited')
+    identity.state !== (kind === 'recovery' ? 'active' : 'invited') ||
+    !(await carriesRoles(tx, { kind, issuedBy }, identity.identityId))
   ) {
     return new AuthError('LINK_INVALID')
   }
@@ -154,7 +172,8 @@ export async function redeem(
       identity.kind !== 'human' ||
       identity.email === null ||
       identity.state !== (link.kind === 'recovery' ? 'active' : 'invited') ||
-      (link.kind === 'setup' && !identity.bootstrap)
+      (link.kind === 'setup' && !identity.bootstrap) ||
+      !(await carriesRoles(tx, link, identity.identityId))
     ) {
       return invalid()
     }
