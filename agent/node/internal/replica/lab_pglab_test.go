@@ -470,7 +470,10 @@ logging_collector = off
 // PostgreSQL's default is 60 s: with it, a sender outlives a stalled link.
 var senderTimeouts = []string{"60s", "2s"}
 
-func newPair(t *testing.T, bin string, seed int64) *pair {
+func newPair(t *testing.T, bin string, seed int64) *pair { return newPairOf(t, bin, seed) }
+
+// newPairOf takes more options for initdb.
+func newPairOf(t *testing.T, bin string, seed int64, options ...string) *pair {
 	senderTimeout := senderTimeouts[int(seed%2)]
 	u, err := user.Lookup("postgres")
 	if err != nil {
@@ -543,7 +546,7 @@ func newPair(t *testing.T, bin string, seed int64) *pair {
 	for _, n := range p.nodes {
 		must("", os.WriteFile(n.dir+"/hba.conf", []byte("local all all trust\nhost replication exponetdb_replica 127.0.0.1/32 trust\n"), 0o644))
 	}
-	must(a.run(ctx, "initdb", "-D", a.dir+"/data", "-U", "postgres", "--auth=trust", "--no-sync", "-E", "UTF8", "--locale=C"))
+	must(a.run(ctx, "initdb", append([]string{"-D", a.dir + "/data", "-U", "postgres", "--auth=trust", "--no-sync", "-E", "UTF8", "--locale=C"}, options...)...))
 	must("", os.WriteFile(a.dir+"/data/postgresql.conf", []byte(a.conf), 0o644))
 	must("", a.Start(ctx))
 	c, err := a.answers(ctx)

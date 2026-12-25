@@ -302,6 +302,15 @@ heard of the takeover, is [OD-103](../../00-product/open-decisions.md#od-103-an-
   generates the password when it dispatches the jobs, seals it for the
   standby's host and the SCRAM verifier for the primary's, and keeps neither.
   The connection verifies the server certificate (`verify-full`).
+- How far the data of a stopped standby goes is read from its files (`Member.DataEnd`), for the
+  comparison with the primary before the data is erased. The control file names only a position that
+  was certainly replayed. After a crash, or with replay paused, more WAL lies behind it, also on a
+  newer timeline. The reader follows it record by record, as the next start would, and names an
+  end only when no WAL lies behind it: a missing file or a damaged record looks like an end too.
+  A lost last record, page or segment cannot be seen in the files. What the server had received and
+  replayed before it was stopped shows that (`DataEnd.Covers`). The positions of a server that
+  received nothing since its start prove nothing: it may hold more than it replayed. One thing
+  stays unseen: a damaged length of the very last record looks like a record that arrived in part.
 - Every standby reads through its own slot. The slot is dropped when its owner
   becomes a standby itself. `max_slot_wal_keep_size` must be set: a dead
   standby must never fill the primary's disk.
@@ -398,6 +407,14 @@ Directed tests end `Place` at each of its write
 points and start the server there, and cover each refusal of §7, a copy that
 breaks off, a server that somebody starts in between, and a replaced directory
 that still holds what the new one does not.
+
+How far the data goes is compared with PostgreSQL itself (`TestPglabDataEnd`): a server that
+starts on a copy of the directory and reaches nobody replays exactly up to there, on the same
+timeline. (PostgreSQL opens only the newest timeline's file of a segment. Where that file arrived in
+part and the older one has more, the server is also asked without it.) The standby is stopped or killed under load, with replay paused, in the middle of a
+record, at the end of a page or a segment, and after takeovers, with segments of 1 MB and 16 MB. Then
+files are removed or cut short, pages emptied and single bits changed: each time the reader refuses, or names
+the same end, or one that the received position proves wrong, except for the length named in §7.
 
 The lab was checked against broken versions of the steps. It fails when any of
 these is taken out:
