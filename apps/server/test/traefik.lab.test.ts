@@ -1,13 +1,13 @@
 import { execFile } from 'node:child_process'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createServer as createHttpServer, request as httpRequest, type Server } from 'node:http'
-import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { MCP_META_KEYS } from '@exponetdb/contracts'
 import { createProtocolClient } from '@exponetdb/testkit/mcp'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { freePort } from './support/free-port.ts'
 import { type McpFixture, startMcpFixture } from './support/mcp-fixture-server.ts'
 import { TOKEN } from './support/mcp-world.ts'
 
@@ -26,18 +26,6 @@ const TRAEFIK =
   'mirror.gcr.io/library/traefik@sha256:2cd5cc75530c8d07ae0587c743d23eb30cae2436d07017a5ff78498b1a43d09f'
 /** The version the digest above names (`traefik version`). */
 const TRAEFIK_VERSION = '3.3.7'
-
-async function freePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const s = createServer()
-    s.once('error', reject)
-    s.listen(0, '127.0.0.1', () => {
-      const address = s.address()
-      const port = typeof address === 'object' && address !== null ? address.port : 0
-      s.close(() => resolve(port))
-    })
-  })
-}
 
 interface Proxy {
   readonly origin: string

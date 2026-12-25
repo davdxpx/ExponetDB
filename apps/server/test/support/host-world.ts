@@ -2,7 +2,7 @@ import { type ChildProcess, execFile, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { chmod, chown, mkdir, mkdtemp, rename, rm, statfs, writeFile } from 'node:fs/promises'
-import { connect, createServer } from 'node:net'
+import { connect } from 'node:net'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
@@ -22,6 +22,7 @@ import { composeAccess } from '../../src/composition/access.ts'
 import type { GatewayConfig, ServeConfig, WorkerConfig } from '../../src/config/env.ts'
 import { createPublicApp, httpMetrics } from '../../src/interfaces/http/app.ts'
 import { runGateway, runWorker } from '../../src/roles/roles.ts'
+import { freePort } from './free-port.ts'
 import {
   type BrowserResponse,
   enrollOwner,
@@ -256,17 +257,6 @@ async function writeRecord(record: RunRecord): Promise<void> {
 }
 
 // ----- small helpers -----
-
-export async function freePort(): Promise<number> {
-  return new Promise((done) => {
-    const s = createServer()
-    s.listen(0, '127.0.0.1', () => {
-      const address = s.address()
-      const port = typeof address === 'object' && address !== null ? address.port : 0
-      s.close(() => done(port))
-    })
-  })
-}
 
 export async function eventually<T>(
   what: string,
