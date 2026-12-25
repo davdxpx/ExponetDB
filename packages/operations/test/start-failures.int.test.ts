@@ -1,4 +1,5 @@
 import { verifyAuditChain } from '@exponetdb/audit'
+import type { ControlStore } from '@exponetdb/control-store'
 import { type MigratedTestDatabase, migratedTestDatabase } from '@exponetdb/control-store/testing'
 import { newId, type OperationId, systemClock } from '@exponetdb/kernel'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
@@ -318,6 +319,38 @@ describe('a start that cannot finish (STB-01, STB-02, STB-19)', () => {
     })
     expect(result).toMatchObject({ status: 'start_failed', code: 'operation_lease_lost' })
     expect(kind.calls.execute).toBe(0)
+  })
+
+  it('a start whose worker gave up the lease during the check does not run, even without a finding', async () => {
+    const kind = syntheticKind('synthetic.given_up', {
+      bindings: whenArmed(
+        (signal) =>
+          new Promise((resolve) => {
+            signal?.addEventListener('abort', () => resolve([]), { once: true })
+          }),
+      ),
+    })
+    const id = await queue(kind)
+    armed = true
+    const worker = as('exdb_worker')
+    // No renewal is ever answered; the store itself still counts the lease as held.
+    const silent = {
+      query: (...args: Parameters<ControlStore['query']>) =>
+        args[0] === 'operations.lease.renew'
+          ? new Promise<never>(() => undefined)
+          : worker.query(...args),
+      transaction: worker.transaction.bind(worker),
+    } as unknown as ControlStore
+    const result = await processNextOperation(silent, {
+      workerId: newId('prc', Date.now()),
+      kinds: new KindRegistry([kind]),
+      clock: systemClock,
+      leaseMs: 6000,
+      renewMs: 5000,
+    })
+    expect(result).toMatchObject({ status: 'start_failed', code: 'operation_lease_lost' })
+    expect(kind.calls.execute).toBe(0)
+    expect(await lease(id)).toMatchObject({ owner: null })
   })
 
   it('S5: an older operation whose start keeps failing does not starve a younger, unrelated one', async () => {

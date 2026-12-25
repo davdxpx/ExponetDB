@@ -1,6 +1,5 @@
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { createServer } from 'node:net'
 import { fileURLToPath } from 'node:url'
 import { totpCodeAt } from '@exponetdb/auth'
 import { type MigratedTestDatabase, migratedTestDatabase } from '@exponetdb/control-store/testing'
@@ -12,6 +11,7 @@ import { runCommand } from '../src/commands/index.ts'
 import { loadWebAssets } from '../src/composition/access.ts'
 import type { ServeConfig } from '../src/config/env.ts'
 import { runServe } from '../src/roles/roles.ts'
+import { freePort } from './support/free-port.ts'
 
 /**
  * The axe sweep (Wave 8, order Phase 15): the built Web App in Chromium, signed
@@ -75,18 +75,6 @@ let browser: Browser
 let context: BrowserContext
 let page: Page
 let totpSecret = ''
-
-async function freePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const server = createServer()
-    server.once('error', reject)
-    server.listen(0, '127.0.0.1', () => {
-      const address = server.address()
-      const chosen = typeof address === 'object' && address !== null ? address.port : 0
-      server.close(() => resolve(chosen))
-    })
-  })
-}
 
 async function waitForReady(): Promise<void> {
   const deadline = Date.now() + 30_000

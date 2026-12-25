@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { hostScenario, run } from '../support/host-world.ts'
+import { agentLacks, hostScenario, run } from '../support/host-world.ts'
 
 /**
  * Host scenario: the root helper killed (SIGKILL) at its effect points during
@@ -10,6 +10,7 @@ import { hostScenario, run } from '../support/host-world.ts'
  * a second effect. The agent's job boundaries: crash-points.host.test.ts.
  */
 const w = hostScenario({ scenario: 'helper-crash-points' })
+const HBA = 'postgres.hba.apply@2'
 
 const shown = async (operationId: string) =>
   (await w.call('GET', `/api/v1/operations/${operationId}`)).body
@@ -102,9 +103,34 @@ describe('a crash of the helper at every effect point (host scenario)', () => {
       })
     }
     expect(await lets()).toBe(true)
-    // The second time the file has the rule already.
-    for (const time of ['first', 'second']) {
+    const takesBack = !agentLacks('takes-rules-back')
+    const lost = [
+      'check:succeeded',
+      'write_file:running',
+      ...(takesBack ? ['restore:running'] : []),
+    ]
+
+    // The answer to the write is lost: the agent puts the previous file back, and so it is reported.
+    // An older one does not: that is the first time below.
+    if (takesBack) {
+      const original = readFileSync(w.instance.hbaFile, 'utf8')
       await w.injectHelper('hba.write', 'performed', 'crash')
+      const back = await reject()
+      expect(existsSync(w.requireNode().helperFaults)).toBe(false)
+      expect(readFileSync(w.instance.hbaFile, 'utf8')).toBe(original)
+      expect(await lets()).toBe(true)
+      expect([back.state, back.applyOutcome]).toEqual(['failed', 'not_applied'])
+      expect(await w.statementOf(back.id, HBA)).toEqual({
+        outcome: 'failed',
+        steps: [...lost, 'restore:succeeded'],
+      })
+    }
+
+    // The helper dies again before it puts the file back: the file keeps the new rules. The second
+    // time it has them already.
+    const again = { op: 'hba.restore', point: 'admitted' }
+    for (const time of ['first', 'second']) {
+      await w.injectHelper('hba.write', 'performed', 'crash', takesBack ? again : undefined)
       const op = await reject()
       expect(existsSync(w.requireNode().helperFaults), time).toBe(false)
       expect(readFileSync(w.instance.hbaFile, 'utf8')).toContain('exdb_drill')
@@ -115,6 +141,7 @@ describe('a crash of the helper at every effect point (host scenario)', () => {
         'error',
         'VERIFICATION_ERROR',
       ])
+      expect(await w.statementOf(op.id, HBA), time).toEqual({ outcome: 'failed', steps: lost })
       await release(op.id)
     }
     // Nothing fails: the agent loads the rules and says so.

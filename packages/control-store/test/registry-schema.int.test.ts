@@ -926,6 +926,8 @@ describe('upgrade from the accepted G3B schema', () => {
         '01MAJ5FAQJM8GBDVYMZYF86400',
         // The daily aggregates of statements leave after their retention.
         '01MAJ5H5AJDVJ7SKDFHSZ7TD8E',
+        // OD-75 (b) (2026-12-22): the objection window of critical break-glass activations.
+        '01MAJYP57YKR8BR0AK9KZR63BW',
       ])
       expect(after.verifications.every((v) => v.status === 'passed')).toBe(true)
       expect(after.state.status).toBe('current')

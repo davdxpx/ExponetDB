@@ -277,6 +277,36 @@ describe('backups of a target', () => {
     )
   })
 
+  it('says that nothing acts on the times and the retention of a policy', async () => {
+    const w = world()
+    w.policy = {
+      clusterId: CLUSTER,
+      policy: {
+        id: 'bpl_01M4S9000000000000000000P2',
+        clusterId: CLUSTER,
+        revision: 1,
+        state: 'active',
+        operationId: OPERATION,
+        createdAt: ago(60_000),
+        schedules: [{ kind: 'full', repositoryId: REPO, cron: '0 2 * * 0', enabled: true }],
+        retention: { fullCount: 4, differentialCount: null, logicalDays: null },
+        archiveTimeoutSeconds: null,
+        objectives: { rpoSeconds: 300, rtoSeconds: 3600 },
+        drillCadenceDays: 30,
+        sizeFloorPercent: 50,
+      },
+      source: 'control_store',
+      observedAt: new Date().toISOString(),
+    }
+    mountWave9(PATH, w)
+    const note =
+      /never starts or deletes a backup by itself.*times and the retention here are notes/
+    expect(await screen.findByText(note)).toBeInTheDocument()
+    expect(screen.getByText(`full at "0 2 * * 0" into ${REPO}`)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Plan a policy change' }))
+    expect(within(await screen.findByRole('dialog')).getByText(note)).toBeInTheDocument()
+  })
+
   it('says what is missing after a passed drill and a passed check that do not count', async () => {
     const w = world()
     w.catalog = catalog({

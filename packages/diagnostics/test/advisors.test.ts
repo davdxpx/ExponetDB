@@ -37,7 +37,7 @@ describe('the advisor catalog', () => {
   it('has unique rule ids in the four categories', () => {
     const ids = ADVISOR_RULES.map((r) => r.id)
     expect(new Set(ids).size).toBe(ids.length)
-    expect(ids).toHaveLength(17)
+    expect(ids).toHaveLength(18)
     for (const r of ADVISOR_RULES) {
       expect(['security', 'performance', 'operations', 'change_safety']).toContain(r.category)
       expect(r.id).toMatch(/^[a-z][a-z0-9_]{0,63}$/)

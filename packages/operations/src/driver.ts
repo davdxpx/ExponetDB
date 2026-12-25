@@ -136,31 +136,42 @@ export async function withLease<T>(
   const leaseMs = options.leaseMs ?? LEASE_MS
   // A failed renewal does not lose the lease: it is lost when the store says
   // another worker holds it, or when it ran out without a renewal (a margin
-  // of one renewal interval before its end).
+  // of one renewal interval before its end). A renewal that gets no answer at
+  // all (a connection that went silent) counts like a failed one.
   // The belief is kept on the monotonic clock: a wall clock stepped by NTP or by hand must neither
   // keep an expired lease alive nor end a healthy one (VC-040). The store judges in database time.
   let heldUntil = performance.now() + leaseMs
   const renewMs = options.renewMs ?? LEASE_RENEW_MS
+  const giveUp = () => {
+    clearInterval(timer)
+    clearTimeout(end)
+    controller.abort()
+  }
+  // Never more than a third of the lease: a renewal interval as long as the lease must not end it
+  // at once.
+  const margin = Math.min(renewMs, leaseMs / 3)
+  const armed = () => setTimeout(giveUp, Math.max(0, heldUntil - margin - performance.now()))
+  let end = armed()
   const timer = setInterval(() => {
     const attempt = performance.now()
     renewLease(store, claim.operation.operationId, options.workerId, leaseMs)
       .then((held) => {
+        if (controller.signal.aborted) return
         if (!held) {
-          controller.abort()
+          giveUp()
         } else {
           heldUntil = attempt + leaseMs
+          clearTimeout(end)
+          end = armed()
         }
       })
-      .catch(() => {
-        if (performance.now() >= heldUntil - renewMs) {
-          controller.abort()
-        }
-      })
+      .catch(() => undefined)
   }, renewMs)
   try {
     return await fn(controller.signal)
   } finally {
     clearInterval(timer)
+    clearTimeout(end)
   }
 }
 
@@ -378,6 +389,9 @@ async function drive(
               deadlineMs,
             )
             if (checked === DEADLINE) throw new StartDeadline()
+            // Giving up the lease stops the check: what it then reports is no finding about the
+            // target. Nothing has run, so this is a failed start, tried again.
+            if (leaseSignal.aborted) throw new OperationError('operation_lease_lost')
             let found = checked
             if (found.length === 0 && options.admit !== undefined) {
               found = await options.admit(sp, plan, operation)

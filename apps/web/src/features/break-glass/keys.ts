@@ -55,7 +55,20 @@ export function availabilityQuery(client: ApiClient, by: 'plan' | 'target', id: 
         query: by === 'plan' ? { plan: id } : { target: id },
         signal,
       }),
+    // A waiting grant becomes usable while the plan page is open.
+    refetchInterval: (query) =>
+      (query.state.data?.waitingGrant ?? null) === null ? false : BANNER_REFRESH_MS,
   })
+}
+
+/**
+ * A grant in its objection window is read again on the banner's period: it can open, be released
+ * or be revoked by someone else while the page is open.
+ */
+function whileWaiting(...grants: readonly (GrantRecord | undefined)[]): number | false {
+  return grants.some((grant) => grant?.objectionWindow?.waiting === true)
+    ? BANNER_REFRESH_MS
+    : false
 }
 
 export function myGrantsQuery(client: ApiClient, state: 'active' | 'all') {
@@ -66,6 +79,7 @@ export function myGrantsQuery(client: ApiClient, state: 'active' | 'all') {
         query: state === 'active' ? { state: 'active', limit: 50 } : { limit: 50 },
         signal,
       }),
+    refetchInterval: (query) => whileWaiting(...(query.state.data?.items ?? [])),
   })
 }
 
@@ -109,6 +123,7 @@ export function grantsQuery(client: ApiClient, filters: GrantFilters) {
         nextCursor: pages.find((page) => page.nextCursor !== null)?.nextCursor ?? null,
       }
     },
+    refetchInterval: (query) => whileWaiting(...(query.state.data?.items ?? [])),
   })
 }
 
@@ -129,6 +144,7 @@ export function grantQuery(client: ApiClient, grantId: string) {
     queryKey: breakGlassKeys.grant(grantId),
     queryFn: ({ signal }) =>
       client.operation('getBreakGlassGrant', { params: { grant: grantId }, signal }),
+    refetchInterval: (query) => whileWaiting(query.state.data?.grant),
   })
 }
 

@@ -1,4 +1,3 @@
-import { createServer } from 'node:net'
 import { fileURLToPath } from 'node:url'
 import { fixedClock } from '@exponetdb/kernel'
 import { MetricsRegistry, silentLogger } from '@exponetdb/observability'
@@ -8,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { loadWebAssets } from '../src/composition/access.ts'
 import { createPublicApp, httpMetrics } from '../src/interfaces/http/app.ts'
 import { WEB_CSP } from '../src/interfaces/http/web.ts'
+import { freePort } from './support/free-port.ts'
 
 /**
  * The CSP surface (Wave 8, order Phase 1; G8 criterion 7): every UI
@@ -23,18 +23,6 @@ const DIST = fileURLToPath(new URL('../../design-system/dist/', import.meta.url)
 let browser: Browser
 let origin = ''
 let close: () => void = () => undefined
-
-async function freePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const server = createServer()
-    server.once('error', reject)
-    server.listen(0, '127.0.0.1', () => {
-      const address = server.address()
-      const chosen = typeof address === 'object' && address !== null ? address.port : 0
-      server.close(() => resolve(chosen))
-    })
-  })
-}
 
 /**
  * The browser members the evaluated functions use. The server's TypeScript

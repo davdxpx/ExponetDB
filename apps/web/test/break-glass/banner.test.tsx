@@ -92,6 +92,54 @@ describe('the break-glass banner', () => {
     await waitFor(() => expect(document.querySelector('[data-banner="notification"]')).toBeNull())
   })
 
+  const OPENS = '2099-01-01T00:10:00Z'
+
+  it('says that the activator’s grant waits, from when it can be used, and keeps Revoke', async () => {
+    const w = quietWorld()
+    w.on(
+      'GET',
+      MINE,
+      grantList([
+        grantRecord({
+          expiresAt: '2099-01-01T00:40:00Z',
+          objectionWindow: { opensAt: OPENS, waiting: true, release: null },
+        }),
+      ]),
+    )
+    mountApp('/settings/products', w)
+    const banner = await strip('mine')
+    expect(banner.textContent).toContain(`Your break-glass grant on ${PATH} waits until`)
+    expect(banner.textContent).not.toContain('is active')
+    expect(within(banner).getByRole('button', { name: 'Revoke' })).toBeInTheDocument()
+  })
+
+  it('tells another owner who asked, for what, from when and how to object', async () => {
+    const w = quietWorld()
+    const base = notification().subject
+    w.on(
+      'GET',
+      INBOX,
+      notificationList([
+        notification({
+          subject: {
+            ...base,
+            activatedBy: { identityId: OTHER, label: 'human #2' },
+            rules: ['migration.destructive-backup'],
+            riskTier: 'critical',
+            opensAt: OPENS,
+          },
+        }),
+      ]),
+    )
+    mountApp('/settings/products', w)
+    const banner = await strip('notification')
+    expect(banner.textContent).toContain(
+      `human #2 asked for break-glass on ${PATH} for migration.destructive-backup.`,
+    )
+    expect(banner.textContent).toContain('It can be used from')
+    expect(banner.textContent).toContain('To object or to see its state, open the grant.')
+  })
+
   it('does not stack the activator’s own activation notice under their grant’s strip (UXT-4 N10)', async () => {
     const w = quietWorld()
     w.on('GET', MINE, grantList([grantRecord({ expiresAt: '2099-01-01T00:00:00Z' })]))

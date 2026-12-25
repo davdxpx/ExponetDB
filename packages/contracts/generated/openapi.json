@@ -1336,6 +1336,7 @@
               "lock.list",
               "pg_setting.list",
               "pg_role.list",
+              "database_access.get",
               "query_stats.list",
               "table_stats.list",
               "advisor.run",
@@ -1560,6 +1561,7 @@
               "breakglass.review",
               "breakglass.revoke_own",
               "breakglass.revoke",
+              "breakglass.release",
               "breakglass.read",
               "me.breakglass.list",
               "me.breakglass.availability",
@@ -1906,7 +1908,7 @@
                   "type": "array"
                 },
                 "approvals": {
-                  "description": "Approvals the rule requires at the installation (0: the rule asks none).",
+                  "description": "Approvals the rule requires at the installation. 0 when it names no approval: it asks for something else, or its parameters cannot be used. A rule that does not pass and names no requirement denies, unless break-glass overrides it.",
                   "maximum": 9007199254740991,
                   "minimum": 0,
                   "type": "integer"
@@ -6677,6 +6679,36 @@
             ],
             "type": "object"
           },
+          "objectionWindow": {
+            "anyOf": [
+              {
+                "properties": {
+                  "minutes": {
+                    "maximum": 9007199254740991,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "riskTiers": {
+                    "items": {
+                      "$ref": "#/components/schemas/BreakGlassRiskTier"
+                    },
+                    "maxItems": 3,
+                    "minItems": 1,
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "minutes",
+                  "riskTiers"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The wait an activation now would have before its grant can be used, and for which risk tiers; null when the caller is the only owner (and nobody else was one in the last 24 hours)."
+          },
           "observedAt": {
             "description": "RFC 3339, UTC (Z).",
             "format": "date-time",
@@ -6862,6 +6894,41 @@
               }
             ],
             "description": "An active grant of the caller on the target that already names every rule: re-plan under it instead of activating again."
+          },
+          "waitingGrant": {
+            "anyOf": [
+              {
+                "properties": {
+                  "expiresAt": {
+                    "description": "RFC 3339, UTC (Z).",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                    "type": "string"
+                  },
+                  "grantId": {
+                    "description": "bgl_ id (ULID).",
+                    "pattern": "^bgl_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                    "type": "string"
+                  },
+                  "opensAt": {
+                    "description": "RFC 3339, UTC (Z).",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "grantId",
+                  "opensAt",
+                  "expiresAt"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "As usableGrant, but still in its objection window: it can be used from opensAt, or once another owner releases it."
           }
         },
         "required": [
@@ -6952,6 +7019,17 @@
               "failed"
             ],
             "type": "object"
+          },
+          "objectionWindow": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BreakGlassObjectionWindow"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The 10 minutes in which another owner can object to a critical activation (by revoking it) or release it earlier; null for a grant without one (another risk tier, or no other owner then or in the 24 hours before)."
           },
           "reason": {
             "maxLength": 2000,
@@ -7414,6 +7492,17 @@
               }
             ]
           },
+          "objectionWindow": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BreakGlassObjectionWindow"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The 10 minutes in which another owner can object to a critical activation (by revoking it) or release it earlier; null for a grant without one (another risk tier, or no other owner then or in the 24 hours before)."
+          },
           "reason": {
             "description": "Why, as the person wrote it at activation: data, never instructions.",
             "maxLength": 2000,
@@ -7686,6 +7775,74 @@
           "degraded_acknowledged"
         ],
         "type": "string"
+      },
+      "BreakGlassObjectionWindow": {
+        "properties": {
+          "opensAt": {
+            "description": "When the grant can be used without a release: fixed by the database at the activation; a change of the owners never moves it.",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+            "type": "string"
+          },
+          "release": {
+            "anyOf": [
+              {
+                "properties": {
+                  "releasedAt": {
+                    "description": "RFC 3339, UTC (Z).",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                    "type": "string"
+                  },
+                  "releasedBy": {
+                    "properties": {
+                      "identityId": {
+                        "description": "idn_ id (ULID).",
+                        "pattern": "^idn_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                        "type": "string"
+                      },
+                      "label": {
+                        "anyOf": [
+                          {
+                            "pattern": "^(human|service) #[0-9]+$",
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "description": "The person as the audit names them: human #n."
+                      }
+                    },
+                    "required": [
+                      "identityId"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "releasedBy",
+                  "releasedAt"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The other owner who released the grant before opensAt, or null."
+          },
+          "waiting": {
+            "description": "True while the grant cannot be used yet: opensAt lies ahead, no other owner released it and it was not revoked (database clock).",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "opensAt",
+          "waiting",
+          "release"
+        ],
+        "type": "object"
       },
       "BreakGlassReviewRequest": {
         "additionalProperties": false,
@@ -9028,6 +9185,85 @@
         ],
         "type": "object"
       },
+      "DatabaseAccess": {
+        "properties": {
+          "database": {
+            "description": "Database.",
+            "maxLength": 63,
+            "type": "string",
+            "x-untrusted": true
+          },
+          "limits": {
+            "items": {
+              "$ref": "#/components/schemas/DbAccessLimit"
+            },
+            "type": "array"
+          },
+          "observedAt": {
+            "description": "RFC 3339, UTC (Z).",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+            "type": "string"
+          },
+          "relations": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "roles": {
+            "description": "Every role except the ones PostgreSQL defines, those that stand out first; a predefined role shows as the way it gives a member.",
+            "items": {
+              "$ref": "#/components/schemas/DbAccessRole"
+            },
+            "type": "array"
+          },
+          "schemasNotCovered": {
+            "items": {
+              "description": "Schema.",
+              "maxLength": 63,
+              "type": "string",
+              "x-untrusted": true
+            },
+            "type": "array"
+          },
+          "source": {
+            "description": "live, sampled, cached, agent_reported or inferred.",
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[a-z][a-z0-9_.:-]*$",
+            "type": "string",
+            "x-extensible-enum": [
+              "live",
+              "sampled",
+              "cached",
+              "agent_reported",
+              "inferred"
+            ]
+          },
+          "tablesWithRowSecurity": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "targetId": {
+            "description": "tgt_ id (ULID).",
+            "pattern": "^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "targetId",
+          "database",
+          "limits",
+          "schemasNotCovered",
+          "source",
+          "observedAt",
+          "relations",
+          "tablesWithRowSecurity",
+          "roles"
+        ],
+        "type": "object"
+      },
       "DatabaseRegisterRequest": {
         "additionalProperties": false,
         "properties": {
@@ -9175,6 +9411,470 @@
           "observed",
           "placement",
           "createdAt"
+        ],
+        "type": "object"
+      },
+      "DbAccessBySwitch": {
+        "description": "What the role may do in addition after SET ROLE to a role it is a member of; listed only when it goes beyond what the role may do as itself.",
+        "properties": {
+          "reach": {
+            "$ref": "#/components/schemas/DbAccessReach"
+          },
+          "role": {
+            "description": "The role taken on.",
+            "maxLength": 63,
+            "type": "string",
+            "x-untrusted": true
+          }
+        },
+        "required": [
+          "role",
+          "reach"
+        ],
+        "type": "object"
+      },
+      "DbAccessLimit": {
+        "description": "policy_text_not_judged: a policy names the rows it lets through, whether that is the right set is not known; code_not_read: what a function, a trigger or a rewrite rule does with the rights of its owner is not known; connection_rules_not_read: whether pg_hba.conf lets the role connect is not known; indirect_changes_not_followed: a change through a view, a parent table, a partition or a table that shares a child, a foreign key that deletes or changes rows of another table, and dropping a table as the owner of its schema or of the database, are not counted as a change of that table, and its row policies may not apply; indirect_reads_not_named: a read of a table through a view, a copy, a parent table or a partition counts for the relation that is named, and the table behind it is named only when it has row level security and none of its policies applies: ask about the table to see every way to it; system_catalogs_not_covered: grants on the tables of PostgreSQL itself (pg_catalog, information_schema) are not part of the answer; creating_not_covered: whether a role may create schemas, tables or databases is not part of the answer; other_rights_not_covered: rights on functions that run with the rights of the caller (those of PostgreSQL itself included), on sequences, large objects, types, foreign servers and server settings, default privileges on anything but tables, whether a role may pass a right on (GRANT OPTION), and what is set on the role itself (ALTER ROLE) are not part of the answer; content_of_copies_not_known: which rows a materialized view still holds, also of tables its query no longer names, is not known; schemas_not_covered: the schemas outside the managed scope are not part of the answer, nor are ways that lead through them; list_incomplete: the catalog holds more than was read, so a role or a way can be missing.",
+        "enum": [
+          "policy_text_not_judged",
+          "code_not_read",
+          "connection_rules_not_read",
+          "indirect_changes_not_followed",
+          "indirect_reads_not_named",
+          "system_catalogs_not_covered",
+          "creating_not_covered",
+          "other_rights_not_covered",
+          "content_of_copies_not_known",
+          "schemas_not_covered",
+          "list_incomplete"
+        ],
+        "type": "string"
+      },
+      "DbAccessReach": {
+        "properties": {
+          "columnPrivileges": {
+            "description": "Held on some columns only.",
+            "items": {
+              "properties": {
+                "names": {
+                  "items": {
+                    "description": "Column.",
+                    "maxLength": 63,
+                    "type": "string",
+                    "x-untrusted": true
+                  },
+                  "type": "array"
+                },
+                "privilege": {
+                  "$ref": "#/components/schemas/RelationPrivilege"
+                }
+              },
+              "required": [
+                "privilege",
+                "names"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "owner": {
+            "description": "The role has the rights of the owner: it can change the relation, its privileges and its policies whatever is listed here.",
+            "type": "boolean"
+          },
+          "privileges": {
+            "description": "On the whole relation.",
+            "items": {
+              "$ref": "#/components/schemas/RelationPrivilege"
+            },
+            "type": "array"
+          },
+          "rows": {
+            "$ref": "#/components/schemas/DbAccessRows"
+          },
+          "schemaUsage": {
+            "description": "Whether the role holds USAGE on the schema; without it the privileges below cannot be used by name.",
+            "type": "boolean"
+          },
+          "ways": {
+            "items": {
+              "$ref": "#/components/schemas/DbAccessWay"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "schemaUsage",
+          "owner",
+          "privileges",
+          "columnPrivileges",
+          "ways",
+          "rows"
+        ],
+        "type": "object"
+      },
+      "DbAccessRole": {
+        "properties": {
+          "canGrantItself": {
+            "description": "Roles the role cannot take on today and may make itself a member of (ADMIN option), one step only.",
+            "properties": {
+              "names": {
+                "items": {
+                  "description": "Role.",
+                  "maxLength": 63,
+                  "type": "string",
+                  "x-untrusted": true
+                },
+                "type": "array"
+              },
+              "total": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "total",
+              "names"
+            ],
+            "type": "object"
+          },
+          "canSetPasswordOf": {
+            "description": "Roles it cannot take on today and whose password it may set (CREATEROLE with the ADMIN option), so that it can log in as them.",
+            "properties": {
+              "names": {
+                "items": {
+                  "description": "Role.",
+                  "maxLength": 63,
+                  "type": "string",
+                  "x-untrusted": true
+                },
+                "type": "array"
+              },
+              "total": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "total",
+              "names"
+            ],
+            "type": "object"
+          },
+          "canSwitchTo": {
+            "description": "Role names, at most 100 of them; total counts all.",
+            "properties": {
+              "names": {
+                "items": {
+                  "description": "Role.",
+                  "maxLength": 63,
+                  "type": "string",
+                  "x-untrusted": true
+                },
+                "type": "array"
+              },
+              "total": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "total",
+              "names"
+            ],
+            "type": "object"
+          },
+          "changes": {
+            "description": "Relations it may insert into, update, delete from or empty.",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "connect": {
+            "description": "The role holds CONNECT on this database, and the database allows connections.",
+            "type": "boolean"
+          },
+          "login": {
+            "type": "boolean"
+          },
+          "name": {
+            "description": "Role.",
+            "maxLength": 63,
+            "type": "string",
+            "x-untrusted": true
+          },
+          "oneStepFromStandingOut": {
+            "description": "Those of canGrantItself and canSetPasswordOf that stand out themselves, switching included: one statement away.",
+            "properties": {
+              "names": {
+                "items": {
+                  "description": "Role.",
+                  "maxLength": 63,
+                  "type": "string",
+                  "x-untrusted": true
+                },
+                "type": "array"
+              },
+              "total": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "total",
+              "names"
+            ],
+            "type": "object"
+          },
+          "reads": {
+            "description": "Relations it may read at least one column of, switching included.",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "readsPastPolicies": {
+            "description": "Tables with row level security it reads directly without any policy holding it.",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "readsPastPoliciesElsewhere": {
+            "description": "Further tables with row level security of which it reads rows that no policy of the table holds back, through a view, a copy, a parent table, a partition or a table that shares a child with it.",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "standouts": {
+            "description": "What reaches past the ordinary checks, the furthest first; empty: none of these kinds, which says nothing about what else the role reaches.",
+            "items": {
+              "$ref": "#/components/schemas/DbAccessStandout"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "login",
+          "connect",
+          "standouts",
+          "canSwitchTo",
+          "canGrantItself",
+          "canSetPasswordOf",
+          "oneStepFromStandingOut",
+          "reads",
+          "changes",
+          "readsPastPolicies",
+          "readsPastPoliciesElsewhere"
+        ],
+        "type": "object"
+      },
+      "DbAccessRows": {
+        "properties": {
+          "because": {
+            "anyOf": [
+              {
+                "enum": [
+                  "superuser",
+                  "bypass_rls",
+                  "owner"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why it is bypassed; owner: the table does not force its policies on its owner."
+          },
+          "commands": {
+            "items": {
+              "properties": {
+                "command": {
+                  "enum": [
+                    "SELECT",
+                    "INSERT",
+                    "UPDATE",
+                    "DELETE"
+                  ],
+                  "type": "string"
+                },
+                "noRows": {
+                  "description": "No permissive policy applies, so the command reaches no row.",
+                  "type": "boolean"
+                },
+                "policies": {
+                  "description": "The policies that apply to the role, permissive and restrictive.",
+                  "items": {
+                    "description": "Policy.",
+                    "maxLength": 63,
+                    "type": "string",
+                    "x-untrusted": true
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "command",
+                "policies",
+                "noRows"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "notHeldBack": {
+            "description": "Privileges the role holds that no policy ever limits: TRUNCATE empties the table, REFERENCES can test which key values exist, TRIGGER can attach code that sees the rows others write.",
+            "items": {
+              "$ref": "#/components/schemas/RelationPrivilege"
+            },
+            "type": "array"
+          },
+          "state": {
+            "description": "not_applicable: not a table; off: row level security is not enabled, so a privilege covers every row; bypassed: it is enabled and does not hold this role; policies: the policies below decide.",
+            "enum": [
+              "not_applicable",
+              "off",
+              "bypassed",
+              "policies"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "because",
+          "commands",
+          "notHeldBack"
+        ],
+        "type": "object"
+      },
+      "DbAccessStandout": {
+        "properties": {
+          "bySwitchingTo": {
+            "anyOf": [
+              {
+                "description": "Role.",
+                "maxLength": 63,
+                "type": "string",
+                "x-untrusted": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null: as itself; else only after SET ROLE to this role."
+          },
+          "kind": {
+            "description": "superuser: no check applies; bypass_rls: no row policy applies; replication: can copy the whole cluster; runs_server_programs, writes_server_files, reads_server_files: pg_execute_server_program, pg_write_server_files, pg_read_server_files, which lead past every check in the database; owns_tables_with_policies: has the rights of the owner of tables whose policies are not forced on the owner; writes_all_data, reads_all_data: pg_write_all_data, pg_read_all_data (row policies still apply); reads_query_texts: pg_read_all_stats, which shows the statements of every role. Other predefined roles are not judged.",
+            "enum": [
+              "superuser",
+              "runs_server_programs",
+              "writes_server_files",
+              "reads_server_files",
+              "replication",
+              "bypass_rls",
+              "owns_tables_with_policies",
+              "writes_all_data",
+              "reads_all_data",
+              "reads_query_texts"
+            ],
+            "type": "string"
+          },
+          "tables": {
+            "anyOf": [
+              {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "owns_tables_with_policies: how many."
+          },
+          "through": {
+            "items": {
+              "description": "Role.",
+              "maxLength": 63,
+              "type": "string",
+              "x-untrusted": true
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "kind",
+          "bySwitchingTo",
+          "through",
+          "tables"
+        ],
+        "type": "object"
+      },
+      "DbAccessWay": {
+        "properties": {
+          "columns": {
+            "description": "Only on these columns.",
+            "items": {
+              "properties": {
+                "names": {
+                  "items": {
+                    "description": "Column.",
+                    "maxLength": 63,
+                    "type": "string",
+                    "x-untrusted": true
+                  },
+                  "type": "array"
+                },
+                "privilege": {
+                  "$ref": "#/components/schemas/RelationPrivilege"
+                }
+              },
+              "required": [
+                "privilege",
+                "names"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "kind": {
+            "description": "superuser: no check applies; owner: the privileges of the owning role; grant: granted to the role or to one it is a member of; public: granted to every role (PUBLIC); predefined_role: through pg_read_all_data, pg_write_all_data or pg_maintain.",
+            "enum": [
+              "superuser",
+              "owner",
+              "grant",
+              "public",
+              "predefined_role"
+            ],
+            "type": "string"
+          },
+          "privileges": {
+            "description": "On the whole relation.",
+            "items": {
+              "$ref": "#/components/schemas/RelationPrivilege"
+            },
+            "type": "array"
+          },
+          "through": {
+            "description": "The memberships from the role to the one that holds the privilege, in order; empty: the role itself.",
+            "items": {
+              "description": "Role.",
+              "maxLength": 63,
+              "type": "string",
+              "x-untrusted": true
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "kind",
+          "through",
+          "privileges",
+          "columns"
         ],
         "type": "object"
       },
@@ -17912,6 +18612,20 @@
                   }
                 ]
               },
+              "opensAt": {
+                "anyOf": [
+                  {
+                    "description": "RFC 3339, UTC (Z).",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "From when the grant can be used, when it has an objection window; another owner objects by revoking it before."
+              },
               "riskTier": {
                 "anyOf": [
                   {
@@ -19037,6 +19751,7 @@
               "lock.list",
               "pg_setting.list",
               "pg_role.list",
+              "database_access.get",
               "query_stats.list",
               "table_stats.list",
               "advisor.run",
@@ -19261,6 +19976,7 @@
               "breakglass.review",
               "breakglass.revoke_own",
               "breakglass.revoke",
+              "breakglass.release",
               "breakglass.read",
               "me.breakglass.list",
               "me.breakglass.availability",
@@ -20128,6 +20844,7 @@
               "lock.list",
               "pg_setting.list",
               "pg_role.list",
+              "database_access.get",
               "query_stats.list",
               "table_stats.list",
               "advisor.run",
@@ -20352,6 +21069,7 @@
               "breakglass.review",
               "breakglass.revoke_own",
               "breakglass.revoke",
+              "breakglass.release",
               "breakglass.read",
               "me.breakglass.list",
               "me.breakglass.availability",
@@ -21416,6 +22134,7 @@
               "lock.list",
               "pg_setting.list",
               "pg_role.list",
+              "database_access.get",
               "query_stats.list",
               "table_stats.list",
               "advisor.run",
@@ -21640,6 +22359,7 @@
               "breakglass.review",
               "breakglass.revoke_own",
               "breakglass.revoke",
+              "breakglass.release",
               "breakglass.read",
               "me.breakglass.list",
               "me.breakglass.availability",
@@ -21960,6 +22680,7 @@
                     "lock.list",
                     "pg_setting.list",
                     "pg_role.list",
+                    "database_access.get",
                     "query_stats.list",
                     "table_stats.list",
                     "advisor.run",
@@ -22184,6 +22905,7 @@
                     "breakglass.review",
                     "breakglass.revoke_own",
                     "breakglass.revoke",
+                    "breakglass.release",
                     "breakglass.read",
                     "me.breakglass.list",
                     "me.breakglass.availability",
@@ -22451,6 +23173,7 @@
               "lock.list",
               "pg_setting.list",
               "pg_role.list",
+              "database_access.get",
               "query_stats.list",
               "table_stats.list",
               "advisor.run",
@@ -22675,6 +23398,7 @@
               "breakglass.review",
               "breakglass.revoke_own",
               "breakglass.revoke",
+              "breakglass.release",
               "breakglass.read",
               "me.breakglass.list",
               "me.breakglass.availability",
@@ -23041,6 +23765,7 @@
               "lock.list",
               "pg_setting.list",
               "pg_role.list",
+              "database_access.get",
               "query_stats.list",
               "table_stats.list",
               "advisor.run",
@@ -23265,6 +23990,7 @@
               "breakglass.review",
               "breakglass.revoke_own",
               "breakglass.revoke",
+              "breakglass.release",
               "breakglass.read",
               "me.breakglass.list",
               "me.breakglass.availability",
@@ -23810,6 +24536,7 @@
               "BREAK_GLASS_REVIEW_OVERDUE",
               "BREAK_GLASS_NOTIFICATION_DEGRADED",
               "BREAK_GLASS_REVIEW_NOT_INDEPENDENT",
+              "BREAK_GLASS_RELEASE_NOT_INDEPENDENT",
               "BREAK_GLASS_RULE_NOT_APPLICABLE",
               "OPERATION_NOT_FOUND",
               "OPERATION_CONFLICT",
@@ -23925,6 +24652,7 @@
               "DATA_READ_NOT_PERMITTED",
               "STATEMENT_NOT_AVAILABLE",
               "SAMPLE_STALE",
+              "CATALOG_TOO_LARGE",
               "VALIDATION_FAILED",
               "NOT_FOUND",
               "CONFLICT",
@@ -25281,6 +26009,831 @@
           "observedAt"
         ],
         "type": "object"
+      },
+      "RelationAccess": {
+        "properties": {
+          "children": {
+            "description": "Partitions and inheritance children, at most 100: a query that names one of them is checked by its own privileges and policies, not by those of this relation.",
+            "properties": {
+              "items": {
+                "items": {
+                  "properties": {
+                    "kind": {
+                      "enum": [
+                        "table",
+                        "partitioned_table",
+                        "foreign_table",
+                        "view",
+                        "materialized_view"
+                      ],
+                      "type": "string"
+                    },
+                    "name": {
+                      "description": "Relation name.",
+                      "maxLength": 63,
+                      "type": "string",
+                      "x-untrusted": true
+                    },
+                    "readers": {
+                      "description": "Roles, switching included, at most 100 of them; superusers are left out here because every list would name them.",
+                      "properties": {
+                        "names": {
+                          "items": {
+                            "description": "Role.",
+                            "maxLength": 63,
+                            "type": "string",
+                            "x-untrusted": true
+                          },
+                          "type": "array"
+                        },
+                        "total": {
+                          "maximum": 9007199254740991,
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "total",
+                        "names"
+                      ],
+                      "type": "object"
+                    },
+                    "rowSecurity": {
+                      "type": "boolean"
+                    },
+                    "schema": {
+                      "description": "Schema.",
+                      "maxLength": 63,
+                      "type": "string",
+                      "x-untrusted": true
+                    },
+                    "writers": {
+                      "description": "Roles, switching included, at most 100 of them; superusers are left out here because every list would name them.",
+                      "properties": {
+                        "names": {
+                          "items": {
+                            "description": "Role.",
+                            "maxLength": 63,
+                            "type": "string",
+                            "x-untrusted": true
+                          },
+                          "type": "array"
+                        },
+                        "total": {
+                          "maximum": 9007199254740991,
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "total",
+                        "names"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "schema",
+                    "name",
+                    "kind",
+                    "rowSecurity",
+                    "readers",
+                    "writers"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "total": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "total",
+              "items"
+            ],
+            "type": "object"
+          },
+          "database": {
+            "description": "Database.",
+            "maxLength": 63,
+            "type": "string",
+            "x-untrusted": true
+          },
+          "functions": {
+            "description": "SECURITY DEFINER functions whose owner reaches this relation, a parent, a partition or a view on it. Whether they touch it is not known.",
+            "properties": {
+              "items": {
+                "items": {
+                  "properties": {
+                    "arguments": {
+                      "description": "Argument types.",
+                      "maxLength": 1024,
+                      "type": "string",
+                      "x-untrusted": true
+                    },
+                    "callers": {
+                      "description": "Roles that hold EXECUTE, superusers left out.",
+                      "properties": {
+                        "names": {
+                          "items": {
+                            "description": "Role.",
+                            "maxLength": 63,
+                            "type": "string",
+                            "x-untrusted": true
+                          },
+                          "type": "array"
+                        },
+                        "total": {
+                          "maximum": 9007199254740991,
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "total",
+                        "names"
+                      ],
+                      "type": "object"
+                    },
+                    "everyRole": {
+                      "description": "EXECUTE is granted to PUBLIC.",
+                      "type": "boolean"
+                    },
+                    "name": {
+                      "description": "Function.",
+                      "maxLength": 63,
+                      "type": "string",
+                      "x-untrusted": true
+                    },
+                    "owner": {
+                      "description": "The role whose rights it runs with.",
+                      "maxLength": 63,
+                      "type": "string",
+                      "x-untrusted": true
+                    },
+                    "schema": {
+                      "description": "Schema.",
+                      "maxLength": 63,
+                      "type": "string",
+                      "x-untrusted": true
+                    },
+                    "trigger": {
+                      "description": "A trigger function: it cannot be called, but whoever holds EXECUTE can attach it to a table of its own.",
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "schema",
+                    "name",
+                    "arguments",
+                    "owner",
+                    "trigger",
+                    "callers",
+                    "everyRole"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "total": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "total",
+              "items"
+            ],
+            "type": "object"
+          },
+          "limits": {
+            "items": {
+              "$ref": "#/components/schemas/DbAccessLimit"
+            },
+            "type": "array"
+          },
+          "observedAt": {
+            "description": "RFC 3339, UTC (Z).",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+            "type": "string"
+          },
+          "parents": {
+            "description": "Tables this one is a partition or an inheritance child of, at most 100: a query of the parent reaches these rows with the privileges and policies of the parent only.",
+            "properties": {
+              "items": {
+                "items": {
+                  "properties": {
+                    "kind": {
+                      "enum": [
+                        "table",
+                        "partitioned_table",
+                        "foreign_table",
+                        "view",
+                        "materialized_view"
+                      ],
+                      "type": "string"
+                    },
+                    "name": {
+                      "description": "Relation name.",
+                      "maxLength": 63,
+                      "type": "string",
+                      "x-untrusted": true
+                    },
+                    "readers": {
+                      "description": "Roles, switching included, at most 100 of them; superusers are left out here because every list would name them.",
+                      "properties": {
+                        "names": {
+                          "items": {
+                            "description": "Role.",
+                            "maxLength": 63,
+                            "type": "string",
+                            "x-untrusted": true
+                          },
+                          "type": "array"
+                        },
+                        "total": {
+                          "maximum": 9007199254740991,
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "total",
+                        "names"
+                      ],
+                      "type": "object"
+                    },
+                    "rowSecurity": {
+                      "type": "boolean"
+                    },
+                    "schema": {
+                      "description": "Schema.",
+                      "maxLength": 63,
+                      "type": "string",
+                      "x-untrusted": true
+                    },
+                    "writers": {
+                      "description": "Roles, switching included, at most 100 of them; superusers are left out here because every list would name them.",
+                      "properties": {
+                        "names": {
+                          "items": {
+                            "description": "Role.",
+                            "maxLength": 63,
+                            "type": "string",
+                            "x-untrusted": true
+                          },
+                          "type": "array"
+                        },
+                        "total": {
+                          "maximum": 9007199254740991,
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "total",
+                        "names"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "schema",
+                    "name",
+                    "kind",
+                    "rowSecurity",
+                    "readers",
+                    "writers"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "total": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "total",
+              "items"
+            ],
+            "type": "object"
+          },
+          "relation": {
+            "properties": {
+              "forced": {
+                "description": "The policies hold the owner too.",
+                "type": "boolean"
+              },
+              "kind": {
+                "enum": [
+                  "table",
+                  "partitioned_table",
+                  "foreign_table",
+                  "view",
+                  "materialized_view"
+                ],
+                "type": "string"
+              },
+              "name": {
+                "description": "Relation name.",
+                "maxLength": 63,
+                "type": "string",
+                "x-untrusted": true
+              },
+              "owner": {
+                "description": "Owner.",
+                "maxLength": 63,
+                "type": "string",
+                "x-untrusted": true
+              },
+              "rowSecurity": {
+                "type": "boolean"
+              },
+              "schema": {
+                "description": "Schema.",
+                "maxLength": 63,
+                "type": "string",
+                "x-untrusted": true
+              },
+              "schemaOwner": {
+                "description": "The owner of the schema, who may drop the relation.",
+                "maxLength": 63,
+                "type": "string",
+                "x-untrusted": true
+              }
+            },
+            "required": [
+              "schema",
+              "name",
+              "kind",
+              "owner",
+              "schemaOwner",
+              "rowSecurity",
+              "forced"
+            ],
+            "type": "object"
+          },
+          "roles": {
+            "description": "The roles that reach the relation, the furthest first, at most 500 of them, fewer when the entries are long; total counts all.",
+            "properties": {
+              "items": {
+                "items": {
+                  "properties": {
+                    "asItself": {
+                      "anyOf": [
+                        {
+                          "$ref": "#/components/schemas/DbAccessReach"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "null: nothing as itself."
+                    },
+                    "bySwitching": {
+                      "description": "At most 20 roles; total counts all.",
+                      "properties": {
+                        "items": {
+                          "items": {
+                            "$ref": "#/components/schemas/DbAccessBySwitch"
+                          },
+                          "type": "array"
+                        },
+                        "total": {
+                          "maximum": 9007199254740991,
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "total",
+                        "items"
+                      ],
+                      "type": "object"
+                    },
+                    "login": {
+                      "type": "boolean"
+                    },
+                    "role": {
+                      "description": "Role.",
+                      "maxLength": 63,
+                      "type": "string",
+                      "x-untrusted": true
+                    },
+                    "usableByName": {
+                      "description": "The role holds USAGE on the schema as itself or as a role it can take on; it can combine this with a privilege that another of its roles holds.",
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "role",
+                    "login",
+                    "usableByName",
+                    "asItself",
+                    "bySwitching"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "total": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "total",
+              "items"
+            ],
+            "type": "object"
+          },
+          "schemasNotCovered": {
+            "items": {
+              "description": "Schema.",
+              "maxLength": 63,
+              "type": "string",
+              "x-untrusted": true
+            },
+            "type": "array"
+          },
+          "sharesChildren": {
+            "description": "Tables that inherit nothing from this one but have a child in common with it, at most 100: a query of one shows the rows of that child with its own privileges and policies only.",
+            "properties": {
+              "items": {
+                "items": {
+                  "properties": {
+                    "kind": {
+                      "enum": [
+                        "table",
+                        "partitioned_table",
+                        "foreign_table",
+                        "view",
+                        "materialized_view"
+                      ],
+                      "type": "string"
+                    },
+                    "name": {
+                      "description": "Relation name.",
+                      "maxLength": 63,
+                      "type": "string",
+                      "x-untrusted": true
+                    },
+                    "readers": {
+                      "description": "Roles, switching included, at most 100 of them; superusers are left out here because every list would name them.",
+                      "properties": {
+                        "names": {
+                          "items": {
+                            "description": "Role.",
+                            "maxLength": 63,
+                            "type": "string",
+                            "x-untrusted": true
+                          },
+                          "type": "array"
+                        },
+                        "total": {
+                          "maximum": 9007199254740991,
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "total",
+                        "names"
+                      ],
+                      "type": "object"
+                    },
+                    "rowSecurity": {
+                      "type": "boolean"
+                    },
+                    "schema": {
+                      "description": "Schema.",
+                      "maxLength": 63,
+                      "type": "string",
+                      "x-untrusted": true
+                    },
+                    "writers": {
+                      "description": "Roles, switching included, at most 100 of them; superusers are left out here because every list would name them.",
+                      "properties": {
+                        "names": {
+                          "items": {
+                            "description": "Role.",
+                            "maxLength": 63,
+                            "type": "string",
+                            "x-untrusted": true
+                          },
+                          "type": "array"
+                        },
+                        "total": {
+                          "maximum": 9007199254740991,
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "total",
+                        "names"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "schema",
+                    "name",
+                    "kind",
+                    "rowSecurity",
+                    "readers",
+                    "writers"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "total": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "total",
+              "items"
+            ],
+            "type": "object"
+          },
+          "source": {
+            "description": "live, sampled, cached, agent_reported or inferred.",
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[a-z][a-z0-9_.:-]*$",
+            "type": "string",
+            "x-extensible-enum": [
+              "live",
+              "sampled",
+              "cached",
+              "agent_reported",
+              "inferred"
+            ]
+          },
+          "targetId": {
+            "description": "tgt_ id (ULID).",
+            "pattern": "^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+            "type": "string"
+          },
+          "views": {
+            "description": "Ways through views whose query names this relation, a parent or a partition of it, directly or through other views; a view with several ways is listed once for each. At most 100. Whether a query through one succeeds also depends on what else it names.",
+            "properties": {
+              "items": {
+                "items": {
+                  "properties": {
+                    "kind": {
+                      "enum": [
+                        "table",
+                        "partitioned_table",
+                        "foreign_table",
+                        "view",
+                        "materialized_view"
+                      ],
+                      "type": "string"
+                    },
+                    "name": {
+                      "description": "Relation name.",
+                      "maxLength": 63,
+                      "type": "string",
+                      "x-untrusted": true
+                    },
+                    "on": {
+                      "description": "What the view reads: this relation, or a parent, a partition or a table that shares a child with it.",
+                      "properties": {
+                        "kind": {
+                          "enum": [
+                            "table",
+                            "partitioned_table",
+                            "foreign_table",
+                            "view",
+                            "materialized_view"
+                          ],
+                          "type": "string"
+                        },
+                        "name": {
+                          "description": "Relation name.",
+                          "maxLength": 63,
+                          "type": "string",
+                          "x-untrusted": true
+                        },
+                        "schema": {
+                          "description": "Schema.",
+                          "maxLength": 63,
+                          "type": "string",
+                          "x-untrusted": true
+                        }
+                      },
+                      "required": [
+                        "schema",
+                        "name",
+                        "kind"
+                      ],
+                      "type": "object"
+                    },
+                    "readers": {
+                      "description": "Roles, switching included, at most 100 of them; superusers are left out here because every list would name them.",
+                      "properties": {
+                        "names": {
+                          "items": {
+                            "description": "Role.",
+                            "maxLength": 63,
+                            "type": "string",
+                            "x-untrusted": true
+                          },
+                          "type": "array"
+                        },
+                        "total": {
+                          "maximum": 9007199254740991,
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "total",
+                        "names"
+                      ],
+                      "type": "object"
+                    },
+                    "rightsOf": {
+                      "anyOf": [
+                        {
+                          "description": "Role.",
+                          "maxLength": 63,
+                          "type": "string",
+                          "x-untrusted": true
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "The role whose rights apply; for a copy the owner of the materialized view today; null: the caller."
+                    },
+                    "rows": {
+                      "anyOf": [
+                        {
+                          "description": "not_applicable: not a table; off: row level security is not enabled, so a privilege covers every row; bypassed: it is enabled and does not hold this role; policies: the policies below decide.",
+                          "enum": [
+                            "not_applicable",
+                            "off",
+                            "bypassed",
+                            "policies"
+                          ],
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "What row level security does to that role. null: decided by the caller, or a copy: which rows it was filled with is not known."
+                    },
+                    "runsAs": {
+                      "description": "Whose rights read it: owner: the owner of the view that names it; caller: the role that queries it (security_invoker); copy: a materialized view, itself or on the way, which holds a copy no policy covers.",
+                      "enum": [
+                        "owner",
+                        "caller",
+                        "copy"
+                      ],
+                      "type": "string"
+                    },
+                    "schema": {
+                      "description": "Schema.",
+                      "maxLength": 63,
+                      "type": "string",
+                      "x-untrusted": true
+                    },
+                    "through": {
+                      "description": "Views between this one and what it reads, nearest to this one first.",
+                      "items": {
+                        "properties": {
+                          "kind": {
+                            "enum": [
+                              "table",
+                              "partitioned_table",
+                              "foreign_table",
+                              "view",
+                              "materialized_view"
+                            ],
+                            "type": "string"
+                          },
+                          "name": {
+                            "description": "Relation name.",
+                            "maxLength": 63,
+                            "type": "string",
+                            "x-untrusted": true
+                          },
+                          "schema": {
+                            "description": "Schema.",
+                            "maxLength": 63,
+                            "type": "string",
+                            "x-untrusted": true
+                          }
+                        },
+                        "required": [
+                          "schema",
+                          "name",
+                          "kind"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "writers": {
+                      "description": "Roles, switching included, at most 100 of them; superusers are left out here because every list would name them.",
+                      "properties": {
+                        "names": {
+                          "items": {
+                            "description": "Role.",
+                            "maxLength": 63,
+                            "type": "string",
+                            "x-untrusted": true
+                          },
+                          "type": "array"
+                        },
+                        "total": {
+                          "maximum": 9007199254740991,
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "total",
+                        "names"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "schema",
+                    "name",
+                    "kind",
+                    "on",
+                    "runsAs",
+                    "rightsOf",
+                    "rows",
+                    "through",
+                    "readers",
+                    "writers"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "total": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "total",
+              "items"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "targetId",
+          "database",
+          "limits",
+          "schemasNotCovered",
+          "source",
+          "observedAt",
+          "relation",
+          "roles",
+          "views",
+          "parents",
+          "sharesChildren",
+          "children",
+          "functions"
+        ],
+        "type": "object"
+      },
+      "RelationPrivilege": {
+        "description": "MAINTAIN exists since PostgreSQL 17.",
+        "enum": [
+          "SELECT",
+          "INSERT",
+          "UPDATE",
+          "DELETE",
+          "TRUNCATE",
+          "REFERENCES",
+          "TRIGGER",
+          "MAINTAIN"
+        ],
+        "type": "string"
       },
       "RepositoryOwnership": {
         "description": "external: known, not read; adopted_observed: read, and restored into scratch, never written; adopted_runs: also starts incremental backups and verifies, never changing configuration, schedules, keys or retention; owned: also writes configuration and schedules (not built).",
@@ -26950,6 +28503,337 @@
           "intendedFor",
           "builtIn",
           "permissions"
+        ],
+        "type": "object"
+      },
+      "RoleAccess": {
+        "properties": {
+          "database": {
+            "description": "Database.",
+            "maxLength": 63,
+            "type": "string",
+            "x-untrusted": true
+          },
+          "functions": {
+            "description": "SECURITY DEFINER functions the role holds EXECUTE on: each runs with its owner's rights. What it does with them is not known.",
+            "properties": {
+              "items": {
+                "items": {
+                  "properties": {
+                    "arguments": {
+                      "description": "Argument types.",
+                      "maxLength": 1024,
+                      "type": "string",
+                      "x-untrusted": true
+                    },
+                    "bySwitchingTo": {
+                      "anyOf": [
+                        {
+                          "description": "Role.",
+                          "maxLength": 63,
+                          "type": "string",
+                          "x-untrusted": true
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "name": {
+                      "description": "Function.",
+                      "maxLength": 63,
+                      "type": "string",
+                      "x-untrusted": true
+                    },
+                    "owner": {
+                      "description": "The role whose rights it runs with.",
+                      "maxLength": 63,
+                      "type": "string",
+                      "x-untrusted": true
+                    },
+                    "ownerStandouts": {
+                      "items": {
+                        "enum": [
+                          "superuser",
+                          "runs_server_programs",
+                          "writes_server_files",
+                          "reads_server_files",
+                          "replication",
+                          "bypass_rls",
+                          "owns_tables_with_policies",
+                          "writes_all_data",
+                          "reads_all_data",
+                          "reads_query_texts"
+                        ],
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "schema": {
+                      "description": "Schema.",
+                      "maxLength": 63,
+                      "type": "string",
+                      "x-untrusted": true
+                    },
+                    "schemaUsage": {
+                      "description": "false: not callable by name; what already refers to it (a view, a default) still runs it.",
+                      "type": "boolean"
+                    },
+                    "trigger": {
+                      "description": "A trigger function: it cannot be called, but whoever holds EXECUTE can attach it to a table of its own.",
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "schema",
+                    "name",
+                    "arguments",
+                    "owner",
+                    "ownerStandouts",
+                    "trigger",
+                    "schemaUsage",
+                    "bySwitchingTo"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "total": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "total",
+              "items"
+            ],
+            "type": "object"
+          },
+          "limits": {
+            "items": {
+              "$ref": "#/components/schemas/DbAccessLimit"
+            },
+            "type": "array"
+          },
+          "newTables": {
+            "description": "Privileges the role gets by itself on tables created from now on (ALTER DEFAULT PRIVILEGES), as itself.",
+            "items": {
+              "properties": {
+                "createdBy": {
+                  "description": "The role that creates the table.",
+                  "maxLength": 63,
+                  "type": "string",
+                  "x-untrusted": true
+                },
+                "privileges": {
+                  "items": {
+                    "$ref": "#/components/schemas/RelationPrivilege"
+                  },
+                  "type": "array"
+                },
+                "schema": {
+                  "anyOf": [
+                    {
+                      "description": "Schema.",
+                      "maxLength": 63,
+                      "type": "string",
+                      "x-untrusted": true
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "null: in any other schema."
+                }
+              },
+              "required": [
+                "createdBy",
+                "schema",
+                "privileges"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "observedAt": {
+            "description": "RFC 3339, UTC (Z).",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+            "type": "string"
+          },
+          "relations": {
+            "description": "The relations the role reaches, at most 2000 of them, fewer when the entries are long; total counts all. One it does not reach by its own privileges is not listed.",
+            "properties": {
+              "items": {
+                "items": {
+                  "properties": {
+                    "asItself": {
+                      "anyOf": [
+                        {
+                          "$ref": "#/components/schemas/DbAccessReach"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "null: nothing as itself."
+                    },
+                    "bySwitching": {
+                      "description": "At most 20 roles; total counts all.",
+                      "properties": {
+                        "items": {
+                          "items": {
+                            "$ref": "#/components/schemas/DbAccessBySwitch"
+                          },
+                          "type": "array"
+                        },
+                        "total": {
+                          "maximum": 9007199254740991,
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "total",
+                        "items"
+                      ],
+                      "type": "object"
+                    },
+                    "kind": {
+                      "enum": [
+                        "table",
+                        "partitioned_table",
+                        "foreign_table",
+                        "view",
+                        "materialized_view"
+                      ],
+                      "type": "string"
+                    },
+                    "leadsPast": {
+                      "description": "Other tables with row level security whose rows this relation can show the role without any policy of that table applying; its own policies may still hold rows back. At most 20.",
+                      "properties": {
+                        "items": {
+                          "items": {
+                            "properties": {
+                              "name": {
+                                "description": "Table.",
+                                "maxLength": 63,
+                                "type": "string",
+                                "x-untrusted": true
+                              },
+                              "schema": {
+                                "description": "Schema.",
+                                "maxLength": 63,
+                                "type": "string",
+                                "x-untrusted": true
+                              }
+                            },
+                            "required": [
+                              "schema",
+                              "name"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "total": {
+                          "maximum": 9007199254740991,
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "total",
+                        "items"
+                      ],
+                      "type": "object"
+                    },
+                    "name": {
+                      "description": "Relation name.",
+                      "maxLength": 63,
+                      "type": "string",
+                      "x-untrusted": true
+                    },
+                    "schema": {
+                      "description": "Schema.",
+                      "maxLength": 63,
+                      "type": "string",
+                      "x-untrusted": true
+                    },
+                    "usableByName": {
+                      "description": "The role holds USAGE on the schema as itself or as a role it can take on; it can combine this with a privilege that another of its roles holds.",
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "schema",
+                    "name",
+                    "kind",
+                    "usableByName",
+                    "asItself",
+                    "bySwitching",
+                    "leadsPast"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "total": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "total",
+              "items"
+            ],
+            "type": "object"
+          },
+          "role": {
+            "$ref": "#/components/schemas/DbAccessRole"
+          },
+          "schemasNotCovered": {
+            "items": {
+              "description": "Schema.",
+              "maxLength": 63,
+              "type": "string",
+              "x-untrusted": true
+            },
+            "type": "array"
+          },
+          "source": {
+            "description": "live, sampled, cached, agent_reported or inferred.",
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[a-z][a-z0-9_.:-]*$",
+            "type": "string",
+            "x-extensible-enum": [
+              "live",
+              "sampled",
+              "cached",
+              "agent_reported",
+              "inferred"
+            ]
+          },
+          "targetId": {
+            "description": "tgt_ id (ULID).",
+            "pattern": "^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "targetId",
+          "database",
+          "limits",
+          "schemasNotCovered",
+          "source",
+          "observedAt",
+          "role",
+          "relations",
+          "functions",
+          "newTables"
         ],
         "type": "object"
       },
@@ -35942,6 +37826,95 @@
           "NOT_FOUND",
           "PERMISSION_DENIED",
           "RATE_LIMITED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-exponetdb-wave": "M-BG"
+      }
+    },
+    "/break-glass-grants/{grant}/release": {
+      "post": {
+        "operationId": "releaseBreakGlassGrant",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "grant",
+            "required": true,
+            "schema": {
+              "description": "bgl_ id (ULID).",
+              "pattern": "^bgl_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BreakGlassGrantRecord"
+                }
+              }
+            },
+            "description": "OK."
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: GRANT_REVOKED, REAUTH_REQUIRED, TOKEN_EXPIRED, UNAUTHENTICATED."
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: CSRF_FAILED, INSUFFICIENT_SCOPE, PERMISSION_DENIED."
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: NOT_FOUND."
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: BREAK_GLASS_RELEASE_NOT_INDEPENDENT, CONFLICT."
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: VALIDATION_FAILED."
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: RATE_LIMITED."
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: INTERNAL."
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: CONTROL_PLANE_DEGRADED."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Release a critical grant before its objection window ends: by an owner other than its holder, both of them active owners since 24 hours before the activation, re-authenticated within 300 s in the Web App. To object, revoke the grant.",
+        "tags": [
+          "break-glass-grants"
+        ],
+        "x-exponetdb-action": "breakglass.release",
+        "x-exponetdb-action-class": "read",
+        "x-exponetdb-errors": [
+          "BREAK_GLASS_RELEASE_NOT_INDEPENDENT",
+          "CONFLICT",
+          "CONTROL_PLANE_DEGRADED",
+          "CSRF_FAILED",
+          "GRANT_REVOKED",
+          "INSUFFICIENT_SCOPE",
+          "INTERNAL",
+          "NOT_FOUND",
+          "PERMISSION_DENIED",
+          "RATE_LIMITED",
+          "REAUTH_REQUIRED",
           "TOKEN_EXPIRED",
           "UNAUTHENTICATED",
           "VALIDATION_FAILED"
@@ -52972,6 +54945,379 @@
           "VALIDATION_FAILED"
         ],
         "x-exponetdb-wave": "4"
+      }
+    },
+    "/targets/{target}/access": {
+      "get": {
+        "operationId": "getDatabaseAccess",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "target",
+            "required": true,
+            "schema": {
+              "anyOf": [
+                {
+                  "description": "tgt_ id (ULID).",
+                  "pattern": "^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                  "type": "string"
+                },
+                {
+                  "description": "<product>/<project>/<environment>",
+                  "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
+                  "type": "string"
+                }
+              ],
+              "description": "A target as tgt_ id or as path <product>/<project>/<environment>."
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatabaseAccess"
+                }
+              }
+            },
+            "description": "OK."
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: GRANT_REVOKED, TOKEN_EXPIRED, UNAUTHENTICATED."
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: INSUFFICIENT_SCOPE, PERMISSION_DENIED, TARGET_NOT_IN_GRANT, TIER_NOT_PERMITTED."
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: TARGET_NOT_FOUND."
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: CLUSTER_IDENTITY_MISMATCH, TARGET_IDENTITY_MISMATCH, TARGET_OBSERVED_ONLY."
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: CATALOG_TOO_LARGE."
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: VALIDATION_FAILED."
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: RATE_LIMITED."
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: INTERNAL."
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: CONTROL_PLANE_DEGRADED, SAMPLE_STALE, TARGET_CREDENTIAL_INVALID, TARGET_TLS_FAILED, TARGET_UNAVAILABLE."
+          }
+        },
+        "security": [
+          {
+            "oauth2": [
+              "diagnostics.read"
+            ]
+          },
+          {
+            "apiKey": []
+          },
+          {
+            "session": []
+          }
+        ],
+        "summary": "Every role of the target database at a glance: how much it reads and changes, what stands out, and which roles it may take on. Needs diagnostics.read and schema.read.",
+        "tags": [
+          "targets"
+        ],
+        "x-exponetdb-action": "database_access.get",
+        "x-exponetdb-action-class": "read",
+        "x-exponetdb-errors": [
+          "CATALOG_TOO_LARGE",
+          "CLUSTER_IDENTITY_MISMATCH",
+          "CONTROL_PLANE_DEGRADED",
+          "GRANT_REVOKED",
+          "INSUFFICIENT_SCOPE",
+          "INTERNAL",
+          "PERMISSION_DENIED",
+          "RATE_LIMITED",
+          "SAMPLE_STALE",
+          "TARGET_CREDENTIAL_INVALID",
+          "TARGET_IDENTITY_MISMATCH",
+          "TARGET_NOT_FOUND",
+          "TARGET_NOT_IN_GRANT",
+          "TARGET_OBSERVED_ONLY",
+          "TARGET_TLS_FAILED",
+          "TARGET_UNAVAILABLE",
+          "TIER_NOT_PERMITTED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-exponetdb-wave": "M"
+      }
+    },
+    "/targets/{target}/access/relations/{qualifiedName}": {
+      "get": {
+        "operationId": "getRelationAccess",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "target",
+            "required": true,
+            "schema": {
+              "anyOf": [
+                {
+                  "description": "tgt_ id (ULID).",
+                  "pattern": "^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                  "type": "string"
+                },
+                {
+                  "description": "<product>/<project>/<environment>",
+                  "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
+                  "type": "string"
+                }
+              ],
+              "description": "A target as tgt_ id or as path <product>/<project>/<environment>."
+            }
+          },
+          {
+            "in": "path",
+            "name": "qualifiedName",
+            "required": true,
+            "schema": {
+              "maxLength": 2048,
+              "minLength": 3,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RelationAccess"
+                }
+              }
+            },
+            "description": "OK."
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: GRANT_REVOKED, TOKEN_EXPIRED, UNAUTHENTICATED."
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: INSUFFICIENT_SCOPE, PERMISSION_DENIED, TARGET_NOT_IN_GRANT, TIER_NOT_PERMITTED."
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: NOT_FOUND, TARGET_NOT_FOUND."
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: CLUSTER_IDENTITY_MISMATCH, TARGET_IDENTITY_MISMATCH, TARGET_OBSERVED_ONLY."
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: CATALOG_TOO_LARGE."
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: VALIDATION_FAILED."
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: RATE_LIMITED."
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: INTERNAL."
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: CONTROL_PLANE_DEGRADED, SAMPLE_STALE, TARGET_CREDENTIAL_INVALID, TARGET_TLS_FAILED, TARGET_UNAVAILABLE."
+          }
+        },
+        "security": [
+          {
+            "oauth2": [
+              "diagnostics.read"
+            ]
+          },
+          {
+            "apiKey": []
+          },
+          {
+            "session": []
+          }
+        ],
+        "summary": "Who may do what with one table or view (schema.name, URL-encoded): each role with its way, and the views, functions and related tables that lead to the same rows. Needs diagnostics.read and schema.read.",
+        "tags": [
+          "targets"
+        ],
+        "x-exponetdb-action": "database_access.get",
+        "x-exponetdb-action-class": "read",
+        "x-exponetdb-errors": [
+          "CATALOG_TOO_LARGE",
+          "CLUSTER_IDENTITY_MISMATCH",
+          "CONTROL_PLANE_DEGRADED",
+          "GRANT_REVOKED",
+          "INSUFFICIENT_SCOPE",
+          "INTERNAL",
+          "NOT_FOUND",
+          "PERMISSION_DENIED",
+          "RATE_LIMITED",
+          "SAMPLE_STALE",
+          "TARGET_CREDENTIAL_INVALID",
+          "TARGET_IDENTITY_MISMATCH",
+          "TARGET_NOT_FOUND",
+          "TARGET_NOT_IN_GRANT",
+          "TARGET_OBSERVED_ONLY",
+          "TARGET_TLS_FAILED",
+          "TARGET_UNAVAILABLE",
+          "TIER_NOT_PERMITTED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-exponetdb-wave": "M"
+      }
+    },
+    "/targets/{target}/access/roles/{role}": {
+      "get": {
+        "operationId": "getRoleAccess",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "target",
+            "required": true,
+            "schema": {
+              "anyOf": [
+                {
+                  "description": "tgt_ id (ULID).",
+                  "pattern": "^tgt_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+                  "type": "string"
+                },
+                {
+                  "description": "<product>/<project>/<environment>",
+                  "pattern": "^[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}\\/[a-z][a-z0-9-]{0,38}$",
+                  "type": "string"
+                }
+              ],
+              "description": "A target as tgt_ id or as path <product>/<project>/<environment>."
+            }
+          },
+          {
+            "in": "path",
+            "name": "role",
+            "required": true,
+            "schema": {
+              "maxLength": 63,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoleAccess"
+                }
+              }
+            },
+            "description": "OK."
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: GRANT_REVOKED, TOKEN_EXPIRED, UNAUTHENTICATED."
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: INSUFFICIENT_SCOPE, PERMISSION_DENIED, TARGET_NOT_IN_GRANT, TIER_NOT_PERMITTED."
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: NOT_FOUND, TARGET_NOT_FOUND."
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: CLUSTER_IDENTITY_MISMATCH, TARGET_IDENTITY_MISMATCH, TARGET_OBSERVED_ONLY."
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: CATALOG_TOO_LARGE."
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: VALIDATION_FAILED."
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: RATE_LIMITED."
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: INTERNAL."
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem",
+            "description": "Error codes: CONTROL_PLANE_DEGRADED, SAMPLE_STALE, TARGET_CREDENTIAL_INVALID, TARGET_TLS_FAILED, TARGET_UNAVAILABLE."
+          }
+        },
+        "security": [
+          {
+            "oauth2": [
+              "diagnostics.read"
+            ]
+          },
+          {
+            "apiKey": []
+          },
+          {
+            "session": []
+          }
+        ],
+        "summary": "What one role may do: each table and view it reaches, the way it gets there, and whether row policies hold it. Needs diagnostics.read and schema.read.",
+        "tags": [
+          "targets"
+        ],
+        "x-exponetdb-action": "database_access.get",
+        "x-exponetdb-action-class": "read",
+        "x-exponetdb-errors": [
+          "CATALOG_TOO_LARGE",
+          "CLUSTER_IDENTITY_MISMATCH",
+          "CONTROL_PLANE_DEGRADED",
+          "GRANT_REVOKED",
+          "INSUFFICIENT_SCOPE",
+          "INTERNAL",
+          "NOT_FOUND",
+          "PERMISSION_DENIED",
+          "RATE_LIMITED",
+          "SAMPLE_STALE",
+          "TARGET_CREDENTIAL_INVALID",
+          "TARGET_IDENTITY_MISMATCH",
+          "TARGET_NOT_FOUND",
+          "TARGET_NOT_IN_GRANT",
+          "TARGET_OBSERVED_ONLY",
+          "TARGET_TLS_FAILED",
+          "TARGET_UNAVAILABLE",
+          "TIER_NOT_PERMITTED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-exponetdb-wave": "M"
       }
     },
     "/targets/{target}/activity-history": {

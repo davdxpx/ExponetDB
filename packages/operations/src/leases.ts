@@ -226,19 +226,23 @@ export async function claimNextOperation(
  * Whether the worker still holds the operation's lease, checked in the
  * caller's transaction and kept until it ends (`FOR SHARE`: a takeover waits
  * for it). A step that starts work outside the Control Store calls it in the
- * transaction that records the work.
+ * transaction that records the work. With `remainingMs` the lease must also
+ * last that much longer: for an effect that is bounded in time but cannot be
+ * tied to a transaction.
  */
 export async function leaseHeld(
   q: Queryable,
   operationId: string,
   owner: string,
+  remainingMs = 0,
 ): Promise<boolean> {
   const { rows } = await q.query(
     'operations.lease.held',
     `SELECT 1 FROM operations.operations
-      WHERE operation_id = $1 AND lease_owner = $2 AND lease_expires_at > clock_timestamp()
+      WHERE operation_id = $1 AND lease_owner = $2
+        AND lease_expires_at > clock_timestamp() + make_interval(secs => $3::double precision / 1000)
         FOR SHARE`,
-    [operationId, owner],
+    [operationId, owner, remainingMs],
   )
   return rows.length > 0
 }

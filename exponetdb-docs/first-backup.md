@@ -34,7 +34,7 @@ root. On a server of your own you would run their content there.
 cd ~/first-database
 docker build -t exponetdb-practice-host - <<'EOF'
 FROM ubuntu:24.04
-RUN apt-get update -qq && apt-get install -y -qq systemd systemd-sysv dbus sudo openssl postgresql-16 pgbackrest
+RUN apt-get update -qq && apt-get install -y -qq systemd systemd-sysv dbus sudo curl ca-certificates openssl postgresql-16 pgbackrest
 RUN systemctl mask getty@tty1.service systemd-sysctl.service systemd-modules-load.service systemd-udevd.service systemd-udev-trigger.service
 STOPSIGNAL SIGRTMIN+3
 CMD ["/sbin/init"]
@@ -166,10 +166,26 @@ rm observer.password observer.sql
 
 ## 4. Install the agent
 
-Build the agent's package from your checkout, in a container that has the right
-Go version. If you cloned ExponetDB somewhere else than into your home directory,
-change `~/ExponetDB`. (A release that carries package files saves you this block:
-[node runbook §2](./12-operations/node-runbook.md#2-install).)
+Create the token that connects the server. It is a secret that works once, for 30
+minutes (two confirmations: one to create it, one to reveal it):
+
+```sh
+exponetdb node enrollment create "$SERVER" --token-file node.token
+```
+
+The command ends with what to do on the new server, in one of two ways.
+
+**It shows one line that begins with `sudo sh -c`.** Show the token with
+`cat node.token`, open a terminal on the server with `docker exec -it app-01 bash`,
+and paste the line there. Paste the token when it asks (it stays invisible), read
+what it will change, and type `yes`. After `Done.` leave with `exit` and go on
+below at "Either way".
+
+**It says why it has no such line,** mostly that this ExponetDB carries no signed
+release of the node agent, and lists steps for doing everything by hand. Leave those
+out; the two blocks below do it all. First build the agent's package from your
+checkout, in a container that has the right Go version. If you cloned ExponetDB
+somewhere else than into your home directory, change `~/ExponetDB`:
 
 ```sh
 VERSION=$(cat ~/ExponetDB/agent/node/VERSION)
@@ -186,75 +202,34 @@ docker rm -f agent-build
 docker cp ~/first-database/agent app-01:/root/agent
 ```
 
-Install it and tell it which PostgreSQL it looks after:
+Hand the token over and start the setup. It is the same setup that the line would
+start; `--yes` answers its question, because nobody sits at a terminal here:
 
 ```sh
+docker exec -i app-01 bash -c 'umask 077; cat > /root/node.token' < node.token
 docker exec -i app-01 bash -eu -s "$VERSION" <<'HOST'
 cd /root/agent
 arch=$(dpkg --print-architecture)
 sha256sum -c "exponetdb-node-$1.SHA256SUMS" --ignore-missing
 tar -xzf "exponetdb-node-$1-linux-$arch.tar.gz" --no-same-owner
-cd "exponetdb-node-$1-linux-$arch"
-install -m 0755 "exponetdb-node-$1-linux-$arch" /usr/bin/exponetdb-node
-install -m 0755 "exponetdb-node-helper-$1-linux-$arch" /usr/sbin/exponetdb-node-helper
-install -m 0644 sysusers.d/exponetdb-node.conf /usr/lib/sysusers.d/
-systemd-sysusers
-install -m 0644 tmpfiles.d/*.conf /usr/lib/tmpfiles.d/
-systemd-tmpfiles --create exponetdb-node.conf exponetdb-node-engine.conf
-install -m 0644 systemd/* /etc/systemd/system/
-systemctl daemon-reload
-
-install -d -m 0755 /etc/exponetdb-node
-cat > /etc/exponetdb-node/config.json <<'JSON'
-{
-  "schema": "exponetdb.node-config/v1",
-  "stateDirectory": "/var/lib/exponetdb-node",
-  "helperSocket": "/run/exponetdb-node/helper.sock",
-  "agentUser": "exponetdb-node",
-  "disabledCapabilities": [],
-  "instances": [{
-    "localName": "16/main",
-    "unit": "postgresql@16-main.service",
-    "port": 5432,
-    "socketDirectory": "/var/run/postgresql",
-    "dataDirectory": "/var/lib/postgresql/16/main",
-    "configFile": "/etc/postgresql/16/main/postgresql.conf",
-    "hbaFile": "/etc/postgresql/16/main/pg_hba.conf",
-    "managedInclude": "/etc/postgresql/16/main/conf.d/90-exponetdb.conf",
-    "tlsCertificateFile": "/etc/postgresql/16/main/server.crt",
-    "tlsKeyFile": "/etc/postgresql/16/main/server.key"
-  }]
-}
-JSON
-chmod 0644 /etc/exponetdb-node/config.json
-
-cd /etc/postgresql/16/main
-echo 'exponetdb exponetdb-node exponetdb_node' >> pg_ident.conf
-sed -i '1i local all,replication exponetdb_node peer map=exponetdb\nhost all,replication exponetdb_node all reject' pg_hba.conf
-systemctl reload postgresql@16-main
-runuser -u postgres -- psql -qXc 'CREATE ROLE exponetdb_node SUPERUSER LOGIN'
+"exponetdb-node-$1-linux-$arch/exponetdb-node-helper-$1-linux-$arch" setup --token-file /root/node.token --yes
+rm -f /root/node.token
 HOST
 ```
 
-The agent's PostgreSQL role is a superuser, but it can only sign in on the
-server itself, through the local socket.
+It lists every change it makes and ends with `Done. The node agent runs and
+reached ExponetDB.` When it breaks off, it says why; repeat the block after you
+have repaired that. If it says that the token has expired or may count as used, do
+what it says about a node that is listed already, then `rm -f node.token`, create a
+new token as above, and repeat this block only. If it refuses the signature of the
+package, your checkout expects signed releases: use the line of an ExponetDB that
+carries one. The agent's PostgreSQL role is a superuser, but it can only
+sign in on the server itself, through the local socket.
 
-Now enroll it. The token is a secret that works once, for 30 minutes (two
-confirmations: one to create it, one to reveal it). The first command prints
-what to do on a server of your own; here the rest of the block does it by hand:
+**Either way, once it said `Done.`,** remove the token and wait until ExponetDB knows the agent:
 
 ```sh
-exponetdb node enrollment create "$SERVER" --token-file node.token
-JOB_KEY=$(exponetdb node enrollment instructions node.token --json | grep -o '"fingerprint": "[^"]*"' | cut -d '"' -f 4); echo "$JOB_KEY"
-docker exec -i app-01 bash -c 'umask 077; cat > /root/node.token' < node.token
-rm node.token
-docker exec -i app-01 bash -eu -s "$JOB_KEY" <<'HOST'
-cd /
-sudo -u exponetdb-node exponetdb-node enroll --config /etc/exponetdb-node/config.json --token-file - < /root/node.token
-rm /root/node.token
-exponetdb-node-helper trust --agent-state /var/lib/exponetdb-node --expect-key "$1"
-systemctl enable --now exponetdb-node-helper.socket exponetdb-node.service
-HOST
+rm -f node.token
 exponetdb node enrollment status "$SERVER" --wait
 ```
 
@@ -336,26 +311,30 @@ yours. The reasons:
 |---|---|
 | the credential ends `failed` with a connection error | `docker exec app-01 systemctl status postgresql@16-main`; does the `hostssl` line cover the lab's network (`docker network inspect exdb-lab-demo`)? |
 | `node enrollment status` does not become `active` | `docker exec app-01 journalctl -u exponetdb-node -n 20` |
-| jobs are refused because of the clock | the clock of your machine is not synchronized: `timedatectl` |
+| the setup or a job is refused because of the clock | the clock of your machine is not synchronized: `timedatectl` |
 | `FEATURE_NOT_ACTIVATED` | the lab is older than this guide: `docker rm -f app-01`, `exponetdb dev destroy --lab demo --yes`, then start again with [Getting started](./getting-started.md) |
+| the setup says `Not finished` or `Not installed` | the words behind it name the reason. Nothing it did does harm: repair that and start it again |
 | the drill ends `verification failed` | `exponetdb restore list "$CLUSTER"` names the check that failed. A backup without any table fails on purpose: nothing was counted |
 
 ## What next
 
 - **On a real server** (production use, which needs a permission first:
-  [license](../LICENSE), sections 1.11 and 5): the [node runbook](./12-operations/node-runbook.md), then
+  [license](../LICENSE), sections 1.11 and 5): the [node runbook](./12-operations/node-runbook.md#21-a-new-server-in-one-go), then
   [adoption](./09-backups-and-restore/adoption.md) with a repository in object
   storage at another place. An installation leaves backup runs and drills off
   until its operator switches them on
   ([adoption §5](./09-backups-and-restore/adoption.md#5-activation)).
+- **Set up a timer on the database server** (systemd or cron) that starts the
+  backups. ExponetDB never starts or deletes one by itself; the times and the
+  retention in a backup policy are only notes.
 - **When the worst has happened:** [recovery from
   backup](./12-operations/backup-runbooks.md#3-rb-08-recovery-from-backup).
 
 Remove the server of this guide, then the lab as in Getting started:
 
 (ExponetDB keeps listing `app-01` until the lab is destroyed. The second line also
-removes the Go image that step 4 downloaded; leave it out if you use that image
-elsewhere.)
+removes the Go image that step 4 may have downloaded; leave it out if you use that
+image elsewhere.)
 
 ```sh
 docker rm -f app-01

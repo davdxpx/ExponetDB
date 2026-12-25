@@ -41,6 +41,9 @@
 
 ## 4. Runbooks (V1 set)
 
+A whole server is gone, or all of them: begin with
+[`everything-is-lost.md`](./everything-is-lost.md); it leads through these runbooks.
+
 Each runbook has: trigger (condition or finding), checks, actions (with the
 ExponetDB path and the fallback path), verification, follow-up. Written and
 tested with the feature that introduces the condition.
@@ -56,7 +59,7 @@ tested with the feature that introduces the condition.
 | [RB-07 Disk high](./backup-runbooks.md#2-rb-07-disk-high) | `disk_high` | `disk.stats` breakdown; WAL retention (slots, archive); logs; never delete data files |
 | [RB-08 Recovery from backup](./backup-runbooks.md#3-rb-08-recovery-from-backup) | S1 data loss/corruption | always into a new cluster, never in place; with ExponetDB a human-only, approved recovery plan; without it the generated C-35 offline runbook; [`../09-backups-and-restore/restore.md` §5](../09-backups-and-restore/restore.md#5-recovery-runbook-production) |
 | RB-09 Identity mismatch | `identity_mismatch` | target suspended; find which database answers on the endpoint; restore placement or re-stamp after decision |
-| RB-10 Control Store down | Control Plane `down` | check the Coolify resource; restore from Coolify backup or the daily dump; after restore, reconcile ledgers vs mirrors (F30); steps: [`control-store-runbook.md` §4](./control-store-runbook.md#4-rb-10-control-store-down) |
+| RB-10 Control Store down | Control Plane `down` | check the Coolify resource; restore from Coolify backup or the daily dump; before the public address is open again, take away what was taken away since the dump (§4b there); then reconcile ledgers vs mirrors (F30); steps: [`control-store-runbook.md` §4](./control-store-runbook.md#4-rb-10-control-store-down) |
 | RB-11 Token or key leak | security report | revoke grant/key/session; list actions by that credential from audit (`audit_search` or `GET /api/v1/audit-events` with `grant=` or `client=`, Wave 7; refused attempts are `authz.denied`); rotate affected secrets |
 | RB-12 Audit chain break | self-check failure; the Audit page and installation health keep naming the break until a full check has found its place whole, whatever later checks come to | freeze audit partition export; find the first sequence that differs with `audit verify` (it also names a stored checkpoint that is not its event's) and `audit verify-copies` ([`audit.md` §4.5](../02-control-plane/audit.md#45-verification)); keep the copies; escalate as security incident; once the place is whole again (or its loss is accepted, `audit.md` §4.5) the next full check settles the break |
 | [RB-13 Node agent lost](./node-runbook.md#6-rb-13-node-agent-lost) | node `offline` for > 15 min | systemd status via SSH; certificate expiry; re-enroll if needed; queued jobs expire safely |
@@ -117,6 +120,7 @@ tested with the feature that introduces the condition.
 
 - Incident record (Control Store) links: findings, operations, plans,
   break-glass activations, snapshots; timeline exported to the owner's notes.
+- A break-glass grant for a critical rule waits 10 minutes while there is another owner: ask that owner to release it (both of you must have been owners for a day), or ask early. With one owner, and no other in the last 24 hours, it is usable at once. A production rollback that you approve yourself has its own cooling period of 10 minutes after that wait.
 - Every break-glass grant gets a review: it is `due` when the grant ends and `overdue` after 7 days (parameter of `breakglass.review-backlog`); the worker announces both to owners and admins, and a person with an overdue review of their own cannot activate again (maturation BG, 2026-12). **[PLANNED]** A separate incident record does not exist; an activation carries an optional incident reference (`incidentRef`).
 - A runbook that was wrong or missing is updated in the same week; a recurring
   condition gets an advisor rule or a policy.

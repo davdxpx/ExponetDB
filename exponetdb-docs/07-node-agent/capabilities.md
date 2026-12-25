@@ -110,7 +110,7 @@ the chosen backup engine package, `libpq5`. Anything else is outside scope (C-3)
 | `backup.run@1` | apply | helper (starts a supervised engine run, ADR-0037) | observable (the run record and the unit say whether it started; the engine catalog shows the label) | kinds: full, differential, incremental, logical dump; pgBackRest always with `--no-expire-auto`; the host's repository mode must allow runs (`adopted_runs`: incremental only; `owned`: all) |
 | `backup.verify@1` | apply (read on repository; starts a run) | helper (engine `verify` with fixed argv; restic `check --read-data-subset`) | idempotent | a backup named by its label counts as verified only when the repository lists it and pgBackRest states it, and every backup it lists with it, as `valid`: it passes over a backup without its manifest with exit 0 |
 | `backup.verify@2` | apply (read on repository; starts a run) | helper (`restic dump` and `pg_restore` with fixed argv) | idempotent | one restic snapshot, whole; see the rules below |
-| `backup.expire@1` | apply (starts a run) | helper (engine retention command) | idempotent | runs only as part of an approved retention policy, only on `owned` repositories, never removing a backup named in `keepLabels`; ad-hoc deletion of backups is a separate planned operation |
+| `backup.expire@1` | apply (starts a run) | helper (engine retention command) | idempotent | no part of the Control Plane starts it yet **[PLANNED]**; runs only as part of an approved retention policy, only on `owned` repositories, never removing a backup named in `keepLabels`; ad-hoc deletion of backups is a separate planned operation |
 | `run.status@1` | read | helper (the run record and the unit) | — | the state, progress and redacted output of a run, bound to the start job's id and `argsHash`; states the terminal outcome node-signed (ADR-0037 §1) |
 | `run.status@2` | read | helper (as `@1`) | — | as `@1`, and for a restore started with `restore.execute@2` the `census`: the next transaction id (which dates the restored state), the number of roles and, for each restored database (at most 256), its tables, empty tables, rows, grants and row-security policies. `null` when the count did not finish; the check then says why. `@1` stays for a Control Plane or an agent of an earlier release |
 | `run.cancel@1` | apply | helper (stops the unit) | observable | never claims a rollback |
@@ -458,7 +458,7 @@ Capabilities outside Wave 5 (backups and restore, `packages.apply_update`,
   change, and one that a step of the change creates runs for the steps after
   it, so such an extension comes last or in a change of its own.
 - **What a session takes from a database.** Every session of the agent, the
-  helper and the replication steps sets these itself, with the startup, so
+  helper, the replication steps, the setup and the removal sets these itself, with the startup, so
   that a value stored for the database or a role does not apply:
   `search_path`, `role`, `local_preload_libraries`, `row_security`,
   `standard_conforming_strings`, the transaction defaults (isolation,
