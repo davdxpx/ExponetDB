@@ -185,6 +185,7 @@ task in order. "Must" means the implementation will be reviewed against it.
 - [`statement-redaction.md`](./03-database-model/statement-redaction.md): keeping literals out of every surface
 - [`schema-fingerprints.md`](./03-database-model/schema-fingerprints.md): canonical structural fingerprint
 - [`drift-detection.md`](./03-database-model/drift-detection.md): kinds of drift and how each is detected
+- [`database-access.md`](./03-database-model/database-access.md): who may do what in a target's database, by which way, and what is not known
 
 ### 04-migrations
 - [`README.md`](./04-migrations/README.md): the engine in one page

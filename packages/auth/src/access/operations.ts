@@ -31,6 +31,7 @@ import {
   type ChangedBinding,
   createPlan,
   type ExecutionContext,
+  leaseHeld,
   type OperationActor,
   type OperationKind,
   type PlanRecord,
@@ -983,12 +984,21 @@ abstract class AccessKind implements OperationKind {
     )
   }
 
-  /** Runs one effect transaction; a refusal of a Control Store guard means nothing was applied. */
+  /**
+   * Runs one effect transaction; a refusal of a Control Store guard means nothing was applied.
+   * Fenced (operations-engine.md §4.2): only the worker that holds the operation's lease writes,
+   * and a takeover waits for the transaction. Otherwise a worker that lost its lease could give a
+   * role after its successor recorded the operation as not applied.
+   */
   protected async effect(
+    ctx: ExecutionContext,
     fn: (tx: Tx) => Promise<boolean | NotWritten>,
   ): Promise<'applied' | 'not_applied' | 'unknown' | NotWritten> {
     try {
-      const applied = await this.store.transaction(`auth.kind.${this.kind}`, fn)
+      const applied = await this.store.transaction(
+        `auth.kind.${this.kind}`,
+        async (tx) => (await leaseHeld(tx, ctx.operationId, ctx.leaseOwner)) && (await fn(tx)),
+      )
       if (typeof applied === 'object') return applied
       return applied ? 'applied' : 'not_applied'
     } catch (error) {
@@ -1149,7 +1159,7 @@ export class RoleBindingCreateKind extends AccessKind {
       return 'not_applied' as const
     }
     const { kind, id } = scopeColumns(content.scope)
-    return this.effect(async (tx) => {
+    return this.effect(ctx, async (tx) => {
       // REV-BG N-7: the identity first, then the binding (the frozen revision trigger updates the
       // identity after the binding; an activation locks the identity before the bindings). The
       // sweep of a lapsed binding below runs after it, so it keeps the same order.
@@ -1259,7 +1269,7 @@ export class RoleBindingDeleteKind extends AccessKind {
 
   async execute(ctx: ExecutionContext) {
     const bindingId = this.#bindingId(ctx.plan)
-    return this.effect(async (tx) => {
+    return this.effect(ctx, async (tx) => {
       // REV-BG N-7: the identity of the binding first, then the binding (an owner removal racing
       // an activation waits for it, or the activation waits and then refuses).
       if (isPartialRolePlan(ctx.plan)) {
@@ -1345,7 +1355,7 @@ export class PolicySettingsUpdateKind extends AccessKind {
     if (content === undefined) {
       return 'not_applied' as const
     }
-    return this.effect(async (tx) => {
+    return this.effect(ctx, async (tx) => {
       await tx.query(
         'auth.kind.policy_settings.insert',
         `INSERT INTO policy.rule_settings (scope_kind, scope_id, rule_id, revision, params, operation_id, created_by)
@@ -1418,7 +1428,7 @@ export class IdentityEnableKind extends AccessKind {
 
   async execute(ctx: ExecutionContext) {
     const identityId = identityContent(ctx.plan)
-    return this.effect(async (tx) => {
+    return this.effect(ctx, async (tx) => {
       // Nobody names another responsible person from here on, so the one read now is the one held.
       await holdAccountability(tx)
       if (
@@ -1504,7 +1514,7 @@ export class IdentityEraseKind extends AccessKind {
     if (identityId === undefined) {
       return 'not_applied' as const
     }
-    return this.effect(async (tx) => {
+    return this.effect(ctx, async (tx) => {
       // Under these locks nobody can give the person another account (responsibilities.ts). A
       // refused erasure is committed as it is, so nothing is changed before this answer.
       await holdAccountability(tx)

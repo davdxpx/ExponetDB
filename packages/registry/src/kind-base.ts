@@ -5,6 +5,7 @@ import {
   type ChangedBinding,
   type ExecutionContext,
   type ExecutionOutcome,
+  leaseHeld,
   type OperationKind,
   type PlanRecord,
   WORKER_ACTOR,
@@ -156,12 +157,21 @@ export abstract class RegistryKind implements OperationKind {
     )
   }
 
-  /** One Control Store transaction; a guard refusal is "not applied", a lost connection is unknown. */
+  /**
+   * One Control Store transaction; a guard refusal is "not applied", a lost connection is unknown.
+   * Fenced (operations-engine.md §4.2): only the worker that holds the operation's lease writes,
+   * and a takeover waits for the transaction. A worker that lost its lease changes nothing after
+   * its successor recorded what it found.
+   */
   protected async effect(
+    ctx: ExecutionContext,
     fn: (tx: Tx) => Promise<boolean>,
   ): Promise<'applied' | 'not_applied' | 'unknown'> {
     try {
-      const applied = await this.deps.store.transaction(`registry.kind.${this.kind}`, fn)
+      const applied = await this.deps.store.transaction(
+        `registry.kind.${this.kind}`,
+        async (tx) => (await leaseHeld(tx, ctx.operationId, ctx.leaseOwner)) && (await fn(tx)),
+      )
       return applied ? 'applied' : 'not_applied'
     } catch (error) {
       const state = sqlstate(error)
