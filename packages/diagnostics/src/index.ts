@@ -34,6 +34,7 @@ export {
   runAdvisors,
   skipReasonOf,
 } from './advisors/run.ts'
+export { ArchivingMemory } from './archiving-memory.ts'
 export {
   listTargetRoles,
   listTargetSettings,

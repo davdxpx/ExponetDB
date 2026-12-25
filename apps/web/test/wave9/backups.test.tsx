@@ -311,7 +311,13 @@ describe('backups of a target', () => {
     const w = world()
     w.catalog = catalog({
       protection: protection({
-        reasons: ['checked_not_off_host', 'drill_cadence_missing', 'no_verified_backup'],
+        reasons: [
+          'checked_not_off_host',
+          'drill_cadence_missing',
+          'no_verified_backup',
+          'wal_archive_stalled',
+          'wal_archive_unknown',
+        ],
         lastVerifiedBackupAt: null,
         drill: { state: 'overdue', lastPassedAt: ago(60_000), cadenceDays: null },
       }),
@@ -331,6 +337,12 @@ describe('backups of a target', () => {
     )
     expect(document.querySelector('[data-reason-code="drill_cadence_missing"]')).toHaveTextContent(
       'No backup policy says how often a restore drill is due.',
+    )
+    expect(document.querySelector('[data-reason-code="wal_archive_stalled"]')).toHaveTextContent(
+      'files wait, and none was archived for at least 10 minutes',
+    )
+    expect(document.querySelector('[data-reason-code="wal_archive_unknown"]')).toHaveTextContent(
+      'It is not known whether WAL is being archived right now.',
     )
   })
 

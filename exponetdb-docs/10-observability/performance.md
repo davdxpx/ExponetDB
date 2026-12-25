@@ -310,7 +310,7 @@ managed scope without ExponetDB's and the system schemas.
 | `multiple_permissive_policies` | performance | warning | more than one permissive policy for the same table, role (`PUBLIC` included) and command (`ALL` counts for each) |
 | `xid_age_high` | operations | warning at 1.5 × `autovacuum_freeze_max_age`, critical at 1.5 billion | `age(datfrozenxid)` of the database, the oldest table as evidence |
 | `inactive_replication_slot` | operations | warning | slot without consumer, retained WAL bytes on a primary |
-| `wal_archive_failing` | operations | warning | `archive_mode` not off and `pg_stat_archiver` failed after the last success |
+| `wal_archive_failing` | operations | warning | `archive_mode` not off, and `pg_stat_archiver` failed after the last success or archiving stands still ([health.md §3.1](./health.md#31-archiving-that-stands-still)); skipped when it counted no failure and the waiting files cannot be read |
 | `settings_pending_restart` | operations | info | `pg_settings.pending_restart` (names only, never values) |
 | `drift_open` | change_safety | warning (critical with a critical drift finding) | open drift findings of the target (Control Store) |
 | `staging_behind_production` | change_safety | warning | production target only: migrations of its ledger mirror (origin `exponetdb`, not reverted) that the evidence environment's mirror lacks; skipped `error` when either mirror is missing or divergent |

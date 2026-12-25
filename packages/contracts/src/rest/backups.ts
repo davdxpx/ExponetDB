@@ -560,6 +560,10 @@ export const ProtectionReasonSchema = z
       'checked_catalog_stale',
       'checked_before_timeline_change',
       'wal_archive_failing',
+      // Files wait for the archive and none leaves, but PostgreSQL counts no failed attempt.
+      'wal_archive_stalled',
+      // No recent health sample could read whether files leave.
+      'wal_archive_unknown',
       'wal_gap',
       'rpo_above_objective',
       'rpo_unknown',

@@ -168,8 +168,9 @@ segment for all of them, and the node lists every gap inside a timeline, so:
 **[DECIDED]** (2026-12-23) The state separates what is wrong from what nobody has proven yet:
 
 - A proof that is missing makes the cluster `unproven`, never `at_risk`, and never hides:
-  `lock_not_proven`, `subkey_check_missing`, `wal_continuity_unproven`, and a drill that is
-  missing or overdue. The Web App and the CLI list the first three apart, as "not proven yet".
+  `lock_not_proven`, `subkey_check_missing`, `wal_continuity_unproven`, `wal_archive_unknown`,
+  and a drill that is missing or overdue. The Web App and the CLI list the first four apart, as
+  "not proven yet".
 - Something known to be wrong makes it `at_risk`: `lock_ineffective` (the repository was
   declared without a lock and no check made since the adoption passed, or a recorded check could delete or overwrite an object), `subkeys_weak` (a recorded
   check found a weak sub-key or could not be made), an engine below the floor, a gap in the WAL and the others.
@@ -178,6 +179,13 @@ segment for all of them, and the node lists every gap inside a timeline, so:
   list, that is when it cuts off something that can be restored. WAL missing from before every
   backup is needed by none. When the engine did not say where a backup starts, every gap
   counts.
+- `wal_archive_stalled`: files wait for the archive and none leaves, and PostgreSQL counts no
+  failure ([health.md §3.1](../10-observability/health.md#31-archiving-that-stands-still)). It
+  comes from the health samples of the cluster's databases, needs no agent, counts like
+  `wal_archive_failing`, and is replaced by it as soon as a failed attempt is counted.
+- `wal_archive_unknown`: no answer of the last three minutes says whether files leave (no
+  database of the cluster is watched, the read is not permitted or timed out, or the server that
+  is watched does not archive, such as a standby), and the agent reported no file archived in the last 10 minutes.
 - `wal_continuity_unproven` stays while the recovery point rests on the archive. The
   archive is listed by name, and the check of one backup reads that backup's own WAL only: a
   damaged segment between two backups passes it (seen with pgBackRest 2.60). **[PLANNED]** A

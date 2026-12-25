@@ -118,6 +118,9 @@ export const wave9Messages = {
     'The files of a backup were checked and passed. It does not count: the list of its repository is out of date. Refresh the catalog.',
   'wave9.reason.noVerifiedBackup': 'No checked backup counts for the protection.',
   'wave9.reason.walArchiveFailing': 'WAL archiving is failing.',
+  'wave9.reason.walArchiveStalled':
+    'WAL archiving stands still: files wait, and none was archived for at least 10 minutes. Check the archive command on the server.',
+  'wave9.reason.walArchiveUnknown': 'It is not known whether WAL is being archived right now.',
   'wave9.reason.walGap':
     'The archived WAL has a gap that cuts off a backup in the list. Take a full backup now.',
   'wave9.reason.walContinuityUnproven':
