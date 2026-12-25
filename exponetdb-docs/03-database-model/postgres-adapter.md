@@ -310,3 +310,10 @@ a guard changed by a function noticed, forged statements refused).
 pgvector and pg_trgm, a template-database cache keyed by a hash of the fixture
 SQL, hostile-metadata fixtures, the synthetic plan-guard catalog generator, and
 toxiproxy-style fault injection for connection drops and latency.
+
+The test servers are shared, and roles and templates are set up one suite at a
+time. A test of `packages/postgres` therefore takes its turn in a hook
+(`prepareServer` in `packages/postgres/test/targets.ts`), and new tests elsewhere
+do the same: the time limit of a test covers its own work, not the wait for
+another suite's build. One statement of
+such a turn may take two minutes; one that hangs fails in the suite that runs it.
