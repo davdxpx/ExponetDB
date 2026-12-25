@@ -2581,7 +2581,7 @@ Runs: against the server; effect: read; action: `me.breakglass.availability`; sc
 
 Activate break-glass on 1 to 5 targets: override named rules for you, for a short time; every owner is told; confirmed in the browser.
 
-The reason is stored with the grant and read by every owner and the reviewer: no personal data or secrets. Without an enabled external notification channel the activation needs --acknowledge-degraded and is capped at the degraded limits the server states (see `break-glass availability`). A plan under the grant is `migration plan|rollback|resume --break-glass <grant>`. Sign in with `exponetdb login --preset admin --scope breakglass.activate` (the scope is never in a preset).
+The reason is stored with the grant and read by every owner and the reviewer: no personal data or secrets. Without an enabled external notification channel the activation needs --acknowledge-degraded and is capped at the degraded limits the server states (see `break-glass availability`). A grant with a critical rule waits 10 minutes while there is another owner (or was one in the last 24 hours), who can object (revoke it) or release it in the Web App. A plan under the grant is `migration plan|rollback|resume --break-glass <grant>`. Sign in with `exponetdb login --preset admin --scope breakglass.activate` (the scope is never in a preset).
 
 ```text
 exponetdb break-glass activate [flags]
@@ -2642,7 +2642,7 @@ Runs: against the server; effect: read; action: `breakglass.read`; scopes: `poli
 
 Revoke a grant now (yours, or any with --admin), or every active grant with --all (emergency stop).
 
-Revocation ends the grant: its plans that are not applied become invalid and its operations that have not started are canceled. It never needs a re-authentication.
+Revocation ends the grant: its plans that are not applied become invalid and its operations that have not started are canceled. Revoking a grant that still waits is how another owner objects to it. It never needs a re-authentication.
 
 ```text
 exponetdb break-glass revoke [grant] [flags]

@@ -2245,6 +2245,21 @@ export const ACTIONS = {
         'break-glass.md §8.5, §8.9: an owner or admin revokes a grant or every active grant (emergency stop)',
     },
   ),
+  'breakglass.release': record(
+    "Release another owner's break-glass grant before its objection window ends",
+    'access',
+    perm('breakglass.activate'),
+    scopeOf('breakglass.activate'),
+    {
+      clientKinds: WEB,
+      humanOnly: true,
+      reauthentication: true,
+      reauthWithinSeconds: 300,
+      wave: 'M-BG',
+      basis:
+        'operations-engine.md §8 (OD-75 (b)): another owner ends the wait of a critical grant, both of them active owners since 24 hours before the activation; never its holder',
+    },
+  ),
   'breakglass.read': read('Read a break-glass grant with its timeline', 'access', 'policy.manage', {
     clientKinds: HUMAN,
     humanOnly: true,
@@ -2766,6 +2781,7 @@ export function isHighRiskAction(id: ActionId): boolean {
     id.endsWith('.plan') ||
     id.startsWith('approval.') ||
     id === 'breakglass.activate' ||
+    id === 'breakglass.release' ||
     (a.permission.kind === 'fixed' &&
       (a.permission.permission === 'data.read' ||
         a.permission.permission === 'diagnostics.read_sensitive'))

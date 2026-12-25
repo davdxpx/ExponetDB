@@ -1,4 +1,4 @@
-import type { Queryable, Tx } from '@exponetdb/control-store'
+import { ControlStoreError, type Queryable, type Tx } from '@exponetdb/control-store'
 import {
   type Clock,
   isJsonArray,
@@ -37,7 +37,30 @@ export interface BreakGlassGrant {
   readonly uses: number
   readonly revokedAt: string | null
   readonly reviewedAt: string | null
+  readonly objectionWindow: BreakGlassObjectionWindow | null
 }
+
+/**
+ * The objection window of a critical activation while another owner exists (OD-75 (b)): the
+ * database fixes `opensAt` when the activation is recorded. `waiting` is judged at the database's
+ * clock: not yet open, not released and not revoked, so the grant cannot be used. Null for a
+ * grant without a window.
+ */
+export interface BreakGlassObjectionWindow {
+  readonly opensAt: string
+  readonly waiting: boolean
+  readonly release: {
+    readonly releasedBy: { readonly identityId: string; readonly label: string | null }
+    readonly releasedAt: string
+  } | null
+}
+
+/**
+ * The grant is past its objection window, or has none: part of every test whether a grant can be
+ * used. The database refuses an earlier use on its own as well (`grants_use_needs_open_window`).
+ */
+export const WINDOW_OPEN = (alias: string) =>
+  `coalesce(breakglass.usable_from(${alias}.grant_id) <= clock_timestamp(), true)`
 
 /**
  * The grant's holder is still an active owner (REV-BG F-1): checked at every use, so a grant that
@@ -48,14 +71,51 @@ const HOLDER_ACTIVE = (alias: string) => `EXISTS (SELECT FROM auth.identities hi
   AND EXISTS (SELECT FROM auth.role_bindings hb
       WHERE hb.identity_id = ${alias}.identity_id AND hb.role_id = 'owner' AND hb.state = 'active')`
 
-const COLUMNS = `grant_id, identity_id, target_id, to_jsonb(rules) AS rules, reason,
-  to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS created_at,
-  to_char(expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS expires_at,
-  max_uses, uses,
-  to_char(revoked_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS revoked_at,
-  to_char(reviewed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS reviewed_at`
+const TS = (column: string) =>
+  `to_char(${column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`
+
+/**
+ * The display label of an identity (UXT-4 N6): `human #n` or `service #n`, the same rule as the
+ * audit attribution, never the person's address; NULL for an unknown identity.
+ */
+const LABEL = (column: string) =>
+  `(SELECT CASE WHEN li.kind IN ('human', 'service') THEN li.kind || ' #' || li.label_number END
+      FROM auth.identities li WHERE li.identity_id = ${column})`
+
+/** The objection window of grant `g`, with its release, for `windowOf`; `now` is the clock read. */
+const WINDOW_COLUMNS = (now: string) => `${TS('w.opens_at')} AS window_opens_at,
+  (w.opens_at > ${now} AND rl.grant_id IS NULL AND g.revoked_at IS NULL) AS window_waiting,
+  rl.released_by, ${LABEL('rl.released_by')} AS released_label, ${TS('rl.released_at')} AS released_at`
+
+const COLUMNS = `g.grant_id, g.identity_id, g.target_id, to_jsonb(g.rules) AS rules, g.reason,
+  ${TS('g.created_at')} AS created_at, ${TS('g.expires_at')} AS expires_at, g.max_uses, g.uses,
+  ${TS('g.revoked_at')} AS revoked_at, ${TS('g.reviewed_at')} AS reviewed_at,
+  ${WINDOW_COLUMNS('clock_timestamp()')}`
+
+/** The tables `COLUMNS` reads: the grant, its activation's window and its release. */
+const GRANT_FROM = `breakglass.grants g
+       LEFT JOIN breakglass.grant_activation ga ON ga.grant_id = g.grant_id
+       LEFT JOIN breakglass.objection_windows w ON w.activation_id = ga.activation_id
+       LEFT JOIN breakglass.releases rl ON rl.grant_id = g.grant_id`
 
 type Row = Awaited<ReturnType<Queryable['query']>>['rows'][number]
+
+function windowOf(row: Row): BreakGlassObjectionWindow | null {
+  const opensAt = row.textOrNull('window_opens_at')
+  if (opensAt === null) return null
+  const releasedBy = row.textOrNull('released_by')
+  return {
+    opensAt,
+    waiting: row.bool('window_waiting'),
+    release:
+      releasedBy === null
+        ? null
+        : {
+            releasedBy: { identityId: releasedBy, label: row.textOrNull('released_label') },
+            releasedAt: row.text('released_at'),
+          },
+  }
+}
 
 function grantOf(row: Row): BreakGlassGrant {
   const rules = row.json('rules')
@@ -71,6 +131,7 @@ function grantOf(row: Row): BreakGlassGrant {
     uses: row.int('uses'),
     revokedAt: row.textOrNull('revoked_at'),
     reviewedAt: row.textOrNull('reviewed_at'),
+    objectionWindow: windowOf(row),
   }
 }
 
@@ -80,7 +141,7 @@ export async function readBreakGlassGrant(
 ): Promise<BreakGlassGrant | undefined> {
   const { rows } = await q.query(
     'registry.breakglass.read',
-    `SELECT ${COLUMNS} FROM breakglass.grants WHERE grant_id = $1`,
+    `SELECT ${COLUMNS} FROM ${GRANT_FROM} WHERE g.grant_id = $1`,
     [grantId],
   )
   const row = rows[0]
@@ -98,6 +159,7 @@ export function grantUsable(
     grant.identityId === identityId &&
     grant.targetId === targetId &&
     grant.revokedAt === null &&
+    grant.objectionWindow?.waiting !== true &&
     Date.parse(grant.expiresAt) > nowMs &&
     (grant.maxUses === null || grant.uses < grant.maxUses)
   )
@@ -123,10 +185,14 @@ export async function recordBreakGlassGrant(
     'registry.breakglass.insert',
     `INSERT INTO breakglass.grants
        (grant_id, identity_id, target_id, rules, reason, created_at, expires_at, max_uses)
-     SELECT $1, $2, $3, ARRAY(SELECT pg_catalog.jsonb_array_elements_text($4::jsonb)), $5,
-            now, now + make_interval(mins => $6::int), $7
+     SELECT $1, $2, $3, ARRAY(SELECT pg_catalog.jsonb_array_elements_text($4::jsonb)), $5, t.now,
+            -- The time box starts when the objection window opens; the frozen table keeps every
+            -- grant within 2 hours of its creation, the wait included.
+            LEAST(greatest(t.now, w.opens_at) + make_interval(mins => $6::int),
+                  t.now + interval '2 hours'), $7
        FROM (SELECT clock_timestamp() AS now) t
-     RETURNING ${COLUMNS}`,
+       LEFT JOIN breakglass.objection_windows w ON w.activation_id = $8
+     RETURNING grant_id`,
     [
       input.grantId,
       input.identityId,
@@ -135,10 +201,10 @@ export async function recordBreakGlassGrant(
       input.reason,
       input.durationMinutes,
       input.maxUses,
+      input.activationId ?? null,
     ],
   )
-  const row = rows[0]
-  if (row === undefined) throw new Error('the grant was not recorded')
+  if (rows.length !== 1) throw new Error('the grant was not recorded')
   // The new grant row is this transaction's own: nobody else can lock it before it commits.
   hold.adoptGrant(input.grantId)
   if (input.activationId !== undefined) {
@@ -148,7 +214,9 @@ export async function recordBreakGlassGrant(
       [input.grantId, input.activationId],
     )
   }
-  return grantOf(row)
+  const grant = await readBreakGlassGrant(tx, input.grantId)
+  if (grant === undefined) throw new Error('the grant was not recorded')
+  return grant
 }
 
 /** Counts one use if the grant is still usable at the database's time; false when it is not. */
@@ -160,10 +228,11 @@ export async function useBreakGlassGrant(
 ): Promise<boolean> {
   const { rows } = await tx.query(
     'registry.breakglass.use',
-    `UPDATE breakglass.grants SET uses = uses + 1
+    `UPDATE breakglass.grants g SET uses = uses + 1
       WHERE grant_id = $1 AND identity_id = $2 AND target_id = $3
         AND revoked_at IS NULL AND expires_at > clock_timestamp()
         AND (max_uses IS NULL OR uses < max_uses)
+        AND ${WINDOW_OPEN('g')}
      RETURNING uses`,
     [grantId, identityId, targetId],
   )
@@ -225,16 +294,15 @@ export interface BreakGlassGrantRecord {
   readonly reviewState: BreakGlassReviewState
   readonly reviewOverdueAt: string | null
   readonly independentReviewRequired: boolean
+  readonly objectionWindow: BreakGlassObjectionWindow | null
 }
-
-const TS = (column: string) =>
-  `to_char(${column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`
 
 /**
  * The state of a grant at the instant `c.now` (one database clock reading per
  * statement): a recorded revocation first, then the end of the time box, then
  * a counted maximum of uses. The order matters only for display: a grant in
- * any state but `active` can no longer be used (`grantUsable`).
+ * any state but `active` can no longer be used (`grantUsable`). An `active`
+ * grant may still wait for its objection window (`objectionWindow.waiting`).
  */
 const STATE = `CASE WHEN g.revoked_at IS NOT NULL THEN 'revoked'
                     WHEN g.expires_at <= c.now THEN 'expired'
@@ -278,15 +346,9 @@ const RECORD_FROM = `breakglass.grants g
        JOIN registry.targets t ON t.target_id = g.target_id
        LEFT JOIN breakglass.grant_activation ga ON ga.grant_id = g.grant_id
        LEFT JOIN breakglass.activations a ON a.activation_id = ga.activation_id
-       LEFT JOIN breakglass.revocations r ON r.grant_id = g.grant_id`
-
-/**
- * The display label of an identity (UXT-4 N6): `human #n` or `service #n`, the same rule as the
- * audit attribution, never the person's address; NULL for an unknown identity.
- */
-const LABEL = (column: string) =>
-  `(SELECT CASE WHEN li.kind IN ('human', 'service') THEN li.kind || ' #' || li.label_number END
-      FROM auth.identities li WHERE li.identity_id = ${column})`
+       LEFT JOIN breakglass.revocations r ON r.grant_id = g.grant_id
+       LEFT JOIN breakglass.objection_windows w ON w.activation_id = a.activation_id
+       LEFT JOIN breakglass.releases rl ON rl.grant_id = g.grant_id`
 
 const RECORD_COLUMNS = (overdue: string) => `g.grant_id, g.identity_id, g.target_id,
   ${LABEL('g.identity_id')} AS activated_label, ${LABEL('g.reviewed_by')} AS reviewed_label,
@@ -302,6 +364,7 @@ const RECORD_COLUMNS = (overdue: string) => `g.grant_id, g.identity_id, g.target
   ${REVIEW_STATE(overdue)} AS review_state,
   ${TS(`CASE WHEN g.reviewed_at IS NULL THEN (${ENDED}) + make_interval(days => ${overdue}) END`)} AS review_overdue_at,
   ${INDEPENDENT} AS independent,
+  ${WINDOW_COLUMNS('c.now')},
   ${TS('c.now')} AS observed_at`
 
 function recordOf(row: Row): BreakGlassGrantRecord {
@@ -364,6 +427,7 @@ function recordOf(row: Row): BreakGlassGrantRecord {
     reviewState: row.text('review_state') as BreakGlassReviewState,
     reviewOverdueAt: row.textOrNull('review_overdue_at'),
     independentReviewRequired: row.bool('independent'),
+    objectionWindow: windowOf(row),
   }
 }
 
@@ -575,23 +639,85 @@ export async function revokeBreakGlassGrant(
   return 'revoked'
 }
 
+export type BreakGlassReleaseOutcome =
+  | 'released'
+  | 'not_found'
+  /** The grant has no window, its window ended, or it was released, revoked or ended. */
+  | 'not_waiting'
+  /** The holder, or one of the two was not an active owner since 24 hours before the activation. */
+  | 'not_independent'
+
+/**
+ * Releases a grant before its objection window ends (OD-75 (b)): by an active owner other than its
+ * holder, both of them owners, unchanged, since 24 hours before the activation, so nobody makes or
+ * enables an owner to ask or to release for them. The release row's own trigger asks the same function again. The grant row must be
+ * held for update: a release and a revocation serialize, whichever commits first wins.
+ */
+export async function releaseBreakGlassGrant(
+  tx: Tx,
+  hold: RowHold,
+  input: { readonly grantId: string; readonly releasedBy: string },
+): Promise<BreakGlassReleaseOutcome> {
+  hold.requireGrant(input.grantId, 'release')
+  hold.requireIdentity(input.releasedBy, 'release')
+  const { rows } = await tx.query(
+    'registry.breakglass.release_check',
+    `SELECT (g.revoked_at IS NULL AND g.expires_at > clock_timestamp()
+             AND coalesce(breakglass.usable_from(g.grant_id) > clock_timestamp(), false)) AS waiting,
+            breakglass.may_release(g.grant_id, $2) AS independent
+       FROM breakglass.grants g
+      WHERE g.grant_id = $1`,
+    [input.grantId, input.releasedBy],
+  )
+  const row = rows[0]
+  if (row === undefined) return 'not_found'
+  if (!row.bool('waiting')) return 'not_waiting'
+  if (!row.bool('independent')) return 'not_independent'
+  try {
+    await tx.query(
+      'registry.breakglass.release',
+      'INSERT INTO breakglass.releases (grant_id, released_by) VALUES ($1, $2)',
+      [input.grantId, input.releasedBy],
+    )
+  } catch (error) {
+    // The window ended, or the releaser stopped being an owner, since the check. The transaction is aborted: the caller
+    // must end it, as it does for every outcome but `released`.
+    if (error instanceof ControlStoreError && error.sqlstate === 'EXO11') return 'not_waiting'
+    throw error
+  }
+  return 'released'
+}
+
+/** Whether a critical activation of this person would get an objection window now. */
+export async function objectionWindowApplies(q: Queryable, identityId: string): Promise<boolean> {
+  const { rows } = await q.query(
+    'registry.breakglass.other_owners',
+    'SELECT breakglass.other_owners($1) > 0 AS applies',
+    [identityId],
+  )
+  return rows[0]?.bool('applies') === true
+}
+
 /** The grants that have not ended by time or revocation, optionally of one target or one identity. */
 export async function openBreakGlassGrants(
   q: Queryable,
   filter: {
     readonly targetId?: string | undefined
     readonly identityId?: string | undefined
-    /** Only grants whose holder is still an active owner (the ones that can still be used). */
+    /**
+     * Only grants whose holder is still an active owner (the ones that can still be used, some of
+     * them only once their objection window opens: `objectionWindow.waiting`).
+     */
     readonly usableByHolder?: boolean | undefined
   },
 ): Promise<BreakGlassGrant[]> {
   const { rows } = await q.query(
     'registry.breakglass.open',
-    `SELECT ${COLUMNS} FROM breakglass.grants g
-      WHERE revoked_at IS NULL AND expires_at > clock_timestamp()
-        AND ($1::text IS NULL OR target_id = $1) AND ($2::text IS NULL OR identity_id = $2)
+    `SELECT ${COLUMNS} FROM ${GRANT_FROM}
+      WHERE g.revoked_at IS NULL AND g.expires_at > clock_timestamp()
+        AND ($1::text IS NULL OR g.target_id = $1) AND ($2::text IS NULL OR g.identity_id = $2)
         AND (NOT $3::boolean OR (${HOLDER_ACTIVE('g')}))
-      ORDER BY grant_id`,
+      ORDER BY g.grant_id`,
     [filter.targetId ?? null, filter.identityId ?? null, filter.usableByHolder === true],
   )
   return rows.map(grantOf)
@@ -617,6 +743,7 @@ export async function countBreakGlassUse(
       WHERE grant_id = $1 AND identity_id = $2 AND target_id = $3
         AND revoked_at IS NULL AND expires_at > clock_timestamp()
         AND (max_uses IS NULL OR uses < max_uses)
+        AND ${WINDOW_OPEN('g')}
         AND ${HOLDER_ACTIVE('g')}
      RETURNING uses`,
     [input.grantId, input.identityId, input.targetId],
@@ -933,6 +1060,7 @@ export async function grantUsableNow(
       WHERE grant_id = $1 AND identity_id = $2 AND target_id = $3
         AND revoked_at IS NULL AND expires_at > clock_timestamp()
         AND (max_uses IS NULL OR uses < max_uses)
+        AND ${WINDOW_OPEN('g')}
         AND ${HOLDER_ACTIVE('g')}`,
     [grantId, identityId, targetId],
   )

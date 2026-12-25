@@ -217,7 +217,7 @@ describe('statement statistics, table statistics, advisors and findings', () => 
       categories: ['performance'],
     })
     expect(run.status, run.text).toBe(200)
-    expect(run.body).toMatchObject({ targetId: t(), catalogVersion: 1 })
+    expect(run.body).toMatchObject({ targetId: t(), catalogVersion: 2 })
     expect(run.body.id).toMatch(/^adv_/)
     const fk = run.body.findings.find((f: { rule: string }) => f.rule === 'unindexed_foreign_key')
     expect(fk).toMatchObject({ category: 'performance', draft: 'migration_draft' })
@@ -261,7 +261,7 @@ describe('statement statistics, table statistics, advisors and findings', () => 
       expect(s.normalizedText.length).toBeLessThanOrEqual(500)
     }
     const advisors = await mcp.call('advisors_run', { target: t(), categories: ['security'] })
-    expect(advisors.structuredContent?.['catalogVersion']).toBe(1)
+    expect(advisors.structuredContent?.['catalogVersion']).toBe(2)
   })
 
   it("serves backups_list through MCP with the REST route's use case", async () => {

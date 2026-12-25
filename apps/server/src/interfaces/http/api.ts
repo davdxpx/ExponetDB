@@ -1684,6 +1684,13 @@ export const HANDLERS: Readonly<Record<string, Handler>> = {
         idempotency(call),
       ),
     ),
+  releaseBreakGlassGrant: async (app, call) =>
+    value(
+      await app.breakGlass.release(
+        caller(call),
+        BreakGlassGrantIdSchema.parse(field(call.params, 'grant')),
+      ),
+    ),
   revokeAllBreakGlassGrants: async (app, call) =>
     value(
       await app.breakGlass.revokeAll(

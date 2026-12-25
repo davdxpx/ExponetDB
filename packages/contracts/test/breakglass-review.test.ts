@@ -126,6 +126,7 @@ describe('break-glass v2 actions (maturation BG)', () => {
       'breakglass.activate',
       'breakglass.revoke_own',
       'breakglass.revoke',
+      'breakglass.release',
       'breakglass.read',
       'me.breakglass.list',
       'me.breakglass.availability',

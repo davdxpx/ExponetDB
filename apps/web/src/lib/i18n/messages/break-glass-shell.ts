@@ -60,6 +60,8 @@ export const breakGlassShellMessages = {
   'breakGlass.activate.uses.invalid': 'Enter a whole number from 1 to {max}.',
   'breakGlass.banner.label': 'Break-glass',
   'breakGlass.banner.mine': 'Your break-glass grant is active on {target} until {until} ({uses}).',
+  'breakGlass.banner.mineWaiting':
+    'Your break-glass grant on {target} waits until {opens}, while another owner can object or release it. It then ends {until}.',
   'breakGlass.banner.mineUses': '{uses} of {max} uses',
   'breakGlass.banner.mineUnlimited': '{uses} uses',
   'breakGlass.banner.revoke': 'Revoke',
@@ -67,6 +69,8 @@ export const breakGlassShellMessages = {
     'The grant ends now. Its plans that are not applied become invalid and its operations that have not started are canceled. A running operation finishes its current migration and starts no further one.',
   'breakGlass.banner.activated':
     'Break-glass was activated on {target} until {until}. Activated by: {who}. {risk}. {mode}.',
+  'breakGlass.banner.activatedWaiting':
+    '{who} asked for break-glass on {target} for {rules}. It can be used from {opens}, or once another owner releases it, and ends {until}. To object or to see its state, open the grant.',
   'breakGlass.banner.escalated':
     'Nobody acknowledged the break-glass activation on {target} yet. It was escalated to every owner and admin.',
   'breakGlass.banner.revokedNote': 'A break-glass grant on {target} was revoked.',
@@ -92,6 +96,21 @@ export const breakGlassShellMessages = {
   'breakGlass.revoke.reason': 'Reason (optional; kept with the revocation; no personal data)',
   'breakGlass.revoke.reason.long': 'Use at most 500 characters.',
   'breakGlass.revoke.action': 'Revoke grant',
+  // The objection window of a critical grant (OD-75 (b)).
+  'breakGlass.window': 'Objection window',
+  'breakGlass.window.badge': 'Waiting',
+  'breakGlass.window.waiting': 'Cannot be used before',
+  'breakGlass.window.until': 'Until',
+  'breakGlass.window.released': 'Released by',
+  'breakGlass.object': 'Object',
+  'breakGlass.object.title': 'Object to the grant on {target}',
+  'breakGlass.object.body':
+    'This grant ends now and can never be used. Grants on other targets from the same request stay: object to each of them. The person who asked can ask again, which starts a new wait.',
+  'breakGlass.release': 'Release',
+  'breakGlass.release.title': 'Release the grant on {target}',
+  'breakGlass.release.body':
+    'The grant can be used at once instead of after its objection window. Release it only if you checked the emergency with the person who asked. Your name is kept with it. The server accepts it only if you and the person who asked have both been active owners, without a change, since 24 hours before the request.',
+  'breakGlass.release.action': 'Release grant',
   'breakGlass.reviewState.pending': 'Not yet (the grant can still be used)',
   'breakGlass.reviewState.due': 'Due',
   'breakGlass.reviewState.overdue': 'Overdue since {at}',
