@@ -277,6 +277,22 @@ ExponetDB shows are compared with the ones that lie in the storage.
 | 81 | Back with an old state | `comes back with an old state: a checked backup that is missing counts for nothing` |
 | 82 | Away while the database keeps writing | `is away while the database writes: the archive is shown as failing until it has caught up` |
 
+### Node agent: stopped in good order in the middle of a job
+
+File: `apps/server/test/host/agent-stop.host.test.ts`
+
+As before an update by hand or a restart of the host. The agent carries a change it began to its end and
+reports it before it is gone, so a short change is not left halfway and nobody has to decide anything.
+
+| No. | Fault | Drill |
+|---|---|---|
+| 83 | Stopped before the job started | `before the job started: it never runs, and shows as not applied` |
+| 84 | Stopped while the root helper writes the file | `while its root helper writes the file: the new value is also loaded, and reported at once` |
+| 85 | Stopped together with the root helper | `together with its root helper, as before an update by hand: the change is complete` |
+| 86 | Stopped with the root helper before that was asked | `together with its root helper, right before it needs it: the change is complete` |
+| 87 | Stopped after the change, before its report | `after the change, before its report: the report still arrives` |
+| 88 | Stopped while ExponetDB cannot be reached | `while ExponetDB cannot be reached: it stops in time, and the report comes after the start` |
+
 ## 3. Running them
 
 ```bash
@@ -322,9 +338,10 @@ of a newer agent. A change to these files must not work around something a relea
 
 A scenario may expect less of an older agent only where that agent has no way to say something, up to a
 named version, and then it checks that nothing is claimed, or that the refusal names the reason
-(`EXDB_NODE_AGENT_RELEASE` is set for it). Left out: `update` with agents up to 0.9, which cannot update
-themselves, `agent-in-place` with the older agents, because it makes its own pair (§2), and
-`agent-capabilities.host.test.ts`.
+(`EXDB_NODE_AGENT_RELEASE` is set for it). Left out: `update` with agents up to 0.9.0, which cannot update
+themselves, `agent-stop` with agents up to 0.10.0, which cut a running change off when they are stopped,
+`agent-in-place` with the older agents, because it makes its own pair (§2), and
+`agent-capabilities.host.test.ts`. Every later release has to pass `update` and `agent-stop`.
 
 **PostgreSQL servers that start late.** The switchover lab (`agent/node/internal/replica`) runs with every
 server up 3 s later than usual, in PostgreSQL 16, 17 and 18. That shows time limits that are too short, and steps
