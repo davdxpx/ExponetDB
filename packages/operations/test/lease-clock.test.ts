@@ -24,6 +24,18 @@ const options = {
   renewMs: 100,
 }
 
+/** A connection that went silent: a renewal neither succeeds nor fails. */
+const silentStore = () => {
+  const renewals = { sent: 0 }
+  const store = {
+    query: () => {
+      renewals.sent += 1
+      return new Promise(() => undefined)
+    },
+  } as unknown as ControlStore
+  return { store, renewals }
+}
+
 afterEach(() => vi.useRealTimers())
 
 describe('the lease belief of a worker (VC-040)', () => {
@@ -45,5 +57,31 @@ describe('the lease belief of a worker (VC-040)', () => {
       return signal.aborted
     })
     expect(aborted).toBe(false)
+  })
+
+  it('renews in time as long as renewals are answered', async () => {
+    vi.useFakeTimers()
+    const answered = { query: async () => ({ rows: [], rowCount: 1 }) } as unknown as ControlStore
+    const aborted = await withLease(answered, claim, options, async (signal) => {
+      await vi.advanceTimersByTimeAsync(10_000)
+      return signal.aborted
+    })
+    expect(aborted).toBe(false)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('ends before the lease runs out when renewals get no answer, and sends no more of them', async () => {
+    vi.useFakeTimers()
+    const { store, renewals } = silentStore()
+    const seen = await withLease(store, claim, options, async (signal) => {
+      await vi.advanceTimersByTimeAsync(500)
+      const early = signal.aborted
+      await vi.advanceTimersByTimeAsync(450)
+      const late = signal.aborted
+      const sent = renewals.sent
+      await vi.advanceTimersByTimeAsync(5000)
+      return { early, late, more: renewals.sent - sent }
+    })
+    expect(seen).toEqual({ early: false, late: true, more: 0 })
   })
 })
