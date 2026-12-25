@@ -89,6 +89,7 @@ import {
   RoleBindingIdSchema,
   RoleBindingPlanRequestSchema,
   RoleBindingViewSchema,
+  ScopeRoleSchema,
   SessionRevokeResultSchema,
   SessionViewSchema,
 } from './access.ts'
@@ -148,6 +149,13 @@ import {
   NotificationListSchema,
   NotificationSchema,
 } from './breakglass.ts'
+import {
+  DatabaseAccessSchema,
+  RelationAccessParamsSchema,
+  RelationAccessSchema,
+  RoleAccessParamsSchema,
+  RoleAccessSchema,
+} from './database-access.ts'
 import {
   BaselinePlanRequestSchema,
   BreakGlassActivateRequestSchema,
@@ -1031,6 +1039,39 @@ export const ROUTES = [
     errors: LIVE_TARGET_ERRORS,
   },
   {
+    operationId: 'getDatabaseAccess',
+    method: 'get',
+    path: '/targets/{target}/access',
+    summary:
+      'Every role of the target database at a glance: how much it reads and changes, what stands out, and which roles it may take on. Needs diagnostics.read and schema.read.',
+    action: 'database_access.get',
+    pathParams: targetParams,
+    response: { status: 200, schema: DatabaseAccessSchema },
+    errors: [...LIVE_TARGET_ERRORS, 'CATALOG_TOO_LARGE'],
+  },
+  {
+    operationId: 'getRoleAccess',
+    method: 'get',
+    path: '/targets/{target}/access/roles/{role}',
+    summary:
+      'What one role may do: each table and view it reaches, the way it gets there, and whether row policies hold it. Needs diagnostics.read and schema.read.',
+    action: 'database_access.get',
+    pathParams: RoleAccessParamsSchema,
+    response: { status: 200, schema: RoleAccessSchema },
+    errors: [...LIVE_TARGET_ERRORS, 'CATALOG_TOO_LARGE', 'NOT_FOUND'],
+  },
+  {
+    operationId: 'getRelationAccess',
+    method: 'get',
+    path: '/targets/{target}/access/relations/{qualifiedName}',
+    summary:
+      'Who may do what with one table or view (schema.name, URL-encoded): each role with its way, and the views, functions and related tables that lead to the same rows. Needs diagnostics.read and schema.read.',
+    action: 'database_access.get',
+    pathParams: RelationAccessParamsSchema,
+    response: { status: 200, schema: RelationAccessSchema },
+    errors: [...LIVE_TARGET_ERRORS, 'CATALOG_TOO_LARGE', 'NOT_FOUND'],
+  },
+  {
     operationId: 'getQueryStats',
     method: 'get',
     path: '/targets/{target}/query-stats',
@@ -1621,6 +1662,30 @@ export const ROUTES = [
     body: RoleBindingPlanRequestSchema,
     response: { status: 201, schema: PlanViewSchema },
     errors: ['CSRF_FAILED', 'NOT_FOUND', 'CONFLICT', 'IDEMPOTENCY_KEY_REUSED'],
+  },
+  {
+    operationId: 'listProductRoles',
+    method: 'get',
+    path: '/products/{productId}/roles',
+    summary:
+      'Live roles that reach something in a product, with who gave each; for whoever manages access there.',
+    action: 'product.role.list',
+    pathParams: z.strictObject({ productId: ProductIdSchema }),
+    query: z.strictObject(page(200, 50)),
+    response: { status: 200, schema: pageSchema(ScopeRoleSchema) },
+    errors: ['NOT_FOUND'],
+  },
+  {
+    operationId: 'listProjectRoles',
+    method: 'get',
+    path: '/projects/{projectId}/roles',
+    summary:
+      'Live roles that reach something in a project, with who gave each; for whoever manages access there.',
+    action: 'project.role.list',
+    pathParams: z.strictObject({ projectId: ProjectIdSchema }),
+    query: z.strictObject(page(200, 50)),
+    response: { status: 200, schema: pageSchema(ScopeRoleSchema) },
+    errors: ['NOT_FOUND'],
   },
   {
     operationId: 'planRoleBindingRemoval',

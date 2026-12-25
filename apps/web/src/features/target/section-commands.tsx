@@ -1,16 +1,25 @@
-import { type IHrefCommand, isAppPath, useRegisterCommands } from '@exponetdb/ui-patterns'
+import {
+  type IHrefCommand,
+  isAppPath,
+  readableValue,
+  useRegisterCommands,
+} from '@exponetdb/ui-patterns'
 import { type ReactNode, useMemo } from 'react'
 import { t } from '../../lib/i18n/i18n.ts'
 import { SCHEMA_KINDS } from '../../lib/navigation/links.ts'
-import { TARGET_NAV, TARGET_SHORTCUTS, targetHref } from '../../shell/navigation.ts'
+import { useMe } from '../../lib/session/guard.tsx'
+import { TARGET_NAV, targetHref } from '../../shell/navigation.ts'
+import { mayReadRows } from '../schema/browse-gate.ts'
 import type { TargetRoute } from './params.ts'
+import { useTargetScope } from './scope.tsx'
+import { sectionShortcut } from './target-nav.tsx'
 
 /**
  * The commands that open a section of the target the person is on: "Go to
  * schema", "Go to migrations", and so on for every section of `TARGET_NAV`
  * (the pages that wait for Wave 9 included: they open on their named "not
  * available yet" state, and the command says so), most with a `D` sequence
- * (`TARGET_SHORTCUTS`), the schema kinds ("Schema:
+ * (`sectionShortcut`), the schema kinds ("Schema:
  * tables"), and the two ways into the SQL page, "Query the database" and
  * "Draft a change" (`?mode=query` and `?mode=draft`, which the page opens its
  * mode from). They are listed under the target's path and exist for as long
@@ -24,7 +33,7 @@ function inSentence(label: string): string {
   return /^[A-Z]{2,}/.test(label) ? label : `${label.charAt(0).toLowerCase()}${label.slice(1)}`
 }
 
-export function buildSectionCommands(target: TargetRoute): readonly IHrefCommand[] {
+export function buildSectionCommands(target: TargetRoute, rows: boolean): readonly IHrefCommand[] {
   const commands: IHrefCommand[] = []
   // The second lock behind the typed pieces: an address that is no app path is left out.
   const add = (command: Omit<IHrefCommand, 'href'>, suffix: string): void => {
@@ -32,7 +41,7 @@ export function buildSectionCommands(target: TargetRoute): readonly IHrefCommand
     if (isAppPath(href)) commands.push({ ...command, href })
   }
   for (const item of TARGET_NAV) {
-    const shortcut = TARGET_SHORTCUTS[item.id]
+    const shortcut = sectionShortcut(item.id, rows)
     add(
       {
         id: `target.section.${item.id}`,
@@ -83,7 +92,9 @@ export function buildSectionCommands(target: TargetRoute): readonly IHrefCommand
 }
 
 export function TargetSectionCommands({ target }: { readonly target: TargetRoute }): ReactNode {
-  const commands = useMemo(() => buildSectionCommands(target), [target])
-  useRegisterCommands(target.path, commands, { deps: [target.path] })
+  const me = useMe()
+  const rows = mayReadRows(me, readableValue(useTargetScope().read))
+  const commands = useMemo(() => buildSectionCommands(target, rows), [target, rows])
+  useRegisterCommands(target.path, commands, { deps: [target.path, rows] })
   return null
 }

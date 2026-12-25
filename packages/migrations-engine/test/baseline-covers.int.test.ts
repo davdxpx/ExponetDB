@@ -2,6 +2,7 @@ import { systemClock } from '@exponetdb/kernel'
 import { TargetError } from '@exponetdb/postgres'
 import { matrix, runAsSuperuser, withSuperuser } from '@exponetdb/testkit'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { evidenceOf, evidenceTrust, readEvidenceTarget } from '../src/evidence.ts'
 import {
   importReportView,
   MigrationBaselineKind,
@@ -9,6 +10,7 @@ import {
   migrationStatus,
   planBaseline,
   planImportAnalysis,
+  projectStream,
 } from '../src/index.ts'
 import { migrationWorld, OWNER, type Target, type World } from './world.ts'
 
@@ -145,6 +147,14 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
       await w?.close()
     })
 
+    /** What the promotion stream says about a bundle on an environment. */
+    const streamCell = async (migrationId: string, environment: string) => {
+      const read = await projectStream(w.h.serve, production.record.projectId, async () => true)
+      return read.bundles
+        .find((b) => b.migrationId === migrationId)
+        ?.states.find((s) => s.environment === environment)
+    }
+
     const baselinePlan = (covers: readonly string[]) =>
       w.h.serve.transaction('test.cv.baseline', (tx) =>
         planBaseline(tx, w.ctx, w.a, production.record.targetId, reportId, covers),
@@ -276,6 +286,30 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
         `SELECT pg_catalog.to_regclass('public.cv_tags')::text AS tags`,
       )
       expect(tables).toEqual([{ tags: 'cv_tags' }])
+      // The stream says who checked it and still calls it applied, not verified.
+      expect(await streamCell(ids.items, 'production')).toMatchObject({
+        state: 'applied',
+        checksumMatches: true,
+        verification: { status: 'passed', via: REF },
+      })
+      expect(await streamCell(ids.items, 'staging')).toMatchObject({ state: 'verified' })
+    })
+
+    it('is no evidence for another production: the gate asks for a run of its own', async () => {
+      const read = await readEvidenceTarget(
+        w.h.workerConnector,
+        w.h.db.installationId,
+        production.record,
+        'test-cv-evidence',
+      )
+      const row = read.ledger.find((r) => r.migrationId === ids.items)
+      const asked = {
+        migrationId: ids.items,
+        checksum: String(row?.checksum),
+        verifyDigest: row?.verifyDigest ?? null,
+      }
+      const trust = await evidenceTrust(w.h.worker, production.record.targetId, read, [asked])
+      expect(evidenceOf(read, trust, asked).status).toBe('unverified')
     })
 
     it('fails the baseline when a covered verify.sql does not hold, and says which bundle', async () => {

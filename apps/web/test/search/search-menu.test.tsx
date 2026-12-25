@@ -131,6 +131,46 @@ describe('the search over everything', () => {
     })
   })
 
+  it('opens the rows of a table for a person who may read data there', async () => {
+    const world = fleet()
+    world.permissions = [...world.permissions, 'data.read']
+    world.globalFindings = () => page([])
+    const { user, router, dialog } = await open(world, 'staging orders')
+    await user.click(await within(dialog).findByRole('option', { name: /public\.orders/ }))
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe('/t/shop/platform/staging/data'),
+    )
+    expect(objectKeyOf(schemaSearch({ ...router.state.location.search }))).toEqual({
+      kind: 'table',
+      key: ['public', 'orders'],
+    })
+  })
+
+  it('leads to rows only in the database where the person may read them', async () => {
+    const world = fleet()
+    const reports = world.add('shop/platform/reports')
+    world.answers.set(
+      `/api/v1/targets/${encodeURIComponent('shop/platform/reports')}/schema/objects`,
+      () => objects(['orders']),
+    )
+    world.permissions = [...world.permissions, 'data.read']
+    world.scopes.set('data.read', [{ kind: 'target', targetId: reports.id }])
+    for (const [database, page] of [
+      ['reports', 'data'],
+      ['staging', 'schema/tables'],
+    ] as const) {
+      const { user, router, dialog } = await open(world, `${database} orders`)
+      const hit = await within(dialog).findByRole('option', {
+        name: new RegExp(`public\\.orders.*${database}`),
+      })
+      await user.click(hit)
+      await waitFor(() =>
+        expect(router.state.location.pathname).toBe(`/t/shop/platform/${database}/${page}`),
+      )
+      cleanup()
+    }
+  })
+
   it('does not move the selection a person sees when more results arrive', async () => {
     const world = fleet()
     let release: () => void = () => {}

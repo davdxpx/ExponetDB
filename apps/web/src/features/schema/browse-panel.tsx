@@ -47,6 +47,7 @@ import { ApiError } from '../../lib/api/errors.ts'
 import { type MessageKey, t } from '../../lib/i18n/i18n.ts'
 import { classifyFailure } from '../../lib/query/errors.ts'
 import { useMe } from '../../lib/session/guard.tsx'
+import { holdsForAll } from '../../lib/session/holds-at.ts'
 import { targetHref } from '../../shell/navigation.ts'
 import { actionError } from '../plans/failure.ts'
 import { offerSqlText } from '../sql/handoff.ts'
@@ -325,7 +326,7 @@ function useBrowseGate(target: Target): {
 } {
   const me = useMe()
   const { client } = useApi()
-  const canReadPolicy = me.effectivePermissions.some((entry) => entry.permission === 'access.read')
+  const canReadPolicy = holdsForAll(me, 'access.read')
   // The setting is read once, not polled: it only decides whether to offer the panel.
   const policy = useQuery({
     ...policySettingsQuery(client),
@@ -377,6 +378,8 @@ export function BrowsePanel(props: {
 export function BrowseGated(props: {
   readonly route: TargetRoute
   readonly target: Target
+  /** What a person can still open when the gate is closed. */
+  readonly closed?: ReactNode
   readonly children: ReactNode
 }): ReactNode {
   const Link = useLinkComponent()
@@ -384,30 +387,36 @@ export function BrowseGated(props: {
   switch (gate.kind) {
     case 'not_permitted':
       return (
-        <NotPermittedState
-          what={nounPhrase('schema.browse.gate.what')}
-          permission={gate.permission}
-          scope={gate.scope}
-          headingLevel={HEADING}
-        />
+        <div className="flex flex-col gap-3">
+          <NotPermittedState
+            what={nounPhrase('schema.browse.gate.what')}
+            permission={gate.permission}
+            scope={gate.scope}
+            headingLevel={HEADING}
+          />
+          {props.closed}
+        </div>
       )
     case 'reads_off':
       return (
-        <Admonition
-          type="warning"
-          title={t('schema.browse.off.title')}
-          description={
-            <span data-state="reads-off">
-              {t('schema.browse.off.body')}{' '}
-              <Link
-                href={`${targetHref(props.route, '/configuration')}#data-read`}
-                className="underline"
-              >
-                {t('schema.browse.off.link')}
-              </Link>
-            </span>
-          }
-        />
+        <div className="flex flex-col gap-3">
+          <Admonition
+            type="warning"
+            title={t('schema.browse.off.title')}
+            description={
+              <span data-state="reads-off">
+                {t('schema.browse.off.body')}{' '}
+                <Link
+                  href={`${targetHref(props.route, '/configuration')}#data-read`}
+                  className="underline"
+                >
+                  {t('schema.browse.off.link')}
+                </Link>
+              </span>
+            }
+          />
+          {props.closed}
+        </div>
       )
     case 'open':
       return (

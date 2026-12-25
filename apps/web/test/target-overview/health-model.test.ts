@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import {
   conditionDetails,
   conditionGroup,
+  conditionKey,
   gapCauseKey,
   historyPoints,
   historyTotals,
@@ -170,7 +171,10 @@ describe('the rest of the history model', () => {
 
 describe('the migration matrix', () => {
   it('orders the columns by evidence rank and marks the page target', () => {
-    const columns = matrixColumns(streamFixture(), 'shop/platform/staging')
+    // Ranks that contradict the server's order: the order it sends holds.
+    const read = streamFixture()
+    const environments = read.environments.map((e) => ({ ...e, rank: 10 - e.rank }))
+    const columns = matrixColumns({ ...read, environments }, 'shop/platform/staging')
     expect(columns.map((c) => c.slug)).toEqual(['development', 'staging', 'production'])
     expect(columns.filter((c) => c.current).map((c) => c.slug)).toEqual(['staging'])
     expect(columns.find((c) => c.slug === 'production')?.mirrorObservedAt).toBeNull()
@@ -181,7 +185,7 @@ describe('the migration matrix', () => {
     const bundle = stream.bundles[0]
     expect(bundle).toBeDefined()
     if (bundle === undefined) return
-    expect(streamState(cellOf(bundle, 'no-such-environment'))).toEqual({
+    expect(streamState(bundle, cellOf(bundle, 'no-such-environment'))).toEqual({
       state: 'unknown',
       checksumDiffers: false,
     })
@@ -191,9 +195,9 @@ describe('the migration matrix', () => {
     const stream = streamFixture()
     const bundle = stream.bundles[1]
     if (bundle === undefined) return
-    expect(streamState(cellOf(bundle, 'development')).checksumDiffers).toBe(true)
+    expect(streamState(bundle, cellOf(bundle, 'development')).checksumDiffers).toBe(true)
     expect(
-      streamState({
+      streamState(bundle, {
         environment: 'x',
         state: 'a_state_of_a_later_release',
         checksum: null,
@@ -205,11 +209,37 @@ describe('the migration matrix', () => {
     ).toBe('other')
   })
 
+  it('calls a migration discarded only where it is not applied', () => {
+    const cell = (state: string) =>
+      ({ environment: 'x', state, checksumMatches: null, verification: null }) as never
+    const discarded = { discardedAt: '2026-12-24T08:00:00.000Z' }
+    expect(streamState(discarded, cell('not_applied')).state).toBe('discarded')
+    for (const state of ['applied', 'failed', 'reverted', 'divergent', 'unknown']) {
+      expect(streamState(discarded, cell(state)).state).toBe(state)
+    }
+    expect(streamState({}, cell('not_applied')).state).toBe('not_applied')
+  })
+
   it('shows the newest bundles', () => {
     expect(matrixBundles(streamFixture()).map((b) => b.name)).toEqual([
       'create_orders',
       'add_orders_index',
     ])
+  })
+})
+
+describe('conditionKey', () => {
+  it("says whether the server or the database's own limit is short", () => {
+    const base = {
+      condition: 'connections_high',
+      severity: 'warning',
+      count: 4,
+      observedAt: '2026-10-13T10:00:00Z',
+    } as const
+    expect(conditionKey(base)).toBe('overview.health.condition.connections_high')
+    expect(conditionKey({ ...base, values: { databaseLimit: true } })).toBe(
+      'overview.health.condition.databaseLimit',
+    )
   })
 })
 
@@ -225,6 +255,12 @@ describe('conditionDetails', () => {
     expect(
       conditionDetails({ ...base, values: { clientBackends: 212, usableSlots: 400 } }),
     ).toEqual([{ kind: 'slots', used: 212, usable: 400 }])
+    expect(
+      conditionDetails({
+        ...base,
+        values: { clientBackends: 4, usableSlots: 5, databaseLimit: true },
+      }),
+    ).toEqual([{ kind: 'databaseSlots', used: 4, usable: 5 }])
     expect(
       conditionDetails({
         ...base,

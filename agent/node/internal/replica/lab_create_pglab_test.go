@@ -77,11 +77,11 @@ func TestPglabPlaceCutShort(t *testing.T) {
 
 // placeCutShort takes every parts-th point, on a pair of its own.
 func placeCutShort(t *testing.T, part, parts int) {
-	p, a, b, ctx := labPair(t)
+	p, a, b, _ := labPair(t)
 	e := int64(2)
 	// Where the step can end: at every write, and around the stop and the start.
 	var points []string
-	run := func(cut int) (at string) {
+	run := func(ctx context.Context, cut int) {
 		was := slotOf(b)
 		source, err := p.copy(ctx, a, b, e)
 		if err != nil {
@@ -90,7 +90,7 @@ func placeCutShort(t *testing.T, part, parts int) {
 		if err := os.WriteFile(b.dir+"/data/marker", nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		n := 0
+		n, at := 0, "nowhere"
 		faults.Store(b.root(), func(step fsafe.Step, name string) error {
 			n++
 			if cut == 0 {
@@ -155,19 +155,19 @@ func placeCutShort(t *testing.T, part, parts int) {
 			t.Fatal(err)
 		}
 		e++
-		return at
 	}
-	run(0)
+	labRound(t, "not cut", func(ctx context.Context) { run(ctx, 0) })
 	if len(points) < 25 {
 		t.Fatalf("only %d points: %v", len(points), points)
 	}
 	for cut := part + 1; cut <= len(points); cut += parts {
-		run(cut)
+		labRound(t, points[cut-1], func(ctx context.Context) { run(ctx, cut) })
 	}
 	if part > 1 {
 		return
 	}
-	for _, dies := range []string{"stop", "start"}[part : part+1] {
+	dies := []string{"stop", "start"}[part]
+	labRound(t, "after the "+dies, func(ctx context.Context) {
 		was := slotOf(b)
 		source, err := p.copy(ctx, a, b, e)
 		if err != nil {
@@ -187,7 +187,7 @@ func placeCutShort(t *testing.T, part, parts int) {
 			t.Fatal(err)
 		}
 		e++
-	}
+	})
 	if err := p.check(a, b); err != nil {
 		t.Fatal(err)
 	}

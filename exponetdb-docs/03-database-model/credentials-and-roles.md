@@ -36,8 +36,8 @@ and object grants.
 | Role | Login | Key privileges | Used by | Never |
 |---|---|---|---|---|
 | `exponetdb_observer` | yes (network, TLS) | `pg_monitor` (= `pg_read_all_settings`, `pg_read_all_stats`, `pg_stat_scan_tables`); `CONNECT` on managed databases; `USAGE` + `SELECT` on `exponetdb` | introspection, fingerprints, diagnostics, health samples, ledger reads | read application rows (it has no table privileges); write anything |
-| `exponetdb_reader` | yes | `pg_read_all_data`; `BYPASSRLS`; `CONNECT`; no write privileges; no `EXECUTE` on `dblink`/`postgres_fdw` | `data.read` queries | write (enforced by privileges, then by `READ ONLY` transactions as a second layer) |
-| `exponetdb_verifier` | yes | `pg_read_all_data`; `BYPASSRLS`; `CONNECT`; no write privileges; no `EXECUTE` on `dblink`/`postgres_fdw`; role settings `default_transaction_read_only = on`, `search_path = ''` | running a bundle's reviewed `verify.sql` ([`../04-migrations/verification.md` §4](../04-migrations/verification.md#4-runtime-verification-verifysql)) on dedicated, unpooled connections | write; serve `data.read` (separate credentials so each path has its own role) |
+| `exponetdb_reader` | yes | `pg_read_all_data`; `BYPASSRLS`; `CONNECT`; no write privileges | `data.read` queries | write (enforced by privileges, then by `READ ONLY` transactions as a second layer) |
+| `exponetdb_verifier` | yes | `pg_read_all_data`; `BYPASSRLS`; `CONNECT`; no write privileges; role settings `default_transaction_read_only = on`, `search_path = ''` | running a bundle's reviewed `verify.sql` ([`../04-migrations/verification.md` §4](../04-migrations/verification.md#4-runtime-verification-verifysql)) on dedicated, unpooled connections | write; serve `data.read` (separate credentials so each path has its own role) |
 | `exponetdb_operator` | yes | `pg_signal_backend` (cancel/terminate non-superuser backends), `pg_monitor` | `connections.cancel`, `connections.terminate` | signal superuser backends (PostgreSQL refuses); anything else |
 | `exponetdb_migrator` | yes | membership in the project's execution role(s) `WITH INHERIT FALSE, SET TRUE` (PostgreSQL 16+), `CONNECT`, `INSERT`/limited `UPDATE` on `exponetdb` ledger tables | migrations (`SET LOCAL ROLE <execution role>` inside the migration transaction) | own application objects itself; be a superuser; create roles |
 | `exponetdb_agent` | no | `BYPASSRLS`; member of no role; `SELECT` on the single columns a project's migrations grant it. The reader is a member `WITH INHERIT FALSE, SET TRUE` | agent reads under `data.read` mode `agents_restricted` (`SET LOCAL`, ADR-0028) | hold a table-wide grant or any membership (the read is refused) |
@@ -53,6 +53,11 @@ Notes:
   (C-28). The reader is therefore an operator-grade read role, and the
   `data.read` permission and scope are gated accordingly
   ([`sql-execution-security.md`](./sql-execution-security.md)).
+- **`dblink` and `postgres_fdw`.** The bootstrap SQL changes no privilege on the functions of an
+  extension. For the verifier, a run is refused while the role may execute one of theirs
+  ([`../04-migrations/verification.md` §4](../04-migrations/verification.md#4-runtime-verification-verifysql)).
+  A data read is refused before it runs when it calls a function outside the allowlist, which holds none of them
+  ([`sql-execution-security.md` §2.1](./sql-execution-security.md#21-admission)).
 - **Why `INHERIT FALSE, SET TRUE`.** The migrator does not exercise the
   execution role's privileges implicitly; it must `SET ROLE` explicitly, which
   happens only inside the migration executor. Requires PostgreSQL 16 or newer;

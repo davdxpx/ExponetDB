@@ -74,7 +74,7 @@ func labKeys(path string) ([]agentrelease.Key, error) {
 // the failure-injection test (apps/server/test/agent-capabilities.host.test.ts):
 // the file names "<capability> <point> crash" or "<capability> <point> hold".
 // A crash removes the file (so it happens once) and kills the process with
-// SIGKILL, as a host failure would; a hold waits while the file exists (a
+// SIGKILL, as a host failure would; a hold waits while the file says so (a
 // partition or a stalled agent), then goes on.
 func fault(path, capability, point string) {
 	data, err := os.ReadFile(path)
@@ -93,7 +93,7 @@ func fault(path, capability, point string) {
 		}
 	case "hold":
 		for {
-			if _, err := os.Stat(path); err != nil {
+			if now, err := os.ReadFile(path); err != nil || string(now) != string(data) {
 				return
 			}
 			time.Sleep(100 * time.Millisecond)

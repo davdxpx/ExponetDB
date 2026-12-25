@@ -1,5 +1,11 @@
-import type { Readable } from '@exponetdb/ui-patterns'
-import { TARGET_NAV, type TargetNavItem, targetHref } from '../../shell/navigation.ts'
+import type { CommandShortcutId, Readable } from '@exponetdb/ui-patterns'
+import {
+  TARGET_NAV,
+  TARGET_SHORTCUTS,
+  type TargetNavItem,
+  type TargetSection,
+  targetHref,
+} from '../../shell/navigation.ts'
 import type { TargetRoute } from './params.ts'
 import type { Target } from './queries.ts'
 
@@ -15,6 +21,17 @@ export function openFindingCount(read: Readable<Target>): number | undefined {
   if (read.state !== 'ready' && read.state !== 'partial') return undefined
   const count = read.value.openFindingCount
   return Number.isInteger(count) && count > 0 ? count : undefined
+}
+
+/**
+ * The `D` keys of a section. The data page has its keys only for a person who may read data of
+ * the database: for anyone else they would lead to a refusal.
+ */
+export function sectionShortcut(
+  section: TargetSection,
+  mayReadRows: boolean,
+): CommandShortcutId | undefined {
+  return section === 'data' && !mayReadRows ? undefined : TARGET_SHORTCUTS[section]
 }
 
 /** A section of the target's rail, with its link and whether the page is in it. */

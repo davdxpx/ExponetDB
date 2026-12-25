@@ -16,6 +16,7 @@ import { invalidateLinks, issueLink } from '../links.ts'
 import { type PendingDelivery, recordNotification } from '../notifications.ts'
 import { insertInvitedIdentity } from '../operator.ts'
 import { revokeIdentitySessions, type SessionContext } from '../sessions.ts'
+import { holdsRolesOf } from './reach.ts'
 import {
   lockForDisabling,
   type ResponsibilityChoices,
@@ -31,6 +32,8 @@ import {
  *
  * - An invitation creates an `invited` identity with no role: access is
  *   granted only by a separate, planned role binding.
+ * - A new invitation link goes only to somebody who holds every permission of
+ *   the roles the invited person has by then (identity.md §9).
  * - Disabling ends every session and link of the identity at once (the
  *   session epoch moves) and is refused by the Control Store when it would
  *   leave no active owner. Only an owner may disable an owner.
@@ -179,6 +182,10 @@ export async function reissueInvitation(
   }
   if (identity.state !== 'invited' || identity.bootstrap || identity.email === null) {
     throw new AuthError('IDENTITY_STATE_INVALID')
+  }
+  // Whoever has the link can set the person up, so it goes only to somebody who holds their roles.
+  if (!(await holdsRolesOf(tx, actor.identityId, identityId))) {
+    throw new AuthError('PERMISSION_DENIED')
   }
   const link = await issueLink(tx, deps.clock, deps.config, {
     kind: 'invitation',

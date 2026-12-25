@@ -324,6 +324,9 @@ yours. The reasons:
   storage at another place. An installation leaves backup runs and drills off
   until its operator switches them on
   ([adoption §5](./09-backups-and-restore/adoption.md#5-activation)).
+- **Set up a timer on the database server** (systemd or cron) that starts the
+  backups. ExponetDB never starts or deletes one by itself; the times and the
+  retention in a backup policy are only notes.
 - **When the worst has happened:** [recovery from
   backup](./12-operations/backup-runbooks.md#3-rb-08-recovery-from-backup).
 

@@ -706,24 +706,29 @@ func majorCutShort(t *testing.T, part, parts int) {
 		return u.PlaceNew(ctx, e)
 	}
 	var at Position
-	cuts := 0
-	for {
+	cuts, done := 0, false
+	try := func(ctx context.Context) {
 		mu.Lock()
 		ended = ""
 		clear(attempt)
 		mu.Unlock()
 		tryCtx, cancel := context.WithCancel(ctx)
-		if part == parts && cuts < 20 {
+		planned := part == parts && cuts < 20
+		if planned {
 			tryCtx, cancel = context.WithTimeout(ctx, time.Duration(cuts+1)*200*time.Millisecond)
 		}
+		var err error
 		at, err = convert(tryCtx)
 		// A query can end by the deadline a moment before the context does.
-		cancelled := tryCtx.Err() != nil || timeUp(err)
+		cancelled := planned && (tryCtx.Err() != nil || timeUp(err))
 		cancel()
-		if err == nil {
-			break
+		if done = err == nil; done {
+			return
 		}
 		cuts++
+		if ctx.Err() != nil {
+			t.Fatalf("after %d cuts: out of time: %v", cuts, err)
+		}
 		if ended == "" && !cancelled {
 			t.Fatalf("after %d cuts: %v", cuts, err)
 		}
@@ -742,12 +747,16 @@ func majorCutShort(t *testing.T, part, parts int) {
 			}
 		}
 	}
+	for !done {
+		labRound(t, fmt.Sprintf("after %d cuts", cuts), try)
+	}
 	faults.Delete(l.old.root())
 	l.programs.set(nil)
 	t.Logf("ended early %d times, %d points", cuts, len(seen))
 	if cuts < 5 {
 		t.Fatal("too few to prove anything")
 	}
+	ctx = labContext(t)
 	if again, err := u.PlaceNew(ctx, e); err != nil || again != at {
 		t.Fatalf("once more: %+v %+v %v", at, again, err)
 	}

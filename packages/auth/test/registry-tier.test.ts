@@ -84,6 +84,7 @@ function store(scope: BindingScope): Queryable {
             binding_id: newId('rlb', 1000 + i),
             role_id: 'admin',
             scope_kind: scope.kind,
+            expires_at: null,
             scope_id: scopeId,
             permission,
           }),

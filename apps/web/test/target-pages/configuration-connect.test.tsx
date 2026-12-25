@@ -131,7 +131,9 @@ describe('the connect panel of the configuration page', () => {
     mountOps(PAGE, world([]))
     const section = await connect()
     expect(
-      await within(section).findByText(/The roles owner and admin hold that permission/),
+      await within(section).findByText(
+        /The roles owner and admin hold it when they are given for the whole installation/,
+      ),
     ).toBeVisible()
     const settings = section.querySelector('[data-connect-settings]') as HTMLElement
     expect(settings).toHaveTextContent('sslmode=verify-full')

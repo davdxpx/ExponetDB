@@ -65,8 +65,9 @@ your own ExponetDB. The server needs `curl` or `wget` and has to reach
 `--cluster 17/main`.
 
 **Without the line:** when this ExponetDB carries no signed release of the agent, or
-one that has no `setup` yet (0.9.0 and older), or when the server does not reach
-GitHub. In place of step 2, bring the archive of the server's architecture,
+one that has no `setup` yet (0.9.0 and older), or one whose manifest does not name
+the packages of both amd64 and arm64 (agents of the one it names still update to
+it), or when the server does not reach GitHub. In place of step 2, bring the archive of the server's architecture,
 `exponetdb-node-<version>.manifest.json`, its `.sig` if the release has one, and
 `exponetdb-node-<version>.SHA256SUMS` from the release `node-agent@<version>` into
 an empty directory of root's own. **Check before you run anything of it**, then
@@ -194,6 +195,10 @@ As root on the host:
    systemctl start exponetdb-node-helper.socket exponetdb-node.service
    ```
 
+   Stopping waits up to 28 s for a change that has begun, and carries most to
+   their end. A longer one (a restart of PostgreSQL, for example) ends as not
+   finished, and agents up to 0.10.0 cut every change off. So look for a running
+   operation of the node before you stop the agent.
    `--enable` also makes the agent and the socket start at boot; without it a
    host keeps what it had. Leave `--signature` out for a release without one.
    The command can be repeated after any interruption, and it replaces damaged
@@ -698,6 +703,11 @@ ledger prefixes byte for byte and ran a job. What a downgrade does break:
   binary starts.
 - **The capabilities.** What only the newer release has (`backup.timers@1`)
   answers `CAPABILITY_UNAVAILABLE`.
+
+**[OBSERVED]** (host scenario `agent-in-place`, every night) The newest released agent, installed
+file by file, is replaced by the one of the current commit and put back. Both ways the earlier agent
+was killed after PostgreSQL had a change and before ExponetDB knew: the next agent ends that change
+without running it again, and keeps the node's identity, jobs, nonces and effects.
 
 **Verify:** `exponetdb-node status` prints the journal's jobs, the
 helper's log has no "lost" line, and an inspection succeeds (§4).

@@ -1,12 +1,12 @@
 import { Button } from '@exponetdb/ui'
-import { readableValue, StateMessage, useNavigate } from '@exponetdb/ui-patterns'
+import { readableValue, StateMessage, useLinkComponent, useNavigate } from '@exponetdb/ui-patterns'
 import { type ReactNode, useCallback, useMemo, useState } from 'react'
 import { t } from '../../lib/i18n/i18n.ts'
 import { nounPhrase } from '../target/phrases.ts'
 import { useTargetHealth } from '../target/queries.ts'
 import { useTargetScope } from '../target/scope.tsx'
 import { useTargetHref } from '../target-ops/links.ts'
-import { SessionActions } from '../wave9/session-actions.tsx'
+import { SessionActionsHost } from '../wave9/session-actions.tsx'
 import { AttentionStrip } from './attention-strip.tsx'
 import { EndpointsSection } from './endpoints-view.tsx'
 import { LiveControls } from './live-controls.tsx'
@@ -42,13 +42,13 @@ const LOCAL_FILTER_NAMES = {
 /**
  * `/t/<product>/<project>/<environment>/connections` (order section 8,
  * Studio's database connections as a specification): what needs attention
- * first, the sessions of the target grouped by role and application with
- * their states and filters, who blocks whom, and the endpoints with their
+ * first, who blocks whom, the sessions of the target grouped by role and
+ * application with their states and filters, and the endpoints with their
  * probe results. The frame renders the unreachable and "cannot tell" states
  * before any of this (the page needs the target reachable); each read below
  * renders its own truthful state. Cancel (an inline operation bound to the
- * query the person saw) and terminate (a plan) act on one session of the
- * list, picked by its process id (`SessionActions`, Wave 9).
+ * query the person saw) and terminate (a plan) act on one session, in the
+ * details of its row (`SessionActions`, Wave 9).
  */
 export function ConnectionsPage({ search }: { readonly search: ConnectionsSearch }): ReactNode {
   return (
@@ -63,6 +63,7 @@ function ConnectionsBody({ search }: { readonly search: ConnectionsSearch }): Re
   const path = scope.target.path
   const navigate = useNavigate()
   const href = useTargetHref()
+  const Link = useLinkComponent()
   // Held for this visit only: the pause, and the filters the data fills in or the person types.
   const [live, setLive] = useState(true)
   const [role, setRole] = useState<string | undefined>(undefined)
@@ -192,6 +193,27 @@ function ConnectionsBody({ search }: { readonly search: ConnectionsSearch }): Re
           onJump={jump}
         />
       </section>
+      <section aria-labelledby="blocking-title" className="flex flex-col gap-3">
+        <div className="flex flex-wrap items-baseline justify-between gap-3">
+          <h2 id="blocking-title" className="text-base font-medium text-foreground">
+            {t('connections.blocking.title')}
+          </h2>
+          <Link href={href('/locks')} className="rounded-sm text-sm underline focus-ring">
+            {t('connections.blocking.all')}
+          </Link>
+        </div>
+        <LiveReadView
+          readable={locks.readable}
+          what={nounPhrase('locks.what')}
+          onRetry={locks.refetch}
+          busy={locks.fetching}
+          isEmpty={(value) => value.waits.length === 0}
+          empty={<p className="text-sm text-foreground-light">{t('locks.empty')}</p>}
+          ready={(value) => (
+            <LockGraphView graph={value} headingLevel={3} sessions={sessions.readable} treeOnly />
+          )}
+        />
+      </section>
       <section aria-labelledby="sessions-title" className="flex flex-col gap-3">
         <h2 id="sessions-title" className="text-base font-medium text-foreground">
           {t('connections.sessions.title')}
@@ -224,89 +246,76 @@ function ConnectionsBody({ search }: { readonly search: ConnectionsSearch }): Re
             />
           </>
         )}
-        {needsLocks ? (
-          <>
-            <p className="text-sm text-foreground-light">
-              {t('connections.filters.blockersNeedLocks')}
-            </p>
+        <SessionActionsHost
+          targetPath={path}
+          tier={target?.tier === 'nonprod' ? 'nonprod' : 'prod'}
+        >
+          {needsLocks ? (
+            <>
+              <p className="text-sm text-foreground-light">
+                {t('connections.filters.blockersNeedLocks')}
+              </p>
+              <LiveReadView
+                readable={locks.readable}
+                what={nounPhrase('locks.what')}
+                onRetry={locks.refetch}
+                busy={locks.fetching}
+                ready={() => null}
+              />
+            </>
+          ) : (
             <LiveReadView
-              readable={locks.readable}
-              what={nounPhrase('locks.what')}
-              onRetry={locks.refetch}
-              busy={locks.fetching}
-              ready={() => null}
+              readable={listRead.readable}
+              what={nounPhrase(
+                askServer ? 'connections.filters.serverWhat' : 'connections.sessions.what',
+              )}
+              onRetry={listRead.refetch}
+              busy={listRead.fetching}
+              // A list the target filtered is empty because nothing matched, not because the target is idle.
+              {...(askServer
+                ? {}
+                : { isEmpty: (value: SessionList) => value.sessions.length === 0 })}
+              empty={
+                <p className="text-sm text-foreground-light">{t('connections.sessions.empty')}</p>
+              }
+              ready={(value) =>
+                rendered.length === 0 ? (
+                  <NoMatch
+                    total={base?.sessions.length ?? value.sessions.length}
+                    cut={value.truncated}
+                    cap={value.cap}
+                    askServer={askServer}
+                    onReset={reset}
+                  />
+                ) : (
+                  <SessionsView
+                    list={value}
+                    shown={rendered}
+                    locks={graph}
+                    targetPath={path}
+                    layout={search.layout === 'flat' ? 'flat' : 'grouped'}
+                    order={search.sort === 'longest' ? 'longest' : 'default'}
+                    foldIdle={
+                      graph === undefined ? locks.readable.state === 'loading' : !graph.truncated
+                    }
+                    highlight={highlight}
+                    onUnhighlight={unhighlight}
+                    summary={
+                      active
+                        ? t(
+                            value.truncated
+                              ? 'connections.filters.summaryLowerBound'
+                              : 'connections.filters.summary',
+                            { shown: rendered.length, total: value.sessions.length },
+                          )
+                        : undefined
+                    }
+                  />
+                )
+              }
             />
-          </>
-        ) : (
-          <LiveReadView
-            readable={listRead.readable}
-            what={nounPhrase(
-              askServer ? 'connections.filters.serverWhat' : 'connections.sessions.what',
-            )}
-            onRetry={listRead.refetch}
-            busy={listRead.fetching}
-            // A list the target filtered is empty because nothing matched, not because the target is idle.
-            {...(askServer ? {} : { isEmpty: (value: SessionList) => value.sessions.length === 0 })}
-            empty={
-              <p className="text-sm text-foreground-light">{t('connections.sessions.empty')}</p>
-            }
-            ready={(value) =>
-              rendered.length === 0 ? (
-                <NoMatch
-                  total={base?.sessions.length ?? value.sessions.length}
-                  cut={value.truncated}
-                  cap={value.cap}
-                  askServer={askServer}
-                  onReset={reset}
-                />
-              ) : (
-                <SessionsView
-                  list={value}
-                  shown={rendered}
-                  locks={graph}
-                  targetPath={path}
-                  layout={search.layout === 'flat' ? 'flat' : 'grouped'}
-                  order={search.sort === 'longest' ? 'longest' : 'default'}
-                  highlight={highlight}
-                  onUnhighlight={unhighlight}
-                  summary={
-                    active
-                      ? t(
-                          value.truncated
-                            ? 'connections.filters.summaryLowerBound'
-                            : 'connections.filters.summary',
-                          { shown: rendered.length, total: value.sessions.length },
-                        )
-                      : undefined
-                  }
-                />
-              )
-            }
-          />
-        )}
-        {list === undefined ? null : (
-          <SessionActions
-            sessions={rendered}
-            targetPath={path}
-            tier={target?.tier === 'prod' ? 'prod' : 'nonprod'}
-          />
-        )}
-      </section>
-      <section aria-labelledby="blocking-title" className="flex flex-col gap-3">
-        <h2 id="blocking-title" className="text-base font-medium text-foreground">
-          {t('connections.blocking.title')}
-        </h2>
-        <LiveReadView
-          readable={locks.readable}
-          what={nounPhrase('locks.what')}
-          onRetry={locks.refetch}
-          busy={locks.fetching}
-          isEmpty={(value) => value.waits.length === 0}
-          empty={<p className="text-sm text-foreground-light">{t('locks.empty')}</p>}
-          ready={(value) => (
-            <LockGraphView graph={value} headingLevel={3} sessions={sessions.readable} />
           )}
-        />
+        </SessionActionsHost>
       </section>
       {target === undefined ? null : (
         <EndpointsSection target={target} health={health.readable} onRetryHealth={health.refetch} />

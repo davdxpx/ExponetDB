@@ -384,11 +384,11 @@ function RevealedToken({
       ) : (
         <Admonition type="default" title={t('infra.enroll.commands.title')}>
           <p className="text-sm">
-            {t(
-              setup === undefined || setup.state === 'unreadable'
-                ? 'infra.enroll.setup.unread'
-                : 'infra.enroll.setup.none',
-            )}
+            {setup === undefined || setup.state === 'unreadable'
+              ? t('infra.enroll.setup.unread')
+              : setup.state === 'incomplete'
+                ? t('infra.enroll.setup.incomplete')
+                : t('infra.enroll.setup.none')}
           </p>
           <p className="text-sm">{t('infra.enroll.commands.body')}</p>
           <pre className="mt-2 overflow-x-auto rounded-sm bg-surface-100 p-2 font-mono text-xs">

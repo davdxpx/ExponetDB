@@ -361,7 +361,13 @@ describe('what the health sample says about connections', () => {
         }),
       ]),
     )
-    expect(facts).toEqual({ kind: 'slots', used: 212, usable: 400, severity: 'warning' })
+    expect(facts).toEqual({
+      kind: 'slots',
+      ofDatabase: false,
+      used: 212,
+      usable: 400,
+      severity: 'warning',
+    })
   })
 
   it('prefers the critical condition when both exist, and survives missing values', () => {
@@ -371,7 +377,13 @@ describe('what the health sample says about connections', () => {
         condition({ condition: 'connections_critical', severity: 'critical', count: 390 }),
       ]),
     )
-    expect(facts).toEqual({ kind: 'slots', used: 390, usable: null, severity: 'critical' })
+    expect(facts).toEqual({
+      kind: 'slots',
+      ofDatabase: false,
+      used: 390,
+      usable: null,
+      severity: 'critical',
+    })
   })
 
   it('reads the slots from the capacity the sample measured, without a severity the server did not give', () => {

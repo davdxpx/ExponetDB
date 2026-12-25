@@ -168,10 +168,13 @@ exit codes are in [`README.md`](./README.md).
 | [`session list`](#session-list) | remote | read | Sessions of a target with redacted statements (the pid and start times the session actions take). |
 | [`session cancel`](#session-cancel) | remote | mutation | Cancel a session’s running query (inline, low): only while the same backend runs the same query. |
 | [`session terminate`](#session-terminate) | remote | plan | Plan terminating a session, bound to its pid and backend start; the condition is re-checked when it is terminated. |
+| [`schema access`](#schema-access) | remote | read | Who may do what in a target’s database: every role, the ones that stand out first. |
+| [`schema access role`](#schema-access-role) | remote | read | What one role may do in a target’s database, by which way, and which rows. |
+| [`schema access table`](#schema-access-table) | remote | read | Who may do what with one table or view, and the other ways to the same rows. |
 | [`backup overview`](#backup-overview) | remote | read | Backup protection of every cluster you may read: state, measured RPO, last physical backup checked and drills. |
 | [`backup list`](#backup-list) | remote | read | A cluster’s backups from the catalog mirror, with its protection, repositories and WAL coverage. |
 | [`backup repositories`](#backup-repositories) | remote | read | The backup repositories of a cluster: ownership, lock capability, engine advisory and reconciliation. |
-| [`backup policy show`](#backup-policy-show) | remote | read | The active backup policy of a cluster: schedules, retention, objectives, drill cadence. |
+| [`backup policy show`](#backup-policy-show) | remote | read | The active backup policy of a cluster: objectives, drill cadence, and the noted backup times and retention. |
 | [`backup runs`](#backup-runs) | remote | read | Engine runs of a cluster: backups, verifies, expiry, restores and discards. |
 | [`backup adopt`](#backup-adopt) | remote | plan | Plan adopting an existing backup repository for read-only observation (nothing changes on the host or in the bucket). |
 | [`backup ownership`](#backup-ownership) | remote | plan | Plan what ExponetDB may do with an adopted repository (adopted_runs: start runs with the host configuration). |
@@ -190,6 +193,8 @@ exit codes are in [`README.md`](./README.md).
 | [`drill plan`](#drill-plan) | remote | plan | Plan a restore drill into scratch on a node: the latest backup, an older one, a random point in time, or a named backup or time. |
 | [`drill list`](#drill-list) | remote | read | Drills of a cluster with their outcome, the counted tables and rows, and the measured duration. |
 | [`drill record-offline`](#drill-record-offline) | remote | mutation | Record a drill you ran from the offline runbook with the Control Plane stopped: an attestation, shown as such. |
+| [`product roles`](#product-roles) | remote | read | Roles that reach something in this product: who holds them, who gave them, until when. |
+| [`project roles`](#project-roles) | remote | read | Roles that reach something in this project: who holds them, who gave them, until when. |
 | [`audit list`](#audit-list) | remote | read | Audit events, newest first (actors pseudonymous). |
 | [`audit show`](#audit-show) | remote | read | One audit event by id (searched newest first within the filters). |
 | [`access identities`](#access-identities) | remote | read | Identities (people and service accounts). |
@@ -3068,6 +3073,50 @@ Runs: against the server; effect: plan; action: `connections.terminate.plan`; sc
 | `--no-wait` | With --apply: return once the server accepted the operation. |
 | `--timeout-wait <duration>` | With --apply: how long to wait for the outcome (default 15m). (default 900000) |
 
+### schema access
+
+Who may do what in a target’s database: every role, the ones that stand out first.
+
+```text
+exponetdb schema access <target>
+```
+
+Runs: against the server; effect: read; action: `database_access.get`; scopes: `diagnostics.read`, `schema.read`; output: `DatabaseAccess`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `target` (required) | A target id or path. |
+
+### schema access role
+
+What one role may do in a target’s database, by which way, and which rows.
+
+```text
+exponetdb schema access role <target> <role>
+```
+
+Runs: against the server; effect: read; action: `database_access.get`; scopes: `diagnostics.read`, `schema.read`; output: `RoleAccess`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `target` (required) | A target id or path. |
+| `role` (required) | A role of the database. |
+
+### schema access table
+
+Who may do what with one table or view, and the other ways to the same rows.
+
+```text
+exponetdb schema access table <target> <name>
+```
+
+Runs: against the server; effect: read; action: `database_access.get`; scopes: `diagnostics.read`, `schema.read`; output: `RelationAccess`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `target` (required) | A target id or path. |
+| `name` (required) | Qualified name, e.g. public.leads. |
+
 ## Backups and restores
 
 ### backup overview
@@ -3126,7 +3175,9 @@ Runs: against the server; effect: read; action: `backup.repository.list`; scopes
 
 ### backup policy show
 
-The active backup policy of a cluster: schedules, retention, objectives, drill cadence.
+The active backup policy of a cluster: objectives, drill cadence, and the noted backup times and retention.
+
+ExponetDB never starts or deletes a backup by itself: timers on the database server must do that, and a person sets them up there. The schedules, the retention and the archive timeout of a policy are notes and change nothing.
 
 ```text
 exponetdb backup policy show <cluster>
@@ -3282,7 +3333,7 @@ exponetdb backup record-check bkr_01J… --subject deletion_lock --outcome passe
 
 Plan a new revision of a cluster’s backup policy (high: a person applies it with a fresh re-authentication).
 
-The file holds schedules (kind, repository, five-field UTC cron, enabled), retention, the archive timeout, the RPO and RTO objectives, the drill cadence and the size floor.
+The file holds schedules (kind, repository, five-field UTC cron, enabled), retention, the archive timeout, the RPO and RTO objectives, the drill cadence and the size floor. ExponetDB never starts or deletes a backup by itself: timers on the database server must do that, and a person sets them up there. The schedules, the retention and the archive timeout of a policy are notes and change nothing.
 
 ```text
 exponetdb backup policy set <cluster> [flags]
@@ -3544,6 +3595,40 @@ exponetdb drill record-offline cls_01J… --file drill-record.yaml
 ```
 
 ## Access and audit
+
+### product roles
+
+Roles that reach something in this product: who holds them, who gave them, until when.
+
+```text
+exponetdb product roles <product> [flags]
+```
+
+Runs: against the server; effect: read; action: `product.role.list`; scopes: `access.manage`; output: `ScopeRoleList`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `product` (required) | A product id (prd_…) or slug. |
+| `--limit <number>` | Items to show (1 to 10000). (default 50) |
+| `--all` | Every page (at most 10000 items). |
+| `--cursor <cursor>` | Continue after a previous page. |
+
+### project roles
+
+Roles that reach something in this project: who holds them, who gave them, until when.
+
+```text
+exponetdb project roles <project> [flags]
+```
+
+Runs: against the server; effect: read; action: `project.role.list`; scopes: `access.manage`; output: `ScopeRoleList`.
+
+| Argument or flag | Meaning |
+|---|---|
+| `project` (required) | A project id (prj_…) or path (product/project). |
+| `--limit <number>` | Items to show (1 to 10000). (default 50) |
+| `--all` | Every page (at most 10000 items). |
+| `--cursor <cursor>` | Continue after a previous page. |
 
 ### audit list
 

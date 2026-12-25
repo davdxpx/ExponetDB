@@ -25,12 +25,20 @@ const ME = {
   session: {},
   bindings: [],
   // An administrator's reads, so the navigation offers every section (UXT-3 round 2 F-9).
-  effectivePermissions: ['access.read', 'audit.read', 'policy.manage', 'nodes.read'].map(
-    (permission) => ({
-      permission,
-      scopes: [{ kind: 'global' }],
-    }),
-  ),
+  effectivePermissions: [
+    'access.read',
+    'audit.read',
+    'policy.manage',
+    'nodes.read',
+    'targets.read',
+    'diagnostics.read',
+    'migrations.read',
+    'backups.read',
+    'plans.approve',
+  ].map((permission) => ({
+    permission,
+    scopes: [{ kind: 'global' }],
+  })),
 }
 
 function mount(path: string, me: unknown = ME) {
@@ -107,8 +115,32 @@ describe('the shell of signed-in pages', () => {
 })
 
 describe('the icon rail and the section menu', () => {
+  it('offers no page of the installation to an administrator of one product', async () => {
+    mount('/settings/products', {
+      ...ME,
+      effectivePermissions: ME.effectivePermissions.map(({ permission }) => ({
+        permission,
+        scopes: [{ kind: 'product', productId: 'prd_01JZ0000000000000000000001' }],
+      })),
+    })
+    await screen.findByRole('heading', { level: 1, name: 'Products' })
+    const rail = screen.getByRole('navigation', { name: 'Main navigation' })
+    const names = within(rail)
+      .getAllByRole('link')
+      .map((link) => link.textContent)
+    // Servers, people and policies belong to the installation; the audit of their databases does not.
+    expect(names).not.toContain('Infrastructure')
+    expect(names).toContain('Audit')
+    expect(within(rail).getByRole('link', { name: 'Access' })).toHaveAttribute('href', '/connect')
+    expect(screen.queryByRole('link', { name: 'Policies' })).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Installation' })).toBeNull()
+  })
+
   it('offers a viewer only the sections and pages the viewer can read (UXT-3 round 2 F-9)', async () => {
-    mount('/settings/products', { ...ME, effectivePermissions: [] })
+    mount('/settings/products', {
+      ...ME,
+      effectivePermissions: [{ permission: 'targets.read', scopes: [{ kind: 'global' }] }],
+    })
     await screen.findByRole('heading', { level: 1, name: 'Products' })
     const rail = screen.getByRole('navigation', { name: 'Main navigation' })
     const links = within(rail).getAllByRole('link')
@@ -116,16 +148,13 @@ describe('the icon rail and the section menu', () => {
     // Infrastructure is a nodes.read section: not offered, rather than refused (REV-WEB1 round 3).
     expect(links.map((link) => link.textContent)).not.toContain('Infrastructure')
     // Access keeps the pages that serve the person's own clients, and goes to the first of them.
-    expect(within(rail).getByRole('link', { name: 'Access' })).toHaveAttribute(
-      'href',
-      '/access/connected-apps',
-    )
+    expect(within(rail).getByRole('link', { name: 'Access' })).toHaveAttribute('href', '/connect')
     const menu = screen.getByRole('navigation', { name: 'Settings pages' })
     expect(
       within(menu)
         .getAllByRole('link')
         .map((link) => link.textContent),
-    ).toEqual(['Products', 'Projects', 'Environments', 'Installation'])
+    ).toEqual(['Products', 'Projects', 'Environments'])
   })
 
   it('lists the sections of the rail and the pages of the current section beside the page', async () => {
@@ -174,7 +203,7 @@ describe('the icon rail and the section menu', () => {
       await waitFor(() =>
         expect(screen.queryByRole('separator', { name: 'Resize the section menu' })).toBeNull(),
       )
-      expect(document.querySelector('[data-slot="resizable-panel-group"]')).toBeNull()
+      expect(document.querySelectorAll('[data-slot="resizable-panel"]')).toHaveLength(1)
       expect(screen.queryByRole('navigation', { name: 'Infrastructure pages' })).toBeNull()
     } finally {
       Object.defineProperty(window, 'innerWidth', {

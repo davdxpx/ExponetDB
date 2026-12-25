@@ -98,20 +98,18 @@ describe('the strip of what needs attention', () => {
     expect(idle).toHaveTextContent('Process 101')
   })
 
-  it('states the source and the age of the read behind every card', async () => {
-    mountDiagnostics(PATH, incident())
-    for (const name of [
-      'Blocked sessions',
-      'Top blocker',
-      'Longest active query',
-      'Longest idle in transaction',
-    ]) {
-      const el = await card(name)
-      await waitFor(() => expect(el.querySelector('[data-slot="read"]')).not.toBeNull())
-      const read = el.querySelector('[data-slot="read"]') as HTMLElement
-      expect(read).toHaveTextContent('Live')
-      expect(read).toHaveTextContent(/Observed (just now|\d+ s ago)/)
+  it('says once, above the live figures, how old the older of their two reads is', async () => {
+    const w = incident()
+    w.sessions = {
+      ...(w.sessions as NonNullable<typeof w.sessions>),
+      observedAt: new Date(Date.now() - 20_000).toISOString(),
     }
+    mountDiagnostics(PATH, w)
+    const blocked = await card('Blocked sessions')
+    await waitFor(() => expect(blocked).toHaveAttribute('data-state', 'ready'))
+    expect(blocked.querySelector('[data-slot="read"]')).toBeNull()
+    const observed = document.querySelector('[data-live] [data-slot="observed"]')
+    await waitFor(() => expect(observed).toHaveTextContent(/Observed [12]\d s ago/))
   })
 
   it('takes a figure from the read that holds it: the lock graph for blocking, the sessions for ages', async () => {
@@ -131,12 +129,14 @@ describe('the strip of what needs attention', () => {
     await user.click(
       await within(top).findByRole('button', { name: 'Go to the row of process 101' }),
     )
-    const row = document.querySelector('tr[data-pid="101"]')
+    const row = document.querySelector('li[id^="session-row"][data-pid="101"]')
     expect(row).not.toBeNull()
     expect(document.activeElement).toBe(row)
     const query = await card('Longest active query')
     await user.click(within(query).getByRole('button', { name: 'Go to the row of process 303' }))
-    expect(document.activeElement).toBe(document.querySelector('tr[data-pid="303"]'))
+    expect(document.activeElement).toBe(
+      document.querySelector('li[id^="session-row"][data-pid="303"]'),
+    )
   })
 
   it('says a process is not in the list when a filter hides its row, and offers no link', async () => {
@@ -231,9 +231,13 @@ describe('every read state of the strip', () => {
     mountDiagnostics(PATH, w)
     const query = await card('Longest active query')
     await waitFor(() => expect(query).toHaveAttribute('data-state', 'stale'))
+    // The card names the time of the read, and the controls above the figures its age.
     expect(query).toHaveTextContent('Stale, read')
+    expect(query.querySelector('time')).toHaveAttribute('datetime', w.sessions.observedAt)
     expect(query).toHaveTextContent('4 min 5 s')
-    expect(query).toHaveTextContent(/Observed (9|10) min ago/)
+    expect(document.querySelector('[data-live] [data-slot="observed"]')).toHaveTextContent(
+      /Observed (9|10) min ago/,
+    )
   })
 
   it('marks a figure over a truncated sessions read as a lower bound and says what was cut', async () => {
@@ -338,6 +342,29 @@ describe('the health conditions about connections', () => {
     const read = slots.querySelector('[data-slot="read"]') as HTMLElement
     expect(read).toHaveTextContent('Sampled')
     expect(read).toHaveTextContent('Observed 2 min ago')
+  })
+
+  it("names the database's own limit when that is what is full, not the server's slots", async () => {
+    const w = incident()
+    w.sample(TARGET, {
+      state: 'degraded',
+      capacity: { clientBackends: 12, usableSlots: 97, source: 'sampled', observedAt: at() },
+      conditions: [
+        {
+          condition: 'connections_high',
+          severity: 'warning',
+          count: 4,
+          observedAt: at(),
+          values: { clientBackends: 4, usableSlots: 5, databaseLimit: true },
+        },
+      ],
+    })
+    mountDiagnostics(PATH, w)
+    const slots = await card('Connection slots')
+    await waitFor(() =>
+      expect(slots).toHaveTextContent('At least 4 of 5, the limit of this database'),
+    )
+    expect(slots.querySelector('[data-severity]')).toHaveAttribute('data-severity', 'warning')
   })
 
   it('takes the color of the measured capacity only from the condition the server raised', async () => {
