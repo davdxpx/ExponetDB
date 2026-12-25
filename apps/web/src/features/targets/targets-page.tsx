@@ -1,4 +1,4 @@
-import { ChevronDown, LayoutGrid, List, Plus, Search } from '@exponetdb/icons'
+import { ChevronDown, Ellipsis, LayoutGrid, List, Plus, Search } from '@exponetdb/icons'
 import type { TargetSummary } from '@exponetdb/sdk/operations'
 import {
   Button,
@@ -17,6 +17,7 @@ import {
   TableHead,
   TableHeader,
   TableRow,
+  useIsMobile,
 } from '@exponetdb/ui'
 import {
   EmptyState,
@@ -33,7 +34,7 @@ import {
   useLinkComponent,
 } from '@exponetdb/ui-patterns'
 import { useQuery } from '@tanstack/react-query'
-import { type ChangeEvent, type ReactNode, useId, useState } from 'react'
+import { type ChangeEvent, type ReactNode, useId, useRef, useState } from 'react'
 import { useApi } from '../../lib/api/context.tsx'
 import { type MessageKey, t } from '../../lib/i18n/i18n.ts'
 import { readTargetsPreferences, writeTargetsPreferences } from '../../lib/preferences/targets.ts'
@@ -41,6 +42,7 @@ import { toReadable } from '../../lib/query/readable.ts'
 import { useMe } from '../../lib/session/guard.tsx'
 import { holdsForAll } from '../../lib/session/holds-at.ts'
 import { TOOLBAR_CONTROL, ToolbarField } from '../../lib/ui/toolbar.tsx'
+import { FirstDatabase } from '../fleet/first-database.tsx'
 import { HEALTH_STATES, HealthCell } from '../fleet/health.tsx'
 import { copyText } from './copy.tsx'
 import {
@@ -101,6 +103,8 @@ export function TargetsPage(props: {
   )
   const Link = useLinkComponent()
   const serverFiltered = search.product !== undefined || search.project !== undefined
+  // A list that was read and holds nothing has nothing to search, filter or sort.
+  const nothingThere = list.data?.items.length === 0 && !serverFiltered
   // What this browser remembered when the page opened, and after each choice.
   const [defaults, setDefaults] = useState<Defaults>(() => defaultsOf(readTargetsPreferences()))
   // A choice of sort or view is remembered; the address then names it only when it differs
@@ -128,9 +132,10 @@ export function TargetsPage(props: {
             <PageHeaderTitle>{t('targets.title')}</PageHeaderTitle>
             <PageHeaderDescription>{t('targets.description')}</PageHeaderDescription>
           </PageHeaderSummary>
-          {canRegister ? (
+          {/* The steps to a first database carry their own button. */}
+          {canRegister && !nothingThere ? (
             <PageHeaderAside>
-              <Button asChild size="small" variant="default" icon={<Plus aria-hidden="true" />}>
+              <Button asChild size="small" variant="primary" icon={<Plus aria-hidden="true" />}>
                 <Link href={REGISTER_PATH}>{t('targets.register.action')}</Link>
               </Button>
             </PageHeaderAside>
@@ -138,10 +143,9 @@ export function TargetsPage(props: {
         </PageHeaderMeta>
       </PageHeader>
       <PageContainer size="large" className="flex flex-col gap-4 py-6">
-        {canRegister ? <InfrastructureEntries /> : null}
         {/* The toolbar stays while the list is read again (a new product filter reads again), so
             the control that was just used keeps keyboard focus. */}
-        <Toolbar search={search} sort={sort} view={view} change={change} />
+        {nothingThere ? null : <Toolbar search={search} sort={sort} view={view} change={change} />}
         <ReadableView
           readable={toReadable(list, {
             missing: (value) =>
@@ -156,20 +160,8 @@ export function TargetsPage(props: {
           headingLevel={2}
           empty={{
             // A list the server filtered by product or project is "no match", not "nothing registered".
-            isEmpty: (value) => value.items.length === 0 && !serverFiltered,
-            content: (
-              <EmptyState
-                title={t('targets.empty.title')}
-                description={t('targets.empty.body')}
-                headingLevel={2}
-              >
-                {canRegister ? (
-                  <Button asChild size="small" variant="default">
-                    <Link href={REGISTER_PATH}>{t('targets.register.action')}</Link>
-                  </Button>
-                ) : null}
-              </EmptyState>
-            ),
+            isEmpty: () => nothingThere,
+            content: <FirstDatabase />,
           }}
           ready={(value) => (
             <TargetsView
@@ -184,33 +176,6 @@ export function TargetsPage(props: {
         />
       </PageContainer>
     </>
-  )
-}
-
-/**
- * The entry points for servers, clusters and node enrollment: their forms are
- * on the infrastructure pages (a plan each), so this page links to them.
- */
-function InfrastructureEntries(): ReactNode {
-  const Link = useLinkComponent()
-  const entries = [
-    ['/infrastructure/servers', t('targets.entry.server')],
-    ['/infrastructure/clusters', t('targets.entry.cluster')],
-    ['/infrastructure/nodes', t('targets.entry.node')],
-  ] as const
-  // Small outline buttons, not bare underlined text above the filters (UXT-2 round 2 F18).
-  return (
-    <nav aria-label={t('targets.entry.title')} className="text-sm">
-      <ul className="m-0 flex list-none flex-wrap items-center gap-2 p-0">
-        {entries.map(([href, label]) => (
-          <li key={href}>
-            <Button asChild size="tiny" variant="outline">
-              <Link href={href}>{label}</Link>
-            </Button>
-          </li>
-        ))}
-      </ul>
-    </nav>
   )
 }
 
@@ -238,6 +203,21 @@ const HEALTH_LABEL: Readonly<Record<string, MessageKey>> = {
   none: 'targets.filter.health.none',
 }
 
+/** The change that takes back every filter; the search text is its own control. */
+const NO_FILTERS = {
+  product: undefined,
+  project: undefined,
+  tier: undefined,
+  state: undefined,
+  health: undefined,
+} satisfies Partial<TargetsSearch>
+
+function activeFilters(search: TargetsSearch): number {
+  return (Object.keys(NO_FILTERS) as (keyof typeof NO_FILTERS)[]).filter(
+    (key) => search[key] !== undefined,
+  ).length
+}
+
 function TargetsView(props: {
   readonly targets: readonly TargetSummary[]
   readonly search: TargetsSearch
@@ -246,11 +226,12 @@ function TargetsView(props: {
   readonly change: (next: Partial<TargetsSearch>) => void
   readonly serverFiltered: boolean
 }): ReactNode {
-  const { search, change, view } = props
+  const { search, change } = props
+  // A table has no room on a phone: its last columns would hide past the edge.
+  const cards = useIsMobile() || props.view === 'grid'
   const shown = sortTargets(filterTargets(props.targets, search), props.sort)
   return (
     <div className="flex flex-col gap-4">
-      <p className="text-xs text-foreground-light">{t('targets.healthNote')}</p>
       <p role="status" className="text-sm text-foreground-light">
         {t('targets.count', { shown: shown.length, total: props.targets.length })}
       </p>
@@ -269,22 +250,13 @@ function TargetsView(props: {
               type="button"
               size="small"
               variant="outline"
-              onClick={() =>
-                change({
-                  product: undefined,
-                  project: undefined,
-                  q: undefined,
-                  tier: undefined,
-                  state: undefined,
-                  health: undefined,
-                })
-              }
+              onClick={() => change({ ...NO_FILTERS, q: undefined })}
             >
-              {t('targets.filter.clear')}
+              {t('targets.noResults.clear')}
             </Button>
           ) : null}
         </EmptyState>
-      ) : view === 'grid' ? (
+      ) : cards ? (
         <TargetGrid targets={shown} />
       ) : (
         <TargetTable targets={shown} />
@@ -301,123 +273,181 @@ function Toolbar(props: {
 }): ReactNode {
   const { search, change } = props
   const ids = useId()
+  const isMobile = useIsMobile()
+  const active = activeFilters(search)
+  // Filters the address brings are open from the start: what narrows the list is seen.
+  const [open, setOpen] = useState(active > 0)
+  const [seen, setSeen] = useState(active)
+  // The same when they arrive later, by the browser's back button for example.
+  if (seen !== active) {
+    setSeen(active)
+    if (seen === 0) setOpen(true)
+  }
+  const filterButton = useRef<HTMLButtonElement>(null)
+  const FilterIcon = (
+    <ChevronDown
+      aria-hidden="true"
+      className={cn('transition-transform motion-reduce:transition-none', open && 'rotate-180')}
+    />
+  )
   return (
-    <search className="flex flex-wrap items-start gap-2">
-      <div className="relative w-full sm:w-64">
-        <label htmlFor={`${ids}-q`} className="sr-only">
-          {t('targets.search.label')}
-        </label>
-        <Search
-          aria-hidden="true"
-          className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-foreground-lighter"
-        />
-        <Input
-          id={`${ids}-q`}
-          type="search"
-          size="tiny"
-          className="pl-7"
-          value={search.q ?? ''}
-          maxLength={SEARCH_MAX_LENGTH}
-          placeholder={t('targets.search.placeholder')}
-          autoComplete="off"
-          onChange={(event: ChangeEvent<HTMLInputElement>) =>
-            change({ q: event.target.value === '' ? undefined : event.target.value })
-          }
-        />
+    <search className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="relative w-full sm:w-80">
+          <label htmlFor={`${ids}-q`} className="sr-only">
+            {t('targets.search.label')}
+          </label>
+          <Search
+            aria-hidden="true"
+            className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-foreground-lighter"
+          />
+          <Input
+            id={`${ids}-q`}
+            type="search"
+            size="small"
+            className="pl-9"
+            value={search.q ?? ''}
+            maxLength={SEARCH_MAX_LENGTH}
+            placeholder={t('targets.search.placeholder')}
+            autoComplete="off"
+            onChange={(event: ChangeEvent<HTMLInputElement>) =>
+              change({ q: event.target.value === '' ? undefined : event.target.value })
+            }
+          />
+        </div>
+        <Button
+          ref={filterButton}
+          type="button"
+          size="small"
+          variant="default"
+          aria-expanded={open}
+          aria-controls={`${ids}-filters`}
+          iconRight={FilterIcon}
+          onClick={() => setOpen(!open)}
+        >
+          {active === 0 ? t('targets.filters') : t('targets.filters.active', { count: active })}
+        </Button>
+        <ToolbarField id={`${ids}-sort`} label={t('targets.sort.label')} className="h-[34px]">
+          <select
+            id={`${ids}-sort`}
+            className={TOOLBAR_CONTROL}
+            value={props.sort}
+            onChange={(event) => {
+              const sort = SORTS.find((candidate) => candidate === event.target.value)
+              if (sort !== undefined) change({ sort })
+            }}
+          >
+            {SORTS.map((sort) => (
+              <option key={sort} value={sort}>
+                {t(SORT_LABEL[sort])}
+              </option>
+            ))}
+          </select>
+        </ToolbarField>
+        {isMobile ? null : (
+          <fieldset className="m-0 ml-auto flex min-w-0 border-0 p-0">
+            <legend className="sr-only">{t('targets.view.label')}</legend>
+            {(['table', 'grid'] as const).map((view) => {
+              const Icon = view === 'table' ? List : LayoutGrid
+              const label = t(view === 'table' ? 'targets.view.table' : 'targets.view.grid')
+              return (
+                <Button
+                  key={view}
+                  type="button"
+                  size="tiny"
+                  variant={props.view === view ? 'default' : 'outline'}
+                  aria-pressed={props.view === view}
+                  aria-label={label}
+                  onClick={() => change({ view })}
+                  className={cn(
+                    'px-1.5',
+                    view === 'table' ? 'rounded-r-none' : '-ml-px rounded-l-none',
+                    props.view === view ? 'bg-background-selection' : 'text-foreground-lighter',
+                  )}
+                  icon={<Icon aria-hidden="true" strokeWidth={1.5} />}
+                />
+              )
+            })}
+          </fieldset>
+        )}
       </div>
-      <RegistryFilters search={search} change={change} />
-      <ToolbarField id={`${ids}-tier`} label={t('targets.filter.tier')}>
-        <select
-          id={`${ids}-tier`}
-          className={TOOLBAR_CONTROL}
-          value={search.tier ?? ''}
-          onChange={(event) =>
-            change({
-              tier: TIERS.find((tier) => tier === event.target.value) as TierFilter | undefined,
-            })
-          }
-        >
-          <option value="">{t('targets.filter.tier.all')}</option>
-          <option value="prod">{t('targets.filter.tier.prod')}</option>
-          <option value="nonprod">{t('targets.filter.tier.nonprod')}</option>
-        </select>
-      </ToolbarField>
-      <ToolbarField id={`${ids}-state`} label={t('targets.filter.state')}>
-        <select
-          id={`${ids}-state`}
-          className={TOOLBAR_CONTROL}
-          value={search.state ?? ''}
-          onChange={(event) =>
-            change({ state: STATE_FILTERS.find((state) => state === event.target.value) })
-          }
-        >
-          <option value="">{t('targets.filter.state.live')}</option>
-          {STATE_FILTERS.map((state) => (
-            <option key={state} value={state}>
-              {t(STATE_LABEL[state])}
-            </option>
-          ))}
-        </select>
-      </ToolbarField>
-      <ToolbarField id={`${ids}-health`} label={t('targets.filter.health')}>
-        <select
-          id={`${ids}-health`}
-          className={TOOLBAR_CONTROL}
-          value={search.health ?? ''}
-          onChange={(event) => {
-            const value = [...HEALTH_STATES, 'none' as const].find((h) => h === event.target.value)
-            change({ health: value as HealthFilter | undefined })
-          }}
-        >
-          <option value="">{t('targets.filter.health.all')}</option>
-          {[...HEALTH_STATES, 'none' as const].map((health) => (
-            <option key={health} value={health}>
-              {t(HEALTH_LABEL[health] ?? 'health.unknown')}
-            </option>
-          ))}
-        </select>
-      </ToolbarField>
-      <ToolbarField id={`${ids}-sort`} label={t('targets.sort.label')}>
-        <select
-          id={`${ids}-sort`}
-          className={TOOLBAR_CONTROL}
-          value={props.sort}
-          onChange={(event) => {
-            const sort = SORTS.find((candidate) => candidate === event.target.value)
-            if (sort !== undefined) change({ sort })
-          }}
-        >
-          {SORTS.map((sort) => (
-            <option key={sort} value={sort}>
-              {t(SORT_LABEL[sort])}
-            </option>
-          ))}
-        </select>
-      </ToolbarField>
-      <fieldset className="m-0 ml-auto flex min-w-0 border-0 p-0">
-        <legend className="sr-only">{t('targets.view.label')}</legend>
-        {(['table', 'grid'] as const).map((view) => {
-          const Icon = view === 'table' ? List : LayoutGrid
-          const label = t(view === 'table' ? 'targets.view.table' : 'targets.view.grid')
-          return (
-            <Button
-              key={view}
-              type="button"
-              size="tiny"
-              variant={props.view === view ? 'default' : 'outline'}
-              aria-pressed={props.view === view}
-              aria-label={label}
-              onClick={() => change({ view })}
-              className={cn(
-                'px-1.5',
-                view === 'table' ? 'rounded-r-none' : '-ml-px rounded-l-none',
-                props.view === view ? 'bg-background-selection' : 'text-foreground-lighter',
-              )}
-              icon={<Icon aria-hidden="true" strokeWidth={1.5} />}
-            />
-          )
-        })}
-      </fieldset>
+      {/* Mounted only while open: the choices of the closed filters are not read. */}
+      <div id={`${ids}-filters`} hidden={!open}>
+        {open ? (
+          <div className="flex flex-wrap items-start gap-2 rounded-lg border bg-surface-100 p-3">
+            <RegistryFilters search={search} change={change} />
+            <ToolbarField id={`${ids}-tier`} label={t('targets.filter.tier')}>
+              <select
+                id={`${ids}-tier`}
+                className={TOOLBAR_CONTROL}
+                value={search.tier ?? ''}
+                onChange={(event) =>
+                  change({
+                    tier: TIERS.find((tier) => tier === event.target.value) as
+                      | TierFilter
+                      | undefined,
+                  })
+                }
+              >
+                <option value="">{t('targets.filter.tier.all')}</option>
+                <option value="prod">{t('targets.filter.tier.prod')}</option>
+                <option value="nonprod">{t('targets.filter.tier.nonprod')}</option>
+              </select>
+            </ToolbarField>
+            <ToolbarField id={`${ids}-state`} label={t('targets.filter.state')}>
+              <select
+                id={`${ids}-state`}
+                className={TOOLBAR_CONTROL}
+                value={search.state ?? ''}
+                onChange={(event) =>
+                  change({ state: STATE_FILTERS.find((state) => state === event.target.value) })
+                }
+              >
+                <option value="">{t('targets.filter.state.live')}</option>
+                {STATE_FILTERS.map((state) => (
+                  <option key={state} value={state}>
+                    {t(STATE_LABEL[state])}
+                  </option>
+                ))}
+              </select>
+            </ToolbarField>
+            <ToolbarField id={`${ids}-health`} label={t('targets.filter.health')}>
+              <select
+                id={`${ids}-health`}
+                className={TOOLBAR_CONTROL}
+                value={search.health ?? ''}
+                onChange={(event) => {
+                  const value = [...HEALTH_STATES, 'none' as const].find(
+                    (h) => h === event.target.value,
+                  )
+                  change({ health: value as HealthFilter | undefined })
+                }}
+              >
+                <option value="">{t('targets.filter.health.all')}</option>
+                {[...HEALTH_STATES, 'none' as const].map((health) => (
+                  <option key={health} value={health}>
+                    {t(HEALTH_LABEL[health] ?? 'health.unknown')}
+                  </option>
+                ))}
+              </select>
+            </ToolbarField>
+            {active === 0 ? null : (
+              <Button
+                type="button"
+                size="tiny"
+                variant="text"
+                onClick={() => {
+                  // This button goes away with the last filter; the keyboard stays in the toolbar.
+                  filterButton.current?.focus()
+                  change(NO_FILTERS)
+                }}
+              >
+                {t('targets.filter.clear')}
+              </Button>
+            )}
+          </div>
+        ) : null}
+      </div>
     </search>
   )
 }
@@ -603,19 +633,21 @@ function RegistryFilter(props: {
   )
 }
 
-/** `product / project / environment`, each segment as marked text; a path that is not three slugs whole. */
+/** The environment as the name, its product and project above it; a path that is not three slugs whole. */
 function PathName({ path }: { readonly path: string }): ReactNode {
   const parts = targetPathParts(path)
   if (parts === undefined) {
     return <UntrustedName name={path} mono label={t('targets.column.path')} />
   }
+  // Slugs only (`targetPathParts`), so nothing in them can deceive.
   return (
-    <span className="inline-flex flex-wrap items-baseline gap-x-1">
-      <UntrustedName name={parts.product} mono label="product" />
-      <span aria-hidden="true">/</span>
-      <UntrustedName name={parts.project} mono label="project" />
-      <span aria-hidden="true">/</span>
-      <UntrustedName name={parts.environment} mono label="environment" />
+    <span className="flex min-w-0 flex-col gap-0.5">
+      <span className="text-xs wrap-anywhere text-foreground-lighter">
+        {parts.product} / {parts.project}
+      </span>
+      <span className="text-base font-semibold wrap-anywhere text-foreground">
+        {parts.environment}
+      </span>
     </span>
   )
 }
@@ -634,7 +666,7 @@ function PathLink({ target }: { readonly target: TargetSummary }): ReactNode {
   return (
     <Link
       href={href}
-      className="underline focus-ring"
+      className="block rounded-sm underline-offset-4 hover:underline focus-ring"
       aria-label={t('targets.open', { target: target.path })}
     >
       <PathName path={target.path} />
@@ -650,12 +682,11 @@ function RowActions({ target }: { readonly target: TargetSummary }): ReactNode {
         <Button
           type="button"
           variant="text"
-          size="tiny"
-          iconRight={<ChevronDown aria-hidden="true" className="size-3" />}
+          size="small"
+          className="px-2"
+          icon={<Ellipsis aria-hidden="true" />}
           aria-label={t('targets.actions.label', { target: target.path })}
-        >
-          {t('targets.actions')}
-        </Button>
+        />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
         <DropdownMenuItem onSelect={() => void copyText(t('configuration.copy.path'), target.path)}>
@@ -681,6 +712,18 @@ function stateText(state: string): string {
   return key === undefined ? state : t(key)
 }
 
+/** The tier, and the state where it is not the usual one: "Active" on every row says nothing. */
+function TierAndState({ target }: { readonly target: TargetSummary }): ReactNode {
+  return (
+    <span className="flex flex-wrap items-center gap-2">
+      <TierChip tier={target.tier} />
+      {target.state === 'active' ? null : (
+        <span className="text-xs text-foreground-light">{stateText(target.state)}</span>
+      )}
+    </span>
+  )
+}
+
 function TargetTable({ targets }: { readonly targets: readonly TargetSummary[] }): ReactNode {
   return (
     <Table>
@@ -689,7 +732,6 @@ function TargetTable({ targets }: { readonly targets: readonly TargetSummary[] }
         <TableRow>
           <TableHead scope="col">{t('targets.column.path')}</TableHead>
           <TableHead scope="col">{t('targets.column.tier')}</TableHead>
-          <TableHead scope="col">{t('targets.column.state')}</TableHead>
           <TableHead scope="col">{t('targets.column.health')}</TableHead>
           <TableHead scope="col">
             <span className="sr-only">{t('targets.actions')}</span>
@@ -703,13 +745,12 @@ function TargetTable({ targets }: { readonly targets: readonly TargetSummary[] }
               <PathLink target={target} />
             </TableCell>
             <TableCell>
-              <TierChip tier={target.tier} />
+              <TierAndState target={target} />
             </TableCell>
-            <TableCell>{stateText(target.state)}</TableCell>
             <TableCell>
               <HealthCell health={target.health} />
             </TableCell>
-            <TableCell>
+            <TableCell className="text-right">
               <RowActions target={target} />
             </TableCell>
           </TableRow>
@@ -721,18 +762,19 @@ function TargetTable({ targets }: { readonly targets: readonly TargetSummary[] }
 
 function TargetGrid({ targets }: { readonly targets: readonly TargetSummary[] }): ReactNode {
   return (
-    <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+    <ul className="m-0 grid list-none grid-cols-[minmax(0,1fr)] gap-3 p-0 sm:grid-cols-2 xl:grid-cols-3">
       {targets.map((target) => (
         <li key={target.id} data-target={target.id} data-tier={target.tier}>
           <Card className="h-full">
-            <CardContent className="flex h-full flex-col items-start gap-2 p-card">
-              <PathLink target={target} />
-              <div className="flex flex-wrap items-center gap-2">
-                <TierChip tier={target.tier} />
-                <span className="text-xs text-foreground-light">{stateText(target.state)}</span>
+            <CardContent className="flex h-full flex-col justify-between gap-5 p-4">
+              <div className="flex items-start justify-between gap-3">
+                <PathLink target={target} />
+                <TierAndState target={target} />
               </div>
-              <HealthCell health={target.health} />
-              <RowActions target={target} />
+              <div className="flex items-end justify-between gap-3">
+                <HealthCell health={target.health} />
+                <RowActions target={target} />
+              </div>
             </CardContent>
           </Card>
         </li>

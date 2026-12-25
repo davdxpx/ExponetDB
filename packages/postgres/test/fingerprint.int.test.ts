@@ -30,7 +30,7 @@ import {
   sql,
   takeSnapshot,
 } from '../src/index.ts'
-import { open, prepareDatabase } from './targets.ts'
+import { open, prepareDatabase, prepareServer } from './targets.ts'
 
 /**
  * G4 item 2: introspection and `fp1` on PostgreSQL 16, 17 and 18
@@ -67,6 +67,37 @@ const SHAPED_REORDERED: Fixture = {
   ],
 }
 
+/** A domain default as it was written at creation: resolved over the search path, and qualified. */
+const DOMAIN_UNQUALIFIED: Fixture = {
+  name: 'fp_domain_unqualified',
+  cluster: [],
+  database: [
+    'CREATE SCHEMA zz_a',
+    'CREATE SEQUENCE zz_a.q',
+    'SET search_path = zz_a',
+    "CREATE DOMAIN zz_a.d AS bigint DEFAULT nextval('q')",
+  ],
+}
+const DOMAIN_QUALIFIED: Fixture = {
+  name: 'fp_domain_qualified',
+  cluster: [],
+  database: [
+    'CREATE SCHEMA zz_a',
+    'CREATE SEQUENCE zz_a.q',
+    "CREATE DOMAIN zz_a.d AS bigint DEFAULT nextval('zz_a.q')",
+  ],
+}
+
+const EXTENSION_SCHEMA: Fixture = {
+  name: 'fp_extension_schema',
+  cluster: [],
+  database: [
+    'CREATE SCHEMA ext_owned',
+    'CREATE TABLE ext_owned.t (id integer)',
+    'ALTER EXTENSION plpgsql ADD SCHEMA ext_owned',
+  ],
+}
+
 async function snapshotOf(server: TestServer, db: string) {
   const s = await open(server, db, 'observer')
   try {
@@ -81,6 +112,7 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
   (_major, server) => {
     let db = ''
     let reordered = ''
+    prepareServer(server, [DOMAIN_UNQUALIFIED, DOMAIN_QUALIFIED, EXTENSION_SCHEMA])
 
     beforeAll(async () => {
       db = await prepareDatabase(server, `fp_${server.major}`, SHAPED)
@@ -119,29 +151,8 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
     })
 
     it('renders a domain default from its expression, not from the text kept at creation', async () => {
-      const base = ['CREATE SCHEMA zz_a', 'CREATE SEQUENCE zz_a.q']
-      const fixture = (name: string, database: string[]): Fixture => ({
-        name,
-        cluster: [],
-        database,
-      })
-      const unqualified = await prepareDatabase(
-        server,
-        `fpdom_${server.major}`,
-        fixture('fp_domain_unqualified', [
-          ...base,
-          'SET search_path = zz_a',
-          "CREATE DOMAIN zz_a.d AS bigint DEFAULT nextval('q')",
-        ]),
-      )
-      const qualified = await prepareDatabase(
-        server,
-        `fpdom_${server.major}`,
-        fixture('fp_domain_qualified', [
-          ...base,
-          "CREATE DOMAIN zz_a.d AS bigint DEFAULT nextval('zz_a.q')",
-        ]),
-      )
+      const unqualified = await prepareDatabase(server, `fpdom_${server.major}`, DOMAIN_UNQUALIFIED)
+      const qualified = await prepareDatabase(server, `fpdom_${server.major}`, DOMAIN_QUALIFIED)
       try {
         const a = await snapshotOf(server, unqualified)
         const b = await snapshotOf(server, qualified)
@@ -160,15 +171,7 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
     })
 
     it('reports a schema that belongs to an extension as outside the managed scope', async () => {
-      const db = await prepareDatabase(server, `fpext_${server.major}`, {
-        name: 'fp_extension_schema',
-        cluster: [],
-        database: [
-          'CREATE SCHEMA ext_owned',
-          'CREATE TABLE ext_owned.t (id integer)',
-          'ALTER EXTENSION plpgsql ADD SCHEMA ext_owned',
-        ],
-      })
+      const db = await prepareDatabase(server, `fpext_${server.major}`, EXTENSION_SCHEMA)
       try {
         const snap = await snapshotOf(server, db)
         expect(snap.excludedSchemas).toContain('ext_owned')
@@ -774,6 +777,8 @@ describe.each(matrix().map((s) => [s.major, s] as const))(
 )
 
 describe('differences between majors', () => {
+  for (const server of matrix()) prepareServer(server, [SHAPED])
+
   it('are limited to the documented catalog differences', async () => {
     const documents = new Map<number, CanonicalDocument>()
     for (const server of matrix()) {
@@ -811,6 +816,8 @@ describe('differences between majors', () => {
 
 describe('fp1 publications on PostgreSQL 18', () => {
   const server = serverFor(18)
+  prepareServer(server)
+
   it('changes when a publication starts to publish generated columns', async () => {
     const scratch = await prepareDatabase(server, 'fp_p_18', undefined, [
       'CREATE SCHEMA app',

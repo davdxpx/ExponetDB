@@ -11,6 +11,8 @@ afterEach(() => {
   window.localStorage.clear()
 })
 
+const NONE = 'No database is visible to you'
+
 function seeded(): World {
   const world = new World()
   world.targetPages = [
@@ -38,7 +40,7 @@ describe('the targets list', () => {
   it('lists the targets with path, tier, state and health with its source and age', async () => {
     const world = seeded()
     mountApp('/targets', world)
-    const table = await screen.findByRole('table', { name: 'Targets' })
+    const table = await screen.findByRole('table', { name: 'Databases' })
     const production = within(table).getByRole('link', { name: 'Open shop/platform/production' })
     expect(production).toHaveAttribute('href', '/t/shop/platform/production')
     const row = rowFor('shop/platform/production')
@@ -47,14 +49,16 @@ describe('the targets list', () => {
     expect(row.textContent).toContain('Healthy')
     expect(row.textContent).toContain('sampled')
     expect(row.textContent).toMatch(/sampled, [0-9]+ min ago/)
+    // The usual state is not repeated on every row; another one is said.
+    expect(row.textContent).not.toContain('Active')
     // Decommissioned targets are out of the default view.
     expect(screen.queryByRole('link', { name: 'Open acme/old/staging' })).toBeNull()
-    expect(screen.getByRole('status')).toHaveTextContent('Showing 5 of 6 targets')
+    expect(screen.getByRole('status')).toHaveTextContent('Showing 5 of 6 databases')
   })
 
   it('shows unknown, unreachable and missing health as such, never as healthy', async () => {
     mountApp('/targets', seeded())
-    await screen.findByRole('table', { name: 'Targets' })
+    await screen.findByRole('table', { name: 'Databases' })
     const unknown = rowFor('shop/billing/staging')
     expect(unknown.querySelector('[data-health="unknown"]')).not.toBeNull()
     expect(unknown.querySelector('[data-health="healthy"]')).toBeNull()
@@ -70,9 +74,9 @@ describe('the targets list', () => {
   it('makes one list request and no request per target (no N+1)', async () => {
     const world = seeded()
     mountApp('/targets', world)
-    await screen.findByRole('table', { name: 'Targets' })
+    await screen.findByRole('table', { name: 'Databases' })
     const paths = world.apiRequests.map((r) => r.path)
-    // One list read, however many targets; the filters read the product and project lists once.
+    // One list read, however many targets; the closed filters read nothing.
     expect(paths.filter((path) => path.startsWith('/api/v1/targets'))).toEqual([
       '/api/v1/targets?limit=200',
     ])
@@ -97,7 +101,7 @@ describe('the targets list', () => {
     world.targetPages = Array.from({ length: 6 }, (_, i) => [targetFixture(`shop/p${i}/staging`)])
     mountApp('/targets', world)
     expect(
-      await screen.findByText(/More targets exist than the 1000 this page loads/),
+      await screen.findByText(/More databases exist than the 1000 this page loads/),
     ).toBeInTheDocument()
     expect(world.gets('/api/v1/targets')).toHaveLength(5)
   })
@@ -105,7 +109,7 @@ describe('the targets list', () => {
   it('shows an old read as stale with its age and a refresh, keeping the targets', async () => {
     const world = seeded()
     const { queryClient } = mountApp('/targets', world)
-    await screen.findByRole('table', { name: 'Targets' })
+    await screen.findByRole('table', { name: 'Databases' })
     world.failures.set('GET /api/v1/targets', {
       status: 500,
       code: 'INTERNAL',
@@ -120,7 +124,7 @@ describe('the targets list', () => {
       ),
     )
     expect(screen.getByRole('button', { name: 'Refresh' })).toBeInTheDocument()
-    expect(screen.getByRole('table', { name: 'Targets' })).toBeInTheDocument()
+    expect(screen.getByRole('table', { name: 'Databases' })).toBeInTheDocument()
   })
 
   it('shows a failed read as failed and never as an empty list', async () => {
@@ -132,19 +136,30 @@ describe('the targets list', () => {
     })
     mountApp('/targets', world)
     expect(await screen.findByText('The registry did not answer.')).toBeInTheDocument()
-    expect(screen.getByText(/Could not read target list/)).toBeInTheDocument()
-    expect(screen.queryByText('No target is registered')).toBeNull()
-    expect(screen.queryByText('No target matches')).toBeNull()
+    expect(screen.getByText(/Could not read database list/)).toBeInTheDocument()
+    expect(screen.queryByText(NONE)).toBeNull()
+    expect(screen.queryByText('No database matches')).toBeNull()
   })
 
-  it('says the list is empty only after a successful read, and offers to register', async () => {
+  it('shows the steps to a first database only after a successful read of an empty list', async () => {
     const world = new World()
     world.permissions = ['registry.manage']
     mountApp('/targets', world)
-    expect(await screen.findByText('No target is registered')).toBeInTheDocument()
-    const links = screen.getAllByRole('link', { name: 'Register target' })
-    expect(links.length).toBeGreaterThan(0)
-    for (const link of links) expect(link).toHaveAttribute('href', '/targets/register')
+    expect(
+      await screen.findByRole('heading', { name: 'Connect your first database' }),
+    ).toBeInTheDocument()
+    const links = screen.getAllByRole('link', { name: 'Register database' })
+    // Only the step offers it: the button of the page would compete with the next step.
+    expect(links).toHaveLength(1)
+    expect(links[0]).toHaveAttribute('href', '/targets/register')
+    // Nothing is there to search or filter.
+    expect(screen.queryByRole('search')).toBeNull()
+  })
+
+  it('tells a person who may not register that no database is visible to them', async () => {
+    mountApp('/targets', new World())
+    expect(await screen.findByText(NONE)).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Register database' })).toBeNull()
   })
 
   it('shows the loading state while the list is being read', async () => {
@@ -153,58 +168,36 @@ describe('the targets list', () => {
     world.delays.set('/api/v1/targets', new Promise<void>((resolve) => (release = resolve)))
     mountApp('/targets', world)
     expect(await screen.findAllByText(/Loading/)).not.toHaveLength(0)
-    expect(screen.queryByText('No target is registered')).toBeNull()
+    expect(screen.queryByText(NONE)).toBeNull()
     release()
-    expect(await screen.findByRole('table', { name: 'Targets' })).toBeInTheDocument()
+    expect(await screen.findByRole('table', { name: 'Databases' })).toBeInTheDocument()
   })
 
   it('offers a person without registry.manage no registration (UXT-1 round 2 F-16)', async () => {
     mountApp('/targets', seeded())
-    await screen.findByRole('table', { name: 'Targets' })
-    expect(screen.queryByRole('link', { name: 'Register target' })).toBeNull()
-    expect(screen.queryByRole('navigation', { name: 'Register' })).toBeNull()
-  })
-
-  it('links the infrastructure pages where servers, clusters and nodes are registered, with no note that they are missing', async () => {
-    const world = seeded()
-    world.permissions = ['registry.manage']
-    mountApp('/targets', world)
-    await screen.findByRole('table', { name: 'Targets' })
-    const nav = screen.getByRole('navigation', { name: 'Register' })
-    expect(within(nav).getByRole('link', { name: 'Add server' })).toHaveAttribute(
-      'href',
-      '/infrastructure/servers',
-    )
-    expect(within(nav).getByRole('link', { name: 'Register cluster' })).toHaveAttribute(
-      'href',
-      '/infrastructure/clusters',
-    )
-    expect(within(nav).getByRole('link', { name: 'Enroll node' })).toHaveAttribute(
-      'href',
-      '/infrastructure/nodes',
-    )
-    expect(document.body.textContent).not.toContain('come with the infrastructure screens')
-    expect(nav.textContent).not.toMatch(/come with|not available/)
+    await screen.findByRole('table', { name: 'Databases' })
+    expect(screen.queryByRole('link', { name: 'Register database' })).toBeNull()
   })
 })
 
 describe('search, filter and sort in the URL', () => {
   it('reads the filters from the URL', async () => {
     mountApp('/targets?q=billing&tier=nonprod', seeded())
-    await screen.findByRole('table', { name: 'Targets' })
+    await screen.findByRole('table', { name: 'Databases' })
     expect(screen.getByRole('link', { name: 'Open shop/billing/staging' })).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: 'Open shop/platform/staging' })).toBeNull()
-    expect(screen.getByRole('searchbox', { name: 'Search targets' })).toHaveValue('billing')
-    expect(screen.getByRole('status')).toHaveTextContent('Showing 1 of 6 targets')
+    expect(screen.getByRole('searchbox', { name: 'Search databases' })).toHaveValue('billing')
+    expect(screen.getByRole('status')).toHaveTextContent('Showing 1 of 6 databases')
   })
 
   it('writes the search text and a filter to the URL', async () => {
     const { router } = mountApp('/targets', seeded())
-    await screen.findByRole('table', { name: 'Targets' })
-    fireEvent.change(screen.getByRole('searchbox', { name: 'Search targets' }), {
+    await screen.findByRole('table', { name: 'Databases' })
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search databases' }), {
       target: { value: 'acme' },
     })
     await waitFor(() => expect(router.state.location.search).toMatchObject({ q: 'acme' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Filters' }))
     fireEvent.change(screen.getByLabelText('Tier'), { target: { value: 'prod' } })
     await waitFor(() =>
       expect(router.state.location.search).toMatchObject({ q: 'acme', tier: 'prod' }),
@@ -215,7 +208,7 @@ describe('search, filter and sort in the URL', () => {
 
   it('filters by health, including targets with no sample', async () => {
     mountApp('/targets?health=none', seeded())
-    await screen.findByRole('table', { name: 'Targets' })
+    await screen.findByRole('table', { name: 'Databases' })
     expect(screen.getAllByRole('row')).toHaveLength(2)
     expect(screen.getByRole('link', { name: 'Open acme/core/staging' })).toBeInTheDocument()
   })
@@ -223,12 +216,13 @@ describe('search, filter and sort in the URL', () => {
   it('shows decommissioned targets when the state filter asks for them', async () => {
     mountApp('/targets?state=decommissioned', seeded())
     expect(await screen.findByRole('link', { name: 'Open acme/old/staging' })).toBeInTheDocument()
+    expect(rowFor('acme/old/staging').textContent).toContain('Decommissioned')
     expect(screen.queryByRole('link', { name: 'Open shop/platform/staging' })).toBeNull()
   })
 
   it('sorts worst health first and production first', async () => {
     mountApp('/targets?sort=health', seeded())
-    await screen.findByRole('table', { name: 'Targets' })
+    await screen.findByRole('table', { name: 'Databases' })
     const order = screen
       .getAllByRole('link', { name: /^Open / })
       .map((link) => link.getAttribute('aria-label'))
@@ -237,7 +231,7 @@ describe('search, filter and sort in the URL', () => {
     expect(order.slice(-2)).toEqual(['Open shop/platform/production', 'Open shop/platform/staging'])
     cleanup()
     mountApp('/targets?sort=tier', seeded())
-    await screen.findByRole('table', { name: 'Targets' })
+    await screen.findByRole('table', { name: 'Databases' })
     const tiers = screen
       .getAllByRole('row')
       .slice(1)
@@ -250,20 +244,20 @@ describe('search, filter and sort in the URL', () => {
       `/targets?tier=evil&state=%27%3B&sort=zzz&view=iframe&health=%3Cb%3E&q=${encodeURIComponent(`x${BIDI}y`)}`,
       seeded(),
     )
-    await screen.findByRole('table', { name: 'Targets' })
+    await screen.findByRole('table', { name: 'Databases' })
     const search = router.state.location.search as Record<string, unknown>
     for (const key of ['tier', 'state', 'sort', 'view', 'health', 'q'])
       expect(search[key]).toBeUndefined()
-    expect(screen.getByRole('status')).toHaveTextContent('Showing 5 of 6 targets')
-    expect(screen.getByRole('searchbox', { name: 'Search targets' })).toHaveValue('')
+    expect(screen.getByRole('status')).toHaveTextContent('Showing 5 of 6 databases')
+    expect(screen.getByRole('searchbox', { name: 'Search databases' })).toHaveValue('')
   })
 
   it('says no target matches after a successful read, and clears the filters', async () => {
     mountApp('/targets?q=nothing-like-this', seeded())
-    expect(await screen.findByText('No target matches')).toBeInTheDocument()
-    expect(screen.getByText(/holds 6 targets, none of which match/)).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }))
-    expect(await screen.findByRole('table', { name: 'Targets' })).toBeInTheDocument()
+    expect(await screen.findByText('No database matches')).toBeInTheDocument()
+    expect(screen.getByText(/holds 6 databases, none of which match/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Clear search and filters' }))
+    expect(await screen.findByRole('table', { name: 'Databases' })).toBeInTheDocument()
   })
 
   it('shows the grid view', async () => {
@@ -274,6 +268,70 @@ describe('search, filter and sort in the URL', () => {
     const card = screen.getByRole('link', { name: 'Open shop/platform/production' }).closest('li')
     expect(card).toHaveAttribute('data-tier', 'prod')
     expect(card?.querySelector('[data-tier="production"]')).not.toBeNull()
+  })
+})
+
+describe('the filters', () => {
+  it('stay closed and unread until they are asked for', async () => {
+    const world = seeded()
+    mountApp('/targets', world)
+    await screen.findByRole('table', { name: 'Databases' })
+    const button = screen.getByRole('button', { name: 'Filters' })
+    expect(button).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByLabelText('Tier')).toBeNull()
+    expect(world.gets('/api/v1/products')).toHaveLength(0)
+    expect(world.gets('/api/v1/projects')).toHaveLength(0)
+    fireEvent.click(button)
+    expect(button).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByLabelText('Tier')).toBeInTheDocument()
+    await waitFor(() => expect(world.gets('/api/v1/products')).toHaveLength(1))
+  })
+
+  it('are open when the address brings one, say how many are on, also closed, and are taken back together', async () => {
+    const { router } = mountApp('/targets?q=shop&tier=prod&health=healthy', seeded())
+    await screen.findByRole('table', { name: 'Databases' })
+    const button = screen.getByRole('button', { name: 'Filters (2 on)' })
+    expect(button).toHaveAttribute('aria-expanded', 'true')
+    fireEvent.click(button)
+    expect(screen.queryByLabelText('Tier')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Filters (2 on)' })).toBeInTheDocument()
+    fireEvent.click(button)
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }))
+    await waitFor(() => expect(router.state.location.search).toEqual({ q: 'shop' }))
+    // The button that was pressed is gone, so the keyboard is on the one that stays.
+    const left = await screen.findByRole('button', { name: 'Filters' })
+    expect(left).toHaveFocus()
+    // Closed, and then the address brings a filter again.
+    fireEvent.click(left)
+    expect(left).toHaveAttribute('aria-expanded', 'false')
+    await act(async () => {
+      await router.navigate({ to: '/targets', search: { tier: 'prod' } })
+    })
+    expect(await screen.findByRole('button', { name: 'Filters (1 on)' })).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    )
+  })
+})
+
+describe('on a phone', () => {
+  it('shows cards whatever view was chosen, and offers no other view', async () => {
+    const width = window.innerWidth
+    Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 390 })
+    try {
+      mountApp('/targets?view=table', seeded())
+      const link = await screen.findByRole('link', { name: 'Open shop/platform/production' })
+      expect(link.closest('li')?.textContent).toContain('Healthy')
+      expect(screen.queryByRole('table')).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Table' })).toBeNull()
+      expect(await axeViolations(document.body)).toEqual([])
+    } finally {
+      Object.defineProperty(window, 'innerWidth', {
+        configurable: true,
+        writable: true,
+        value: width,
+      })
+    }
   })
 })
 
@@ -290,7 +348,7 @@ describe('hostile target names', () => {
       ],
     ]
     mountApp('/targets', world)
-    const table = await screen.findByRole('table', { name: 'Targets' })
+    const table = await screen.findByRole('table', { name: 'Databases' })
     expect(within(table).getAllByRole('link')).toHaveLength(1)
     expect(table.textContent).toContain('⟨U+202E⟩')
     expect(table.textContent).not.toContain(BIDI)
@@ -309,7 +367,7 @@ describe('hostile target names', () => {
       ],
     ]
     mountApp('/targets', world)
-    const table = await screen.findByRole('table', { name: 'Targets' })
+    const table = await screen.findByRole('table', { name: 'Databases' })
     expect(table.textContent).toContain('⟨U+202E⟩')
   })
 })
@@ -317,7 +375,7 @@ describe('hostile target names', () => {
 describe('accessibility', () => {
   it('has no violations as a table', async () => {
     mountApp('/targets', seeded())
-    await screen.findByRole('table', { name: 'Targets' })
+    await screen.findByRole('table', { name: 'Databases' })
     expect(await axeViolations(document.body)).toEqual([])
   })
 
@@ -327,7 +385,7 @@ describe('accessibility', () => {
     expect(await axeViolations(document.body)).toEqual([])
     cleanup()
     mountApp('/targets', new World())
-    await screen.findByText('No target is registered')
+    await screen.findByText(NONE)
     expect(await axeViolations(document.body)).toEqual([])
     cleanup()
     const failing = new World()
