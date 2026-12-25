@@ -193,7 +193,7 @@ func (p diskStats) Run(ctx context.Context, job *verify.Job, run *agent.Run) (ca
 	}
 	breakdown := canon.Array{}
 	if _, isNull := member(job.Args, "cluster").(canon.Null); !isNull {
-		in, c, err := p.env.session(ctx, job.Args, "")
+		in, c, err := p.env.session(ctx, run, job.Args, "")
 		if err != nil {
 			return nil, err
 		}

@@ -1,7 +1,7 @@
 import type { RestorePreview } from '@exponetdb/contracts'
 import type { Queryable } from '@exponetdb/control-store'
 import { type BackupConflictReason, BackupError, conflict, outsideWindow } from './errors.ts'
-import { type BackupFact, computeProtection } from './protection.ts'
+import { archivingFailing, type BackupFact, computeProtection } from './protection.ts'
 import { type CoverageRecord, getRepository, listCoverage, protectionFacts } from './records.ts'
 import { selectable } from './selectable.ts'
 import {
@@ -172,6 +172,7 @@ export async function previewRestore(
   const reach = reachOf(backup, archive, request)
   const facts = await protectionFacts(q, target.clusterId, nowMs)
   const { rto } = computeProtection(facts)
+  const archiving = archivingFailing(facts)
   const newestMs = archive?.maxArchivedAt?.getTime()
   const continuous = continuityOf(backup, archive)
   // A time behind missing WAL cannot be reached, so there is no copy to describe.
@@ -203,8 +204,8 @@ export async function previewRestore(
       lastCopyAt: newestMs === undefined ? null : iso(newestMs),
       listedAt: archive?.observedAt.toISOString() ?? null,
       continuous,
-      failing: facts.archive?.failing ?? null,
-      checkedAt: facts.archive === null ? null : iso(facts.archive.observedAtMs),
+      failing: archiving.failing,
+      checkedAt: archiving.atMs === null ? null : iso(archiving.atMs),
     },
     window: windowOf(backups, coverage),
     recorded,

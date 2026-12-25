@@ -176,6 +176,16 @@ const NODE_FAILURE_GUIDANCE = {
     remediation:
       'The step was stopped, for example because the node agent was restarted; it is not resumed. Start the operation again once the node is active (node_status).',
   },
+  system_schema_shared: {
+    resolution: ADMIN,
+    remediation:
+      'A role that is no superuser may create objects in the schema pg_catalog, or owns some there, so the node did not begin. The node runbook, section 13, has the query that names the role and the objects. Take the right away and drop the objects (for a standby: at its primary), then start the operation again.',
+  },
+  system_schema_unread: {
+    resolution: HUMAN,
+    remediation:
+      'PostgreSQL did not say within five seconds who may create objects in the schema pg_catalog, so the node did not begin. Start the operation again; if this repeats, check the load of the server.',
+  },
   result_invalid: {
     resolution: ADMIN,
     remediation:

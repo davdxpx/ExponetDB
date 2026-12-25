@@ -114,6 +114,7 @@ export const targetOverviewMessages = {
   'overview.health.condition.databaseSlots':
     'Limit of this database: at least {used} of {usable} connections in use',
   'overview.health.condition.oldest': 'Oldest: {duration}',
+  'overview.health.condition.stalled': 'None archived for {duration}',
   'overview.health.condition.xidAge': 'Transaction ID age: {age}',
   'overview.health.condition.unknown': 'A condition this page does not know',
   'overview.health.node': 'Agent on its server ({state}), source {source}, observed',
