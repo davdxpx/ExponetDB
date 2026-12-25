@@ -1,4 +1,9 @@
-import type { ActivitySummary, CapacitySettings, SessionNote } from '@exponetdb/postgres'
+import type {
+  ActivitySummary,
+  ArchivingRead,
+  CapacitySettings,
+  SessionNote,
+} from '@exponetdb/postgres'
 import { describe, expect, it } from 'vitest'
 import {
   DEFAULT_THRESHOLDS,
@@ -109,6 +114,57 @@ const sample = (over: Partial<HealthSample> = {}): HealthSample => ({
 })
 
 const names = (s: HealthSample) => reduceHealth(s).conditions.map((c) => c.condition)
+
+describe('archiving', () => {
+  const read = (over: Partial<ArchivingRead> = {}) =>
+    ({
+      status: 'ok',
+      ageSeconds: 45,
+      value: {
+        active: true,
+        failing: false,
+        failedCount: 0,
+        lastFailedAt: null,
+        lastArchivedAt: null,
+        waitingFiles: 3,
+        stalledSeconds: 600,
+        commandRunning: true,
+        ...over,
+      },
+    }) as const
+  const archivingAge = (s: HealthSample) =>
+    reduceHealth(s).probes.find((p) => p.probe === 'identity')?.values
+
+  it('warns once files waited ten minutes and none was archived', () => {
+    const r = reduceHealth(sample({ archiving: read() }))
+    expect(r.state).toBe('degraded')
+    expect(r.conditions).toEqual([
+      {
+        condition: 'wal_archive_failing',
+        severity: 'warning',
+        count: 3,
+        values: { stalledSeconds: 600, attemptFailed: false, commandRunning: true },
+        observedAt: AT,
+      },
+    ])
+    for (const calm of [
+      { stalledSeconds: 599 },
+      { stalledSeconds: null, waitingFiles: 0 },
+      // One failed attempt a moment ago is no standstill yet.
+      { stalledSeconds: 20, failing: true, failedCount: 1 },
+    ]) {
+      expect(names(sample({ archiving: read(calm) }))).toEqual([])
+    }
+  })
+
+  it('stores that archiving was read, and never that it was when it was not', () => {
+    expect(archivingAge(sample({ archiving: read() }))).toEqual({ archivingAgeSeconds: 45 })
+    expect(archivingAge(sample())).toBeUndefined()
+    const failed = { status: 'failed', errorClass: 'lock_timeout', ageSeconds: 0 } as const
+    expect(archivingAge(sample({ archiving: failed }))).toBeUndefined()
+    expect(reduceHealth(sample({ archiving: failed })).state).toBe('healthy')
+  })
+})
 
 describe('state and conditions', () => {
   it('is healthy only when every path answers both protocols and every read succeeded', () => {

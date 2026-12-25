@@ -1,8 +1,9 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { freePort } from '../support/free-port.ts'
 import { Browser, ORIGIN, type Person } from '../support/node-world.ts'
 import { type CommitFault, CommitProxy } from './support/commit-proxy.ts'
 import { type DrillChange, type DrillWorld, drillWorld, type Shown } from './support/drill-world.ts'
-import { freePort, RoleProcess } from './support/role-process.ts'
+import { RoleProcess } from './support/role-process.ts'
 
 /**
  * The part of ExponetDB that takes the requests of people (`serve`) dies or is replaced while it

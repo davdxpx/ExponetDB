@@ -210,7 +210,7 @@ func matchAccess(lines []hbaLine, a protectedAccess) (int, error) {
 type hbaInspect struct{ clusterBound }
 
 func hbaFileOf(ctx context.Context, c *pgwire.Conn, in config.Instance) ([]byte, error) {
-	rows, err := c.Query(ctx, `SELECT current_setting('hba_file') AS f`)
+	rows, err := c.Query(ctx, `SELECT pg_catalog.current_setting('hba_file'::pg_catalog.text) AS f`)
 	if err != nil {
 		return nil, err
 	}
@@ -261,7 +261,7 @@ func arrayItems(s string) []string {
 }
 
 func (p hbaInspect) Run(ctx context.Context, job *verify.Job, run *agent.Run) (canon.Object, error) {
-	in, c, err := p.env.session(ctx, job.Args, "")
+	in, c, err := p.env.session(ctx, run, job.Args, "")
 	if err != nil {
 		return nil, err
 	}
@@ -402,7 +402,7 @@ func reloadHba(ctx context.Context, c *pgwire.Conn) error {
 // afterwards (G5 item 7). From the write on, taking the change back and loading
 // it have a little more time than the job.
 func (p hbaApply) Run(ctx context.Context, job *verify.Job, run *agent.Run) (canon.Object, error) {
-	in, c, err := p.env.session(ctx, job.Args, "")
+	in, c, err := p.env.session(ctx, run, job.Args, "")
 	if err != nil {
 		return nil, err
 	}

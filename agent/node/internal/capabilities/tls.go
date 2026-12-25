@@ -66,7 +66,7 @@ func summary(c *x509.Certificate) canon.Object {
 // serverCertificate reads the first certificate of the server's
 // ssl_cert_file.
 func serverCertificate(ctx context.Context, c *pgwire.Conn) (*x509.Certificate, string, error) {
-	rows, err := c.Query(ctx, `SELECT current_setting('ssl_cert_file') AS cert`)
+	rows, err := c.Query(ctx, `SELECT pg_catalog.current_setting('ssl_cert_file'::pg_catalog.text) AS cert`)
 	if err != nil {
 		return nil, "", err
 	}
@@ -93,7 +93,7 @@ func tlsFiles(ctx context.Context, c *pgwire.Conn, in config.Instance) error {
 	if in.TLSCertificateFile == "" {
 		return preconditionf("the operator did not configure TLS files for cluster %s", in.LocalName)
 	}
-	rows, err := c.Query(ctx, `SELECT current_setting('ssl_cert_file') AS cert, current_setting('ssl_key_file') AS key`)
+	rows, err := c.Query(ctx, `SELECT pg_catalog.current_setting('ssl_cert_file'::pg_catalog.text) AS cert, pg_catalog.current_setting('ssl_key_file'::pg_catalog.text) AS key`)
 	if err != nil {
 		return err
 	}
@@ -109,12 +109,12 @@ func tlsFiles(ctx context.Context, c *pgwire.Conn, in config.Instance) error {
 type tlsInspect struct{ clusterBound }
 
 func (p tlsInspect) Run(ctx context.Context, job *verify.Job, run *agent.Run) (canon.Object, error) {
-	_, c, err := p.env.session(ctx, job.Args, "")
+	_, c, err := p.env.session(ctx, run, job.Args, "")
 	if err != nil {
 		return nil, err
 	}
 	defer c.Close()
-	rows, err := c.Query(ctx, `SELECT current_setting('ssl')::bool AS ssl, current_setting('ssl_min_protocol_version') AS min`)
+	rows, err := c.Query(ctx, `SELECT pg_catalog.current_setting('ssl'::pg_catalog.text)::bool AS ssl, pg_catalog.current_setting('ssl_min_protocol_version'::pg_catalog.text) AS min`)
 	if err != nil {
 		return nil, err
 	}
@@ -144,7 +144,7 @@ func (p tlsInspect) Run(ctx context.Context, job *verify.Job, run *agent.Run) (c
 type tlsPlan struct{ clusterBound }
 
 func (p tlsPlan) Run(ctx context.Context, job *verify.Job, run *agent.Run) (canon.Object, error) {
-	in, c, err := p.env.session(ctx, job.Args, "")
+	in, c, err := p.env.session(ctx, run, job.Args, "")
 	if err != nil {
 		return nil, err
 	}
@@ -167,7 +167,7 @@ func (p tlsPlan) Run(ctx context.Context, job *verify.Job, run *agent.Run) (cano
 type tlsRotate struct{ clusterBound }
 
 func (p tlsRotate) Run(ctx context.Context, job *verify.Job, run *agent.Run) (canon.Object, error) {
-	in, c, err := p.env.session(ctx, job.Args, "")
+	in, c, err := p.env.session(ctx, run, job.Args, "")
 	if err != nil {
 		return nil, err
 	}

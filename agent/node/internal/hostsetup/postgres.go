@@ -52,6 +52,9 @@ type Cluster struct {
 	facts facts
 	// hbaMarked and identMarked: the lines of a setup are in the files.
 	hbaMarked, identMarked bool
+	// unproven is why the system schema was not found to be a superuser's alone:
+	// nothing else is asked before it is.
+	unproven error
 }
 
 // facts are read from the server itself, never guessed from file names.
@@ -90,13 +93,13 @@ type facts struct {
 }
 
 const factsQuery = `SELECT pg_catalog.json_build_object(
-  'hba', pg_catalog.current_setting('hba_file'),
-  'ident', pg_catalog.current_setting('ident_file'),
-  'config', pg_catalog.current_setting('config_file'),
-  'data', pg_catalog.current_setting('data_directory'),
-  'sockets', pg_catalog.current_setting('unix_socket_directories'),
-  'cert', pg_catalog.current_setting('ssl_cert_file'),
-  'key', pg_catalog.current_setting('ssl_key_file'),
+  'hba', pg_catalog.current_setting('hba_file'::pg_catalog.text),
+  'ident', pg_catalog.current_setting('ident_file'::pg_catalog.text),
+  'config', pg_catalog.current_setting('config_file'::pg_catalog.text),
+  'data', pg_catalog.current_setting('data_directory'::pg_catalog.text),
+  'sockets', pg_catalog.current_setting('unix_socket_directories'::pg_catalog.text),
+  'cert', pg_catalog.current_setting('ssl_cert_file'::pg_catalog.text),
+  'key', pg_catalog.current_setting('ssl_key_file'::pg_catalog.text),
   'recovery', pg_catalog.pg_is_in_recovery(),
   'role', (SELECT pg_catalog.json_build_object('super', rolsuper, 'login', rolcanlogin,
              'comment', coalesce(pg_catalog.shobj_description(oid, 'pg_authid'), ''))
@@ -110,12 +113,12 @@ const factsQuery = `SELECT pg_catalog.json_build_object(
   'foreign', (SELECT coalesce(pg_catalog.json_agg(DISTINCT file_name), '[]') FROM (
       SELECT file_name FROM pg_catalog.pg_hba_file_rules
       WHERE pg_catalog.array_to_string(user_name, ',') LIKE '%exponetdb\_node%'
-        AND NOT (file_name = pg_catalog.current_setting('hba_file') AND database = '{all,replication}' AND user_name = '{exponetdb_node}'
+        AND NOT (file_name = pg_catalog.current_setting('hba_file'::pg_catalog.text) AND database = '{all,replication}' AND user_name = '{exponetdb_node}'
           AND (type = 'local' AND auth_method = 'peer' AND options = '{map=exponetdb}'
             OR type = 'host' AND address = 'all' AND auth_method = 'reject'))
       UNION ALL SELECT file_name FROM pg_catalog.pg_ident_file_mappings
       WHERE pg_username LIKE '%exponetdb\_node%'
-        AND NOT (file_name = pg_catalog.current_setting('ident_file') AND map_name = 'exponetdb'
+        AND NOT (file_name = pg_catalog.current_setting('ident_file'::pg_catalog.text) AND map_name = 'exponetdb'
           AND sys_name = 'exponetdb-node' AND pg_username = 'exponetdb_node')) f),
   'hbaFirst', (SELECT count(*) = 2 FROM pg_catalog.pg_hba_file_rules
                WHERE database = '{all,replication}' AND user_name = '{exponetdb_node}'
@@ -211,6 +214,17 @@ func (c *Cluster) socketDirectory() string {
 
 // asOwner runs a statement as the cluster's owner, its first superuser.
 func (h *Host) asOwner(ctx context.Context, c *Cluster, sql string) (string, error) {
+	if c.unproven != nil {
+		if err := h.checkSystemSchema(ctx, c); err != nil {
+			return "", err
+		} else if c.unproven != nil {
+			return "", c.unproven
+		}
+	}
+	return h.askOwner(ctx, c, sql)
+}
+
+func (h *Host) askOwner(ctx context.Context, c *Cluster, sql string) (string, error) {
 	owner, err := h.LookupUser(c.Owner)
 	if err != nil {
 		return "", err
@@ -219,6 +233,31 @@ func (h *Host) asOwner(ctx context.Context, c *Cluster, sql string) (string, err
 		return "", errors.New("PostgreSQL belongs to root")
 	}
 	return h.psql(ctx, c, owner, c.Owner, sql)
+}
+
+// checkSystemSchema refuses a cluster whose database postgres has a system
+// schema that is not a superuser's alone. It is asked before the setup or the
+// removal begins, not again for one that was interrupted. A cluster that does not
+// let its owner in is left to those who ask it next (asOwner).
+func (h *Host) checkSystemSchema(ctx context.Context, c *Cluster) error {
+	answer, err := h.askOwner(ctx, c, pgwire.SystemSchemaSQL)
+	if err != nil && strings.Contains(err.Error(), "is not unique") {
+		answer, err = "shared", nil // pgwire.NotUnique, in the words of psql
+	}
+	if err != nil {
+		if _, out := h.askOwner(ctx, c, "SELECT 1"); out != nil {
+			c.unproven = out
+			return nil
+		}
+		c.unproven = fmt.Errorf("PostgreSQL %s: %w: %w", c.LocalName, pgwire.ErrSystemSchemaUnread, err)
+		return c.unproven
+	}
+	if err := pgwire.SystemSchema("postgres", answer); err != nil {
+		c.unproven = fmt.Errorf("PostgreSQL %s: %w", c.LocalName, err)
+		return c.unproven
+	}
+	c.unproven = nil
+	return nil
 }
 
 func (h *Host) readFacts(ctx context.Context, c *Cluster) error {
@@ -581,7 +620,7 @@ func (h *Host) signIn(ctx context.Context, c *Cluster) error {
 		return err
 	}
 	for try := 0; ; try++ {
-		out, err := h.psql(ctx, c, agent, databaseRole, "SELECT pg_catalog.current_setting('is_superuser')")
+		out, err := h.psql(ctx, c, agent, databaseRole, "SELECT pg_catalog.current_setting('is_superuser'::pg_catalog.text)")
 		if err == nil && out == "on" {
 			return nil
 		}

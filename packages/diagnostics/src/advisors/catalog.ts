@@ -1,7 +1,7 @@
-import { sql } from '@exponetdb/postgres'
+import { archivingStalled, readArchiving, sql } from '@exponetdb/postgres'
 import { getEnvironment, liveTargetOf } from '@exponetdb/registry'
 import { clip } from '../findings.ts'
-import { isoOf, msOf, statsVisible } from '../live.ts'
+import { DIAGNOSTIC_STATEMENT_TIMEOUT_MS, isoOf, msOf, statsVisible } from '../live.ts'
 import { displayIdent } from '../objects.ts'
 import {
   type AdvisorRule,
@@ -653,6 +653,8 @@ export const walArchiveFailing: AdvisorRule<{
   failedCount: number
   lastFailed: string | null
   lastArchived: string | null
+  waitingFiles: number | null
+  stalledSeconds: number | null
 }> = {
   id: 'wal_archive_failing',
   category: 'operations',
@@ -660,34 +662,62 @@ export const walArchiveFailing: AdvisorRule<{
   async facts(env) {
     const r = (await env.session.query(ARCHIVER))[0]
     if (r === undefined) return { skipped: 'error' }
-    return {
-      facts: {
-        mode: r.text('mode'),
-        failedCount: Number(r.text('failed')),
-        lastFailed: r.textOrNull('last_failed'),
-        lastArchived: r.textOrNull('last_archived'),
-      },
-      complete: true,
+    const facts = {
+      mode: r.text('mode'),
+      failedCount: Number(r.text('failed')),
+      lastFailed: r.textOrNull('last_failed'),
+      lastArchived: r.textOrNull('last_archived'),
+      waitingFiles: null,
+      stalledSeconds: null,
     }
+    if (facts.mode === 'off' || countedFailure(facts)) return { facts, complete: true }
+    const { waitingFiles, stalledSeconds } = await readArchiving(
+      env.session,
+      DIAGNOSTIC_STATEMENT_TIMEOUT_MS,
+    )
+    return { facts: { ...facts, waitingFiles, stalledSeconds }, complete: true }
   },
   evaluate(f) {
-    if (f.mode === 'off' || f.failedCount === 0 || f.lastFailed === null) return []
-    if (f.lastArchived !== null && msOf(f.lastArchived) >= msOf(f.lastFailed)) return []
+    if (f.mode === 'off') return []
+    const evidence = {
+      failedCount: f.failedCount,
+      lastFailedAt: f.lastFailed === null ? null : isoOf(f.lastFailed),
+      lastArchivedAt: f.lastArchived === null ? null : isoOf(f.lastArchived),
+    }
+    if (countedFailure(f)) {
+      return [
+        finding(
+          walArchiveFailing,
+          'warning',
+          null,
+          `WAL archiving fails: the last attempt failed at ${evidence.lastFailedAt}${evidence.lastArchivedAt === null ? ', and no segment was ever archived' : ` after the last success at ${evidence.lastArchivedAt}`}. Backups and point-in-time recovery depend on it, and WAL piles up.`,
+          "Read the server log for the archive command's error and fix the archive destination or its credentials.",
+          evidence,
+        ),
+      ]
+    }
+    if (!archivingStalled(f)) return []
     return [
       finding(
         walArchiveFailing,
         'warning',
         null,
-        `WAL archiving fails: the last attempt failed at ${isoOf(f.lastFailed)}${f.lastArchived === null ? ', and no segment was ever archived' : ` after the last success at ${isoOf(f.lastArchived)}`}. Backups and point-in-time recovery depend on it, and WAL piles up.`,
-        "Read the server log for the archive command's error and fix the archive destination or its credentials.",
-        {
-          failedCount: f.failedCount,
-          lastFailedAt: isoOf(f.lastFailed),
-          lastArchivedAt: f.lastArchived === null ? null : isoOf(f.lastArchived),
-        },
+        `WAL archiving stands still: files wait (${f.waitingFiles} now), and none was archived for ${f.stalledSeconds} seconds. PostgreSQL counts no failure, because the archive command (or library) does not return or none is set. Backups and point-in-time recovery depend on it, and WAL piles up.`,
+        'Check on the server whether the archive command still runs and whether archive_command is set. A corrected setting takes effect only after the running command has ended. Never delete files from pg_wal.',
+        { ...evidence, waitingFiles: f.waitingFiles, stalledSeconds: f.stalledSeconds },
       ),
     ]
   },
+}
+
+/** PostgreSQL counted a failure after the last success. */
+function countedFailure(f: {
+  readonly failedCount: number
+  readonly lastFailed: string | null
+  readonly lastArchived: string | null
+}): boolean {
+  if (f.failedCount === 0 || f.lastFailed === null) return false
+  return f.lastArchived === null || msOf(f.lastArchived) < msOf(f.lastFailed)
 }
 
 const PENDING = sql`SELECT s.name::text AS name FROM pg_catalog.pg_settings s WHERE s.pending_restart ORDER BY 1 LIMIT $1`

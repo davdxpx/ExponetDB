@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/davdxpx/ExponetDB/agent/node/internal/agent"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/canon"
@@ -55,7 +56,7 @@ type extensionsInspect struct {
 }
 
 func (p extensionsInspect) Run(ctx context.Context, job *verify.Job, run *agent.Run) (canon.Object, error) {
-	_, c, err := p.env.session(ctx, job.Args, text(job.Args, "database"))
+	_, c, err := p.env.session(ctx, run, job.Args, text(job.Args, "database"))
 	if err != nil {
 		return nil, err
 	}
@@ -146,7 +147,7 @@ func holdEventTriggers(ctx context.Context, c *pgwire.Conn) (canon.Array, error)
 // with CASCADE: a dependency is its own step. No event trigger runs for it. A version the server does not
 // have (a missing package) is refused before anything changes.
 func (p extensionsApply) Run(ctx context.Context, job *verify.Job, run *agent.Run) (canon.Object, error) {
-	_, c, err := p.env.session(ctx, job.Args, text(job.Args, "database"))
+	_, c, err := p.env.session(ctx, run, job.Args, text(job.Args, "database"))
 	if err != nil {
 		return nil, err
 	}
@@ -228,14 +229,14 @@ func (p extensionsApply) Run(ctx context.Context, job *verify.Job, run *agent.Ru
 type walStatus struct{ clusterBound }
 
 func (p walStatus) Run(ctx context.Context, job *verify.Job, run *agent.Run) (canon.Object, error) {
-	_, c, err := p.env.session(ctx, job.Args, "")
+	_, c, err := p.env.session(ctx, run, job.Args, "")
 	if err != nil {
 		return nil, err
 	}
 	defer c.Close()
 	rows, err := c.Query(ctx, `SELECT CASE WHEN pg_catalog.pg_is_in_recovery() THEN NULL ELSE pg_catalog.pg_current_wal_lsn()::text END AS lsn,
 		(SELECT coalesce(sum(size), 0) FROM pg_catalog.pg_ls_waldir()) AS bytes,
-		current_setting('max_wal_size') AS max, w.wal_records, w.wal_bytes
+		pg_catalog.current_setting('max_wal_size'::pg_catalog.text) AS max, w.wal_records, w.wal_bytes
 		FROM pg_catalog.pg_stat_wal w`)
 	if err != nil {
 		return nil, err
@@ -276,18 +277,84 @@ func (p walStatus) Run(ctx context.Context, job *verify.Job, run *agent.Run) (ca
 		"slots", list, "walRecords", records, "walBytes", bytes), nil
 }
 
-type walArchiveStatus struct{ clusterBound }
+type walArchiveStatus struct {
+	clusterBound
+	// waiting: also the files that wait for the archive (@2).
+	waiting bool
+}
+
+// The same questions the Control Plane asks when it reads a database itself
+// (packages/postgres/src/archiving.ts, health.md §3.1; a test there holds the
+// two together). A read of the directory that waits for the disk keeps its
+// backend after everybody gave up, so none starts beside another.
+const (
+	archivingBusySQL = `SELECT EXISTS (
+  SELECT 1 FROM pg_catalog.pg_stat_activity s
+   WHERE s.usename = session_user AND s.pid <> pg_catalog.pg_backend_pid() AND s.state = 'active'
+     AND s.query LIKE '%pg_ls_archive_statusdir%'
+     AND s.query_start < pg_catalog.clock_timestamp() - interval '2 seconds') AS busy`
+	archivingSQL = `WITH server AS (
+  SELECT pg_catalog.current_setting('archive_mode') = 'always'
+      OR (pg_catalog.current_setting('archive_mode') = 'on' AND NOT pg_catalog.pg_is_in_recovery()) AS active
+), waiting AS (
+  SELECT count(*) AS files, min(f.modification) AS oldest,
+         -- A promotion marks its history file, and PostgreSQL archives that one first.
+         max(f.modification) FILTER (WHERE f.name LIKE '%.history.ready') AS promoted
+    FROM pg_catalog.pg_ls_archive_statusdir() f WHERE f.name LIKE '%.ready'
+)
+SELECT w.files, w.oldest,
+       CASE WHEN w.files > 0 THEN greatest(0, floor(extract(epoch FROM pg_catalog.clock_timestamp()
+         - greatest(w.oldest, w.promoted, a.last_archived_time, a.stats_reset, pg_catalog.pg_postmaster_start_time()))))::bigint
+       END AS stalled
+  FROM server v, waiting w, pg_catalog.pg_stat_archiver a WHERE v.active`
+	// The server ends the read after this; the agent gives up a little later,
+	// for a server that cannot end it: one that waits for its disk.
+	archivingDeadline = 2 * time.Second
+)
+
+// waitingFiles asks for the files that wait for the archive, once the system
+// schema is found a superuser's alone (Conn.CheckSystemSchema). Whatever keeps
+// it from an answer leaves the three values null, "not known": the counters
+// of the archiver are read before and stay valid.
+func waitingFiles(ctx context.Context, c *pgwire.Conn) (files, oldest, stalled any) {
+	ctx, cancel := context.WithTimeout(ctx, archivingDeadline+time.Second)
+	defer cancel()
+	if c.CheckSystemSchema(ctx, pgwire.SystemSchemaLimit) != nil {
+		return nil, nil, nil
+	}
+	busy, err := c.Query(ctx, archivingBusySQL)
+	if err != nil || busy.Each()[0].Bool("busy") {
+		return nil, nil, nil
+	}
+	if err := c.Exec(ctx, "SET statement_timeout = "+strconv.FormatInt(archivingDeadline.Milliseconds(), 10)); err != nil {
+		return nil, nil, nil
+	}
+	rows, err := c.Query(ctx, archivingSQL)
+	if err != nil || len(rows.Each()) == 0 {
+		return nil, nil, nil
+	}
+	r := rows.Each()[0]
+	if r.Null("stalled") {
+		return r.Int("files"), nil, nil
+	}
+	at, ok := pgTime(r.Text("oldest"))
+	if !ok {
+		return nil, nil, nil
+	}
+	return r.Int("files"), at, r.Int("stalled")
+}
 
 func (p walArchiveStatus) Run(ctx context.Context, job *verify.Job, run *agent.Run) (canon.Object, error) {
-	_, c, err := p.env.session(ctx, job.Args, "")
+	// Not session: the restore points of the backups count on this answer.
+	_, c, err := p.env.identified(ctx, job.Args, "")
 	if err != nil {
 		return nil, err
 	}
 	defer c.Close()
-	rows, err := c.Query(ctx, `SELECT current_setting('archive_mode') AS mode, archived_count, failed_count,
-		last_archived_wal, last_archived_time, last_failed_wal, last_failed_time FROM pg_catalog.pg_stat_archiver`)
+	rows, err := c.Query(ctx, `SELECT pg_catalog.current_setting('archive_mode'::pg_catalog.text) AS mode, archived_count, failed_count,
+		last_archived_wal, last_archived_time, last_failed_wal, last_failed_time FROM pg_catalog.pg_stat_get_archiver()`)
 	if err != nil {
-		return nil, err
+		return nil, c.SharedIfNotUnique(err)
 	}
 	r := rows.Each()[0]
 	name := func(col string) any {
@@ -307,9 +374,14 @@ func (p walArchiveStatus) Run(ctx context.Context, job *verify.Job, run *agent.R
 	if err := step(run, "inspect"); err != nil {
 		return nil, err
 	}
-	return obj("archiveMode", bound(r.Text("mode"), 16), "archivedCount", r.Int("archived_count"), "failedCount", r.Int("failed_count"),
+	out := obj("archiveMode", bound(r.Text("mode"), 16), "archivedCount", r.Int("archived_count"), "failedCount", r.Int("failed_count"),
 		"lastArchivedWal", name("last_archived_wal"), "lastArchivedAt", at("last_archived_time"),
-		"lastFailedWal", name("last_failed_wal"), "lastFailedAt", at("last_failed_time")), nil
+		"lastFailedWal", name("last_failed_wal"), "lastFailedAt", at("last_failed_time"))
+	if p.waiting {
+		files, oldest, stalled := waitingFiles(ctx, c)
+		out = append(out, obj("waitingFiles", files, "oldestWaitingAt", oldest, "stalledSeconds", stalled)...)
+	}
+	return out, nil
 }
 
 // ----- the helper's reads, forwarded -----

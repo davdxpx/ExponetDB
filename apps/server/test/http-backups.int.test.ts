@@ -110,9 +110,21 @@ interface Host {
   verifyErrors?: number | null
   /** Every run still runs. */
   busy?: boolean
+  /** Seconds the files wait without one leaving; null: the agent could not list them. */
+  stalled?: number | null
+  /** No file was archived for an hour. */
+  quiet?: boolean
 }
 
 const walSegment = (n: number) => `0000000100000000${n.toString(16).toUpperCase().padStart(8, '0')}`
+
+/** `wal.archive_status@2`: the files that wait for the archive. */
+function waitingFiles({ stalled }: Host): JsonObject {
+  if (stalled === undefined) return { waitingFiles: 0, oldestWaitingAt: null, stalledSeconds: null }
+  if (stalled === null) return { waitingFiles: null, oldestWaitingAt: null, stalledSeconds: null }
+  const since = new Date(Date.now() - stalled * 1000).toISOString()
+  return { waitingFiles: 3, oldestWaitingAt: since, stalledSeconds: stalled }
+}
 
 /** VC-061: what the agent states when the helper refuses at once (the run never started). */
 function damaged(host: Host, capability: string): JsonObject | NodeFailure | undefined {
@@ -271,15 +283,17 @@ function answer(host: Host) {
       case 'backup.list@2':
         return pagedListing(host, args)
       case 'wal.archive_status@1':
+      case 'wal.archive_status@2':
         // The archiver's last segment is the repository's newest (the listing's archive max).
         return {
           archiveMode: 'on',
           archivedCount: 9,
           failedCount: 0,
           lastArchivedWal: '000000010000000000000009',
-          lastArchivedAt: new Date(Date.now() - 60_000).toISOString(),
+          lastArchivedAt: new Date(Date.now() - (host.quiet ? 3_600_000 : 60_000)).toISOString(),
           lastFailedWal: null,
           lastFailedAt: null,
+          ...(capability === 'wal.archive_status@2' ? waitingFiles(host) : {}),
         }
       case 'backup.run@1':
         host.runs.set(runId, { purpose: 'backup', startJobId: job.jobId, label: host.runLabel })
@@ -1373,6 +1387,73 @@ describe('backups through REST, the worker and a simulated node', () => {
     await node.stop()
   })
 
+  it('says what the agent knows of the files that wait for the archive, and no more', async () => {
+    const { w, node, host } = await setup('nonprod')
+    await adopt(w)
+    host.quiet = true
+    const said = async () => {
+      host.calls = []
+      expect((await refresh(w)).state).toBe('succeeded')
+      const { body } = await owner.browser.call('GET', `/api/v1/clusters/${w.clusterId}/backups`)
+      const reasons = body.protection.reasons.filter((r: string) => r.startsWith('wal_archive'))
+      return [host.calls.filter((c) => c.startsWith('wal.')), reasons]
+    }
+    // A quiet server: nothing was archived for an hour, and nothing waits.
+    expect(await said()).toEqual([['wal.archive_status@2'], []])
+    host.stalled = 599
+    expect(await said()).toEqual([['wal.archive_status@2'], []])
+    host.stalled = 600
+    expect(await said()).toEqual([['wal.archive_status@2'], ['wal_archive_stalled']])
+    host.stalled = null
+    expect(await said()).toEqual([['wal.archive_status@2'], ['wal_archive_unknown']])
+    host.stalled = 600
+    expect(await said()).toEqual([['wal.archive_status@2'], ['wal_archive_stalled']])
+
+    // The agent goes back to a version without it: asked as before, and its counters say nothing
+    // about the files, so what is known of them stays until it is too old.
+    await db.asSuperuser((c) =>
+      c.query(
+        `UPDATE nodes.nodes SET capabilities = (SELECT jsonb_agg(x) FROM jsonb_array_elements(capabilities) x
+            WHERE NOT (x ->> 'name' = 'wal.archive_status' AND x ->> 'major' = '2')) WHERE node_id = $1`,
+        [node.nodeId],
+      ),
+    )
+    expect(await said()).toEqual([['wal.archive_status@1'], ['wal_archive_stalled']])
+    await node.stop()
+  })
+
+  it('asks an older agent what it can answer, and does not call silence fine', async () => {
+    const { w, node, host } = await setup('nonprod', ['wal.archive_status@2'])
+    const repositoryId = await adopt(w)
+    const { rows } = await db.asSuperuser((c) =>
+      c.query(
+        `SELECT p.target_id FROM registry.placements p JOIN registry.databases d USING (database_id)
+          WHERE d.cluster_id = $1`,
+        [w.clusterId],
+      ),
+    )
+    const said = async () => {
+      host.calls = []
+      expect((await refresh(w)).state).toBe('succeeded')
+      const catalog = await owner.browser.call('GET', `/api/v1/clusters/${w.clusterId}/backups`)
+      const preview = await owner.browser.call(
+        'GET',
+        `/api/v1/targets/${rows[0]?.target_id}/restore-preview?repository=${repositoryId}`,
+      )
+      const reasons = catalog.body.protection.reasons
+      return [
+        host.calls.filter((c) => c.startsWith('wal.')),
+        reasons.filter((r: string) => r.startsWith('wal_archive')),
+        preview.body.archive.failing,
+      ]
+    }
+    host.quiet = true
+    expect(await said()).toEqual([['wal.archive_status@1'], ['wal_archive_unknown'], null])
+    host.quiet = false
+    expect(await said()).toEqual([['wal.archive_status@1'], [], false])
+    await node.stop()
+  })
+
   it('says why the list of an older agent is incomplete, and what to do', async () => {
     const { w, node, host } = await setup('nonprod', ['backup.list@2'])
     const repositoryId = await adopt(w)
@@ -1604,9 +1685,9 @@ describe('backups through REST, the worker and a simulated node', () => {
   it('offers a random point in time after a refresh alone: the refresh records the archive time (VC-062)', async () => {
     const { w, node, host } = await setup('nonprod')
     const repositoryId = await adopt(w)
-    // No wal.archive_status@1 inspection before: the refresh reads it itself.
+    // No wal.archive_status inspection before: the refresh reads it itself.
     expect((await refresh(w)).state).toBe('succeeded')
-    expect(host.calls).toContain('wal.archive_status@1')
+    expect(host.calls).toContain('wal.archive_status@2')
     const catalog = await owner.browser.call('GET', `/api/v1/clusters/${w.clusterId}/backups`)
     const backupId = catalog.body.backups[0].id as string
     const verified = await owner.browser.call(

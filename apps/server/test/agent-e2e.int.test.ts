@@ -1,6 +1,6 @@
 import { type ChildProcess, execFile, spawn } from 'node:child_process'
 import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { connect, createServer } from 'node:net'
+import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -14,6 +14,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { runCommand } from '../src/commands/index.ts'
 import type { GatewayConfig, WorkerConfig } from '../src/config/env.ts'
 import { runGateway, runWorker } from '../src/roles/roles.ts'
+import { freePort } from './support/free-port.ts'
 
 /**
  * End to end (G5 record, Phase 3): the real Go agent (`exponetdb-node`,
@@ -54,17 +55,6 @@ afterAll(async () => {
   await db?.drop()
   await rm(dir, { recursive: true, force: true })
 })
-
-async function freePort(): Promise<number> {
-  return new Promise((done) => {
-    const s = createServer()
-    s.listen(0, '127.0.0.1', () => {
-      const address = s.address()
-      const port = typeof address === 'object' && address !== null ? address.port : 0
-      s.close(() => done(port))
-    })
-  })
-}
 
 async function eventually<T>(
   what: string,

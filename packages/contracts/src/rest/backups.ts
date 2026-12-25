@@ -560,6 +560,10 @@ export const ProtectionReasonSchema = z
       'checked_catalog_stale',
       'checked_before_timeline_change',
       'wal_archive_failing',
+      // Files wait for the archive and none leaves, but PostgreSQL counts no failed attempt.
+      'wal_archive_stalled',
+      // No recent health sample could read whether files leave.
+      'wal_archive_unknown',
       'wal_gap',
       'rpo_above_objective',
       'rpo_unknown',
@@ -797,7 +801,8 @@ export const RestorePreviewSchema = z
           'Whether no WAL is missing since the backup began, by the last listing; null when that could not be listed.',
       }),
       failing: z.boolean().nullable().meta({
-        description: 'Whether archiving was failing when the node last looked; null when unknown.',
+        description:
+          'Whether archiving was failing or stood still at `checkedAt`; null when unknown.',
       }),
       checkedAt: TimestampSchema.nullable(),
     }),

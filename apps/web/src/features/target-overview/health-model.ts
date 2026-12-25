@@ -94,6 +94,7 @@ export type ConditionDetail =
   /** The same two numbers for the database's own connection limit, not the server's slots. */
   | { readonly kind: 'databaseSlots'; readonly used: number; readonly usable: number }
   | { readonly kind: 'oldest'; readonly seconds: number }
+  | { readonly kind: 'stalled'; readonly seconds: number }
   | { readonly kind: 'xidAge'; readonly age: number }
 
 function finite(condition: HealthCondition, key: string): number | undefined {
@@ -111,6 +112,8 @@ export function conditionDetails(condition: HealthCondition): readonly Condition
   }
   const oldest = finite(condition, 'oldestSeconds')
   if (oldest !== undefined) details.push({ kind: 'oldest', seconds: oldest })
+  const stalled = finite(condition, 'stalledSeconds')
+  if (stalled !== undefined) details.push({ kind: 'stalled', seconds: stalled })
   const age = finite(condition, 'xidAge')
   if (age !== undefined) details.push({ kind: 'xidAge', age })
   return details

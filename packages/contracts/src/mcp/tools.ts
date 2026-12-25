@@ -292,7 +292,13 @@ export const McpVerificationResultsSchema = z
 const McpOperationApprovalSchema = OperationApprovalSchema.omit({ decisions: true })
 
 /** Protection reasons the served list does not name; the answer still carries them (an open list). */
-const UNNAMED_REASONS = new Set(['subkey_check_missing', 'subkeys_weak', 'lock_ineffective'])
+const UNNAMED_REASONS = new Set([
+  'subkey_check_missing',
+  'subkeys_weak',
+  'lock_ineffective',
+  'wal_archive_stalled',
+  'wal_archive_unknown',
+])
 const PROTECTION_REASONS = (ProtectionReasonSchema.meta()?.['x-extensible-enum'] ??
   []) as readonly string[]
 
