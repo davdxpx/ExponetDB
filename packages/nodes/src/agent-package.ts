@@ -30,10 +30,14 @@ export interface AgentRelease {
   readonly download: AgentDownload
 }
 
-/** SHA-256 (hex) of the files a new server downloads: the archive of each architecture, the manifest, its signature. */
+/**
+ * SHA-256 (hex) of the files a new server downloads: the archive of each
+ * architecture, the manifest, its signature. An architecture the manifest does
+ * not list is `null`: only the line for a new server needs both.
+ */
 export interface AgentDownload {
-  readonly amd64: string
-  readonly arm64: string
+  readonly amd64: string | null
+  readonly arm64: string | null
   readonly manifest: string
   readonly signature: string
 }
@@ -90,11 +94,14 @@ function contentOf(manifest: JsonValue): Omit<AgentRelease, 'manifestDigest' | '
     throw damaged()
   }
   const sizes = new Map<string, number>()
-  for (const archive of Object.values(architectures as Record<string, JsonValue>)) {
-    const files = isJsonObject(archive) ? archive['files'] : undefined
-    if (!Array.isArray(files)) {
+  const archives = new Map<string, string>()
+  for (const [name, archive] of Object.entries(architectures as Record<string, JsonValue>)) {
+    const { files, sha256: digest } = isJsonObject(archive) ? archive : {}
+    // The host refuses a manifest that lists an archive without its digest, too.
+    if (!Array.isArray(files) || typeof digest !== 'string' || !HEX_DIGEST.test(digest)) {
       throw damaged()
     }
+    archives.set(name, digest)
     for (const file of files) {
       const { sha256, size } = isJsonObject(file) ? file : {}
       if (
@@ -109,18 +116,13 @@ function contentOf(manifest: JsonValue): Omit<AgentRelease, 'manifestDigest' | '
       sizes.set(sha256, size)
     }
   }
-  const archive = (architecture: string): string => {
-    const named = (architectures as Record<string, JsonValue>)[architecture]
-    const sha256 = isJsonObject(named ?? null) ? (named as Record<string, JsonValue>)['sha256'] : ''
-    if (typeof sha256 !== 'string' || !HEX_DIGEST.test(sha256)) {
-      throw damaged()
-    }
-    return sha256
+  if (archives.size === 0) {
+    throw damaged()
   }
   return {
     version,
     commit,
-    archives: { amd64: archive('amd64'), arm64: archive('arm64') },
+    archives: { amd64: archives.get('amd64') ?? null, arm64: archives.get('arm64') ?? null },
     protocolMajors: protocolMajors.filter((m): m is number => typeof m === 'number'),
     sizes,
   }

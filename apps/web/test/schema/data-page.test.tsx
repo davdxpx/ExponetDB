@@ -320,6 +320,66 @@ describe('the data page', () => {
     expect(screen.queryByRole('list', { name: 'Tables of this database' })).toBeNull()
   })
 
+  it('says why a table that another page names can be missing here', async () => {
+    const w = world()
+    mountBrowse(`${PAGE}?object=%5B%22table%22%2C%22cron%22%2C%22job%22%5D`, w)
+    expect(await screen.findByText(/^Tables of an extension/)).toBeInTheDocument()
+    cleanup()
+    const none = world()
+    none.refs = []
+    mountBrowse(`${PAGE}?q=job&schema=cron`, none)
+    expect(await screen.findByText(/^Tables of an extension/)).toBeInTheDocument()
+    expect(none.runs()).toHaveLength(0)
+  })
+
+  it('still leads to the structure of a linked table when its rows may not be read', async () => {
+    const w = world()
+    w.permissions = []
+    mountBrowse(`${PAGE}${ORDERS}`, w)
+    expect(await screen.findByText(/data\.read:nonprod/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'See its structure' })).toHaveAttribute(
+      'href',
+      expect.stringContaining('/schema/tables?object='),
+    )
+  })
+
+  it('leads to the structure as well when the data reads of the database are switched off', async () => {
+    const w = world()
+    w.grants = [
+      { permission: 'data.read', scopes: [{ kind: 'global' }] },
+      { permission: 'access.read', scopes: [{ kind: 'global' }] },
+    ]
+    w.policy = {
+      rules: [
+        {
+          id: 'data.read',
+          version: 1,
+          description: 'Who may read rows.',
+          appliesTo: ['query.run'],
+          severity: 'deny',
+          defaults: { mode: 'by_tier', sensitiveColumns: [] },
+          settings: [
+            {
+              scopeKind: 'installation',
+              scopeId: 'installation',
+              revision: 2,
+              params: { mode: 'disabled', sensitiveColumns: [] },
+              createdAt: new Date().toISOString(),
+              operationId: null,
+            },
+          ],
+        },
+      ],
+    }
+    mountBrowse(`${PAGE}${ORDERS}`, w)
+    expect(await screen.findByText('Data reads are off for this target')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'See its structure' })).toHaveAttribute(
+      'href',
+      expect.stringContaining('/schema/tables?object='),
+    )
+    expect(w.runs()).toHaveLength(0)
+  })
+
   it('has no accessibility violation with rows shown', async () => {
     const w = world()
     mountBrowse(PAGE, w)
@@ -360,6 +420,7 @@ describe('the states of the list of tables', () => {
     expect(
       await screen.findByText(/No object was read, and the snapshot is incomplete/),
     ).toBeInTheDocument()
+    expect(screen.getByText(/^Tables of an extension/)).toBeInTheDocument()
     expect(screen.queryByText(/found no object/)).toBeNull()
   })
 

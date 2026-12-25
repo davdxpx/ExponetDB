@@ -89,6 +89,7 @@ describe('the enrollment instructions', () => {
     for (const [setup, why] of [
       [{ state: 'no_release', command: null }, 'carries no signed release'],
       [{ state: 'too_old', command: null }, 'is too old'],
+      [{ state: 'incomplete', command: null }, 'for both amd64 and arm64'],
       [{ state: 'unreadable', command: null }, 'could not be read'],
       [undefined, 'did not say'],
     ] as const) {

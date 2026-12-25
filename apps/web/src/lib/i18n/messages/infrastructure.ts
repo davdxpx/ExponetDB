@@ -275,6 +275,8 @@ export const infrastructureMessages = {
   'infra.enroll.setup.copyFailed': 'Could not copy the line. Select it and copy it by hand.',
   'infra.enroll.setup.none':
     'This ExponetDB carries no signed agent release that sets a server up with one line. Use the package of a release (node runbook, section 2.1, "Without the line"), or install the agent by hand (section 2.2) and enroll it with these commands.',
+  'infra.enroll.setup.incomplete':
+    'There is no line to paste: the agent release of this ExponetDB does not name the packages for both amd64 and arm64. Use a release that has a package for this server (node runbook, section 2.1, "Without the line"), or install the agent by hand (section 2.2) and enroll it with these commands.',
   'infra.enroll.setup.unread':
     'Could not read whether there is one line for this. This page asks again by itself; do not reload it, or the token is gone. Without the line: node runbook, section 2.1.',
 
