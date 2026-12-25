@@ -292,6 +292,9 @@ reports it before it is gone, so a short change is not left halfway and nobody h
 | 86 | Stopped with the root helper before that was asked | `together with its root helper, right before it needs it: the change is complete` |
 | 87 | Stopped after the change, before its report | `after the change, before its report: the report still arrives` |
 | 88 | Stopped while ExponetDB cannot be reached | `while ExponetDB cannot be reached: it stops in time, and the report comes after the start` |
+| 89 | Stopped while the root helper does not run | `while its root helper does not run yet: the change is complete` |
+| 90 | Stopped together with a root helper that does not run | `together with a root helper that does not run yet: the change is complete` |
+| 91 | Stopped after the root helper died, its request still open | `after its root helper went away: nothing changes once the agent is gone` |
 
 ## 3. Running them
 
@@ -336,12 +339,15 @@ world around them (`test/support/host-world.ts` and `installed-agent.ts`, which 
 shipped units to the test) is always the one of this commit, because an old one does not know the units
 of a newer agent. A change to these files must not work around something a released server really lacks.
 
-A scenario may expect less of an older agent only where that agent has no way to say something, up to a
-named version, and then it checks that nothing is claimed, or that the refusal names the reason
+A scenario may expect less of an older agent only where that agent cannot do or say something, up to a
+named version or without a named commit, and then it checks that nothing is claimed, or that the refusal names the reason
 (`EXDB_NODE_AGENT_RELEASE` is set for it). Left out: `update` with agents up to 0.9.0, which cannot update
-themselves, `agent-stop` with agents up to 0.10.0, which cut a running change off when they are stopped,
+themselves, `agent-stop` with an agent that cuts a running change off when it is stopped,
 `agent-in-place` with the older agents, because it makes its own pair (§2), and
-`agent-capabilities.host.test.ts`. Every later release has to pass `update` and `agent-stop`.
+`agent-capabilities.host.test.ts`. What an older agent lacks is not guessed from
+its number: `tooling/dev/agent-abilities.txt` names the commit that brought an ability, and only a release
+without that commit is excused (`EXDB_NODE_AGENT_LACKS`). `helper-crash-points` then expects what such an
+agent does: the new access rules stay in the file, and the operation asks for a person.
 
 **PostgreSQL servers that start late.** The switchover lab (`agent/node/internal/replica`) runs with every
 server up 3 s later than usual, in PostgreSQL 16, 17 and 18. That shows time limits that are too short, and steps

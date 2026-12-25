@@ -12,6 +12,7 @@ import (
 	"github.com/davdxpx/ExponetDB/agent/node/internal/agent"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/canon"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/config"
+	"github.com/davdxpx/ExponetDB/agent/node/internal/helperclient"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/helperproto"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/verify"
 )
@@ -54,6 +55,15 @@ type recordingHelper struct {
 	begun []bool
 	run   *agent.Run
 	err   error
+	// away: the helper does not run and cannot be started.
+	away bool
+}
+
+func (r *recordingHelper) Ready(context.Context) error {
+	if r.away {
+		return helperclient.ErrUnavailable
+	}
+	return nil
 }
 
 func (r *recordingHelper) Call(_ context.Context, op string, _ canon.Object) (canon.Object, error) {
@@ -109,6 +119,16 @@ func TestBackupCapabilitiesForwardToTheHelper(t *testing.T) {
 		}
 		if len(h.ops) != 1 || h.ops[0] != want.op || h.begun[0] != want.effect {
 			t.Fatalf("%s: ops %v effect-before-call %v", key, h.ops, h.begun)
+		}
+		if !want.effect {
+			continue
+		}
+		// Without a running helper the change does not begin.
+		run = agent.NewRun(c.EffectStep(), time.Now, nil)
+		h.run, h.ops, h.away = run, nil, true
+		_, err := c.Run(context.Background(), &verify.Job{Capability: key}, run)
+		if h.away = false; !errors.Is(err, helperclient.ErrUnavailable) || len(h.ops) != 0 || run.EffectPassed() || len(run.Steps()) != 0 {
+			t.Fatalf("%s without a helper: %v, ops %v, steps %v", key, err, h.ops, run.Steps())
 		}
 	}
 	// An unmapped cluster is refused by the agent before the helper.
