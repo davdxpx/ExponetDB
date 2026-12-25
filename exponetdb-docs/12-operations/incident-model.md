@@ -41,6 +41,9 @@
 
 ## 4. Runbooks (V1 set)
 
+A whole server is gone, or all of them: begin with
+[`everything-is-lost.md`](./everything-is-lost.md); it leads through these runbooks.
+
 Each runbook has: trigger (condition or finding), checks, actions (with the
 ExponetDB path and the fallback path), verification, follow-up. Written and
 tested with the feature that introduces the condition.
