@@ -1,6 +1,6 @@
 import { createServer, type Socket } from 'node:net'
 import { afterEach, describe, expect, it } from 'vitest'
-import { ControlStore } from '../src/index.ts'
+import { ControlStore, checkRestoredStore, type RestoreCheckOptions } from '../src/index.ts'
 
 /**
  * A server that answers and never closes the connection, as a pooler, a proxy or a broken path can
@@ -21,7 +21,9 @@ afterEach(async () => {
   for (const stop of started.splice(0)) await stop()
 })
 
-async function answering(options: { readonly closes: boolean }) {
+const REFUSED = message('E', Buffer.from('SFATAL\0VFATAL\0C53300\0Mrefused\0\0'))
+
+async function answering(options: { readonly closes: boolean; readonly refuses?: boolean }) {
   const sockets: Socket[] = []
   let gone = false
   let goodbye = false
@@ -33,7 +35,9 @@ async function answering(options: { readonly closes: boolean }) {
       socket.destroy()
     })
     socket.once('data', () => {
-      socket.write(Buffer.concat([message('R', Buffer.alloc(4)), READY]))
+      socket.write(
+        options.refuses === true ? REFUSED : Buffer.concat([message('R', Buffer.alloc(4)), READY]),
+      )
       socket.on('data', (sent: Buffer) => {
         const type = sent.toString('latin1', 0, 1)
         if (type === 'Q') socket.write(Buffer.concat([message('C', Buffer.from('SET\0')), READY]))
@@ -52,6 +56,7 @@ async function answering(options: { readonly closes: boolean }) {
   const address = server.address()
   if (address === null || typeof address === 'string') throw new Error('the server did not bind')
   return {
+    port: address.port,
     store: new ControlStore({
       url: `postgres://exdb_migrate@127.0.0.1:${address.port}/app?sslmode=disable`,
       role: 'exdb_migrate',
@@ -90,6 +95,19 @@ describe('closing a connection of its own', () => {
       expect(await clientGone()).toBe(true)
     },
   )
+
+  it('ends a restore check within seconds when its server refuses and never closes', async () => {
+    const { port, clientGone } = await answering({ closes: false, refuses: true })
+    const began = performance.now()
+    await expect(
+      checkRestoredStore({
+        restoredUrl: `postgres://postgres@127.0.0.1:${port}/postgres?sslmode=disable`,
+        dump: { database: 'app' },
+      } as RestoreCheckOptions),
+    ).rejects.toMatchObject({ sqlstate: '53300' })
+    expect(performance.now() - began).toBeLessThan(5_000)
+    expect(await clientGone()).toBe(true)
+  })
 
   it('does not wait for the limit when the server closes', async () => {
     const { store, saidGoodbye } = await answering({ closes: true })
