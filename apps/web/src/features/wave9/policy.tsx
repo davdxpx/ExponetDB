@@ -10,13 +10,23 @@ import { FormDialog } from './form-dialog.tsx'
 import { formatSeconds, type Policy, type RepositorySummary } from './model.ts'
 import { ActionButton, Fact, Facts, Missing, type Refusals, SelectField } from './parts.tsx'
 
-/** The active backup policy of a cluster: objectives, drill cadence, retention and schedules (UTC). */
+const startsNothing = () => (
+  <p className="m-0 text-sm text-foreground-light" data-policy-note="">
+    {t('wave9.policy.startsNothing')}
+  </p>
+)
+
+/**
+ * The active backup policy of a cluster: objectives and drill cadence, which its protection is
+ * judged by, and retention and schedules (UTC), which nothing acts on.
+ */
 export function PolicyFacts({ policy }: { readonly policy: Policy | null }): ReactNode {
   if (policy === null) {
     return (
-      <p className="m-0 text-sm text-foreground-light" data-policy="none">
-        {t('wave9.policy.none')}
-      </p>
+      <div className="flex flex-col gap-3" data-policy="none">
+        <p className="m-0 text-sm text-foreground-light">{t('wave9.policy.none')}</p>
+        {startsNothing()}
+      </div>
     )
   }
   return (
@@ -54,27 +64,33 @@ export function PolicyFacts({ policy }: { readonly policy: Policy | null }): Rea
       {policy.schedules.length === 0 ? (
         <p className="m-0 text-sm text-foreground-light">{t('wave9.policy.noSchedules')}</p>
       ) : (
-        <ul
-          className="m-0 flex flex-col gap-1 pl-0 text-sm"
-          aria-label={t('wave9.policy.schedules')}
-        >
-          {policy.schedules.map((schedule, index) => (
-            <li
-              key={`${schedule.repositoryId}-${schedule.kind}-${String(index)}`}
-              className="list-none"
-            >
-              {t('wave9.policy.schedule', {
-                kind: schedule.kind,
-                cron: schedule.cron,
-                repository: schedule.repositoryId,
-              })}{' '}
-              {schedule.enabled ? null : (
-                <span className="text-foreground-light">{t('wave9.policy.disabled')}</span>
-              )}
-            </li>
-          ))}
-        </ul>
+        <div className="flex flex-col gap-1">
+          <p className="m-0 text-sm text-foreground-light" aria-hidden="true">
+            {t('wave9.policy.schedules')}
+          </p>
+          <ul
+            className="m-0 flex flex-col gap-1 pl-0 text-sm"
+            aria-label={t('wave9.policy.schedules')}
+          >
+            {policy.schedules.map((schedule, index) => (
+              <li
+                key={`${schedule.repositoryId}-${schedule.kind}-${String(index)}`}
+                className="list-none"
+              >
+                {t('wave9.policy.schedule', {
+                  kind: schedule.kind,
+                  cron: schedule.cron,
+                  repository: schedule.repositoryId,
+                })}{' '}
+                {schedule.enabled ? null : (
+                  <span className="text-foreground-light">{t('wave9.policy.disabled')}</span>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
+      {startsNothing()}
     </div>
   )
 }
@@ -210,6 +226,7 @@ export function PlanPolicy(props: {
           {field('rto', t('wave9.policy.rto.minutes'), rto, setRto)}
           {field('cadence', t('wave9.policy.cadence.days'), cadence, setCadence)}
         </div>
+        {startsNothing()}
         <div className="flex flex-wrap gap-4">
           {field('full', t('wave9.policy.full'), full, setFull)}
           {field('differential', t('wave9.policy.differential'), differential, setDifferential)}

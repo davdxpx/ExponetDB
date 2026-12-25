@@ -310,7 +310,7 @@ a guard changed by a function noticed, forged statements refused).
 | `pg_trgm` | REOSA search indexes | trusted extension |
 | `pg_stat_statements` | performance views | requires `shared_preload_libraries` → configuration change + **restart**; enabling it on `db-01` is a planned node operation. **[OBSERVED]** REOSA's migrations never create it, but the hosted provider has it enabled: REOSA's performance measurements read it on `reosa-production`, cumulative since 2026-07-02 (`REOSA/reosa-docs/09-operations/build-performance.md`). A move to `db-01` must enable it there to keep that visibility. |
 | `amcheck` | restore drills (index/heap checks) | installed in drill clusters only |
-| `dblink`, `postgres_fdw` | a security concern for read paths (a separate read-write session or a remote call) | presence checked; reader and verifier must not have `EXECUTE` |
+| `dblink`, `postgres_fdw` | a security concern for read paths (a separate read-write session or a remote call) | a data read may not call them (function allowlist); a verification run is refused while the verifier may execute one |
 
 ## 9. Testing support
 
@@ -318,3 +318,10 @@ a guard changed by a function noticed, forged statements refused).
 pgvector and pg_trgm, a template-database cache keyed by a hash of the fixture
 SQL, hostile-metadata fixtures, the synthetic plan-guard catalog generator, and
 toxiproxy-style fault injection for connection drops and latency.
+
+The test servers are shared, and roles and templates are set up one suite at a
+time. A test of `packages/postgres` therefore takes its turn in a hook
+(`prepareServer` in `packages/postgres/test/targets.ts`), and new tests elsewhere
+do the same: the time limit of a test covers its own work, not the wait for
+another suite's build. One statement of
+such a turn may take two minutes; one that hangs fails in the suite that runs it.
