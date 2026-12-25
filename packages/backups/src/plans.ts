@@ -423,7 +423,7 @@ export async function planPolicySet(
     analysis: {
       schedules: body.schedules.length,
       effect:
-        'A new policy revision: schedules, retention, objectives and drill cadence. The objectives and the drill cadence drive the protection state and its findings; ExponetDB starts no scheduled run in this wave (the host keeps its own timers), so the schedules are recorded intent.',
+        'A new policy revision. The objectives and the drill cadence drive the protection state and its findings; the size floor judges backups started through ExponetDB. The schedules, the retention and the archive timeout are notes: ExponetDB never starts or deletes a backup by itself (the host keeps its own timers).',
     },
   })
 }

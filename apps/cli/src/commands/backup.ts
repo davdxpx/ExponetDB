@@ -110,6 +110,9 @@ function filesChecked(b: BackupCatalog['backups'][number], now: number): string 
 }
 
 const KINDS = ['full', 'differential', 'incremental', 'logical']
+/** The body of a policy reads like a scheduler's, and nothing acts on those parts of it. */
+const POLICY_STARTS_NOTHING =
+  'ExponetDB never starts or deletes a backup by itself: timers on the database server must do that, and a person sets them up there. The schedules, the retention and the archive timeout of a policy are notes and change nothing.'
 const PROTECTION_STATES = ['protected', 'at_risk', 'unprotected', 'unproven', 'unknown']
 
 /** A size in bytes (binary units; `-` when unknown). */
@@ -644,7 +647,8 @@ export const backupCommands: readonly CommandSpec[] = [
   showCommand({
     path: ['backup', 'policy', 'show'],
     summary:
-      'The active backup policy of a cluster: schedules, retention, objectives, drill cadence.',
+      'The active backup policy of a cluster: objectives, drill cadence, and the noted backup times and retention.',
+    description: POLICY_STARTS_NOTHING,
     group: 'backup',
     args: [CLUSTER_ARG],
     action: 'backup.policy.get',
@@ -655,7 +659,8 @@ export const backupCommands: readonly CommandSpec[] = [
     params: (i) => ({ clusterId: arg(i, 'cluster') }),
     view: (v, now) => {
       const p = v.policy
-      if (p === null) return [{ kind: 'text', lines: ['No backup policy is set.'] }]
+      if (p === null)
+        return [{ kind: 'text', lines: ['No backup policy is set.', POLICY_STARTS_NOTHING] }]
       return [
         {
           kind: 'fields',
@@ -690,11 +695,12 @@ export const backupCommands: readonly CommandSpec[] = [
             { title: 'KIND' },
             { title: 'REPOSITORY' },
             { title: 'CRON (UTC)' },
-            { title: 'ENABLED' },
+            { title: 'NOTED AS ACTIVE' },
           ],
           rows: p.schedules.map((s) => [s.kind, s.repositoryId, s.cron, s.enabled ? 'yes' : 'no']),
-          empty: 'No schedules.',
+          empty: 'No backup times are noted.',
         },
+        { kind: 'text', lines: [POLICY_STARTS_NOTHING] },
       ]
     },
     next: (v) =>
@@ -930,8 +936,7 @@ export const backupCommands: readonly CommandSpec[] = [
     path: ['backup', 'policy', 'set'],
     summary:
       'Plan a new revision of a cluster’s backup policy (high: a person applies it with a fresh re-authentication).',
-    description:
-      'The file holds schedules (kind, repository, five-field UTC cron, enabled), retention, the archive timeout, the RPO and RTO objectives, the drill cadence and the size floor.',
+    description: `The file holds schedules (kind, repository, five-field UTC cron, enabled), retention, the archive timeout, the RPO and RTO objectives, the drill cadence and the size floor. ${POLICY_STARTS_NOTHING}`,
     group: 'backup',
     args: [CLUSTER_ARG],
     action: 'backup.policy.set.plan',

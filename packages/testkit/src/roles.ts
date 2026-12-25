@@ -1,6 +1,6 @@
 import { scramSha256Verifier } from '@exponetdb/kernel/hash'
 import { acquireAdvisory, releaseAdvisory } from './advisory.ts'
-import { type TestServer, testRolePassword, withSuperuser } from './servers.ts'
+import { boundStatements, type TestServer, testRolePassword, withSuperuser } from './servers.ts'
 
 /**
  * Creates ExponetDB's login roles on a test server with the product's own
@@ -38,6 +38,7 @@ export async function provisionRoles(s: TestServer, p: RoleProvisioning): Promis
     ]),
   )
   await withSuperuser(s, 'postgres', async (c) => {
+    await boundStatements(c)
     await acquireAdvisory(c, ROLE_LOCK)
     try {
       const logins = Object.values(p.roles)
