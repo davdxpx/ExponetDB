@@ -174,7 +174,7 @@ exit codes are in [`README.md`](./README.md).
 | [`backup overview`](#backup-overview) | remote | read | Backup protection of every cluster you may read: state, measured RPO, last physical backup checked and drills. |
 | [`backup list`](#backup-list) | remote | read | A cluster’s backups from the catalog mirror, with its protection, repositories and WAL coverage. |
 | [`backup repositories`](#backup-repositories) | remote | read | The backup repositories of a cluster: ownership, lock capability, engine advisory and reconciliation. |
-| [`backup policy show`](#backup-policy-show) | remote | read | The active backup policy of a cluster: schedules, retention, objectives, drill cadence. |
+| [`backup policy show`](#backup-policy-show) | remote | read | The active backup policy of a cluster: objectives, drill cadence, and the noted backup times and retention. |
 | [`backup runs`](#backup-runs) | remote | read | Engine runs of a cluster: backups, verifies, expiry, restores and discards. |
 | [`backup adopt`](#backup-adopt) | remote | plan | Plan adopting an existing backup repository for read-only observation (nothing changes on the host or in the bucket). |
 | [`backup ownership`](#backup-ownership) | remote | plan | Plan what ExponetDB may do with an adopted repository (adopted_runs: start runs with the host configuration). |
@@ -2581,7 +2581,7 @@ Runs: against the server; effect: read; action: `me.breakglass.availability`; sc
 
 Activate break-glass on 1 to 5 targets: override named rules for you, for a short time; every owner is told; confirmed in the browser.
 
-The reason is stored with the grant and read by every owner and the reviewer: no personal data or secrets. Without an enabled external notification channel the activation needs --acknowledge-degraded and is capped at the degraded limits the server states (see `break-glass availability`). A plan under the grant is `migration plan|rollback|resume --break-glass <grant>`. Sign in with `exponetdb login --preset admin --scope breakglass.activate` (the scope is never in a preset).
+The reason is stored with the grant and read by every owner and the reviewer: no personal data or secrets. Without an enabled external notification channel the activation needs --acknowledge-degraded and is capped at the degraded limits the server states (see `break-glass availability`). A grant with a critical rule waits 10 minutes while there is another owner (or was one in the last 24 hours), who can object (revoke it) or release it in the Web App. A plan under the grant is `migration plan|rollback|resume --break-glass <grant>`. Sign in with `exponetdb login --preset admin --scope breakglass.activate` (the scope is never in a preset).
 
 ```text
 exponetdb break-glass activate [flags]
@@ -2642,7 +2642,7 @@ Runs: against the server; effect: read; action: `breakglass.read`; scopes: `poli
 
 Revoke a grant now (yours, or any with --admin), or every active grant with --all (emergency stop).
 
-Revocation ends the grant: its plans that are not applied become invalid and its operations that have not started are canceled. It never needs a re-authentication.
+Revocation ends the grant: its plans that are not applied become invalid and its operations that have not started are canceled. Revoking a grant that still waits is how another owner objects to it. It never needs a re-authentication.
 
 ```text
 exponetdb break-glass revoke [grant] [flags]
@@ -3175,7 +3175,9 @@ Runs: against the server; effect: read; action: `backup.repository.list`; scopes
 
 ### backup policy show
 
-The active backup policy of a cluster: schedules, retention, objectives, drill cadence.
+The active backup policy of a cluster: objectives, drill cadence, and the noted backup times and retention.
+
+ExponetDB never starts or deletes a backup by itself: timers on the database server must do that, and a person sets them up there. The schedules, the retention and the archive timeout of a policy are notes and change nothing.
 
 ```text
 exponetdb backup policy show <cluster>
@@ -3331,7 +3333,7 @@ exponetdb backup record-check bkr_01J… --subject deletion_lock --outcome passe
 
 Plan a new revision of a cluster’s backup policy (high: a person applies it with a fresh re-authentication).
 
-The file holds schedules (kind, repository, five-field UTC cron, enabled), retention, the archive timeout, the RPO and RTO objectives, the drill cadence and the size floor.
+The file holds schedules (kind, repository, five-field UTC cron, enabled), retention, the archive timeout, the RPO and RTO objectives, the drill cadence and the size floor. ExponetDB never starts or deletes a backup by itself: timers on the database server must do that, and a person sets them up there. The schedules, the retention and the archive timeout of a policy are notes and change nothing.
 
 ```text
 exponetdb backup policy set <cluster> [flags]

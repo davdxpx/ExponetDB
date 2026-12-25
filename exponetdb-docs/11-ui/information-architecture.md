@@ -71,7 +71,7 @@ natively (Studio's shell is not on the ADR-0030 allowlist):
 |---|---|---|
 | **Overview** | `/` | the answer to "is everything all right?" in one sentence, with the five areas it rests on (§2.5 "Overview"); what stopped or is critical, only while there is such a thing; the databases, the one in need first; the latest changes; Control Plane health; while no target is connected, the four steps to the first one for a person with installation-wide `registry.manage`, for anyone else whom to ask |
 | **Projects** | `/projects`, `/p/<product>/<project>`, `/p/<product>/<project>/execution-roles` | the portfolio of projects and each project's home ([ADR-0035](../01-architecture/adr/0035-studio-information-architecture.md)); a project's execution roles ([ADR-0034](../01-architecture/adr/0034-execution-roles-for-adopted-schemas.md)); administration of projects stays at `/settings/projects` |
-| **Databases** | `/targets` | all targets, filterable by product, project, environment, tier, cluster, state; register target |
+| **Databases** | `/targets` | all targets, searchable, filterable by product, project, tier, state, health; register database |
 | **Changes** | `/changes` | plans (awaiting approval, approved, expired), operations (running, failed, needs attention), migration streams per project with environment promotion view (staging ahead of production) |
 | **Infrastructure** | `/infrastructure/servers`, `/clusters`, `/nodes`, `/certificates` | servers, PostgreSQL clusters with placements, node agents (version, capabilities, heartbeat, clock skew), certificates (agent, PostgreSQL server, gateway) with expiry |
 | **Backups** | `/backups` | per cluster: protection state, RPO measured vs objective, last verified backup, PITR window, drills and their evidence |
@@ -134,7 +134,9 @@ the page. Changes has the pages All changes (`/changes`), Plans
 (`/changes/plans`, `G` then `P`), Operations (`/changes/operations`, `G` then
 `O`) and Approvals (`/approvals`). The rail expands on hover (the default),
 stays open or stays collapsed, kept per browser; small screens get it as a
-sheet with the section pages listed under each section. An unknown path below
+sheet with the section pages listed under each section. The page stays as it is
+when a window or a turned phone crosses that width: nothing typed and nothing
+shown only once is lost. An unknown path below
 the shell renders "page not found" inside the shell.
 
 **[OBSERVED]** (Wave 8 Phase 14, `apps/web/src/features/{access,audit,settings}/`)
@@ -212,7 +214,10 @@ no external channel is enabled, and the typed path for production, then
 the re-authentication. An app-wide banner under the header shows the
 activator's active grants with Revoke, the unacknowledged notifications of
 owners and admins with Acknowledge, and the active grants of a target on
-its pages for owners and admins; never a reason.
+its pages for owners and admins; never a reason. A grant in its objection
+window (OD-75) reads "Waiting" with the time it becomes usable; another owner
+finds Release and Object on it, an admin Object, and the dialog says before
+the activation that a critical rule makes the grant wait.
 
 **[OBSERVED]** (Wave 8 Phases 9 to 13, `apps/web/src/routes/_app/**` and
 `apps/web/src/features/`) The remaining screens, one note each. Every list,
@@ -224,7 +229,7 @@ distinct states (§6); a failed read is never an empty list.
 | `/projects`, `/p/<product>/<project>` | `features/projects/` | Projects portfolio and a project's home (§2.5, ADR-0035, proposed) |
 | `/p/<product>/<project>/execution-roles[?show=all]` | `features/projects/execution-roles-page.tsx` | A project's execution roles (ADR-0034): the project map, each environment's bindings with "Change roles", the BYPASSRLS exceptions in force (`show=all` adds revoked ones) with "Declare an exception" and "Revoke"; each a plan that opens its review page |
 | `/` | `features/fleet/` | Overview: the answer to "is everything all right?" with the areas it rests on, what stopped or is critical, the databases, the latest changes and the Control Plane's own health (§2.5) |
-| `/targets` | `features/targets/` | Databases: search, filters and sort kept in the URL (validated), table and grid, cursor followed to a bound with a note when more exist; health per row is the one the list carries |
+| `/targets` | `features/targets/` | Databases: search and sort in view, the filters behind one button that counts those that are on (open when the address brings one; their choices are read only then), all kept in the URL (validated); table and grid, always cards on a phone; the lifecycle state is named only where it is not "active"; an empty registry shows the first steps instead of the toolbar; cursor followed to a bound with a note when more exist; health per row is the one the list carries |
 | `/targets/register` | `features/targets/register-page.tsx` | Register a target: product, project, environment, cluster and database; shows the cluster's declared tier; creates a registration plan (`POST /targets`) and opens it for review |
 | `/changes` | `features/changes/changes-page.tsx` | Entry page to plans, operations and promotion; reads nothing itself |
 | `/changes/plans`, `/changes/plans/$planId` | `features/plans/` | Plan list and the plan review page (§5). **[DECIDED]** (maturation walkthroughs UXT-2 F5/F10, UXT-3 F-4, UXT-4 F7) the review page renders the server's `confirmation`: "In words" (the change in one sentence with its facts, names as untrusted text; the stored JSON stays under "Technical details: the stored change"), "Before you start" (the applier's proof, approvals, cooling and the approver's own re-authentication, stated before anyone starts), and the production frame and the confirm dialog in terms of the real subject (a person, a server, a cluster or the installation is never called a target; the typed text is the subject's name, never a plan id; an unknown tier says so and stays treated as production). After an apply the page names the operation without a state that would go stale beside its badge |
@@ -242,6 +247,7 @@ distinct states (§6); a failed read is never an empty list.
 | `…/sql` | `features/sql/` | SQL workspace (§4) |
 | `…/drift`, `…/findings` | `features/drift/`, `features/findings/` | Drift: the last recorded check (`GET /targets/{id}/drift-checks`: who or the schedule, status, counts, fingerprints), stored findings, then the result of a check run from the page (expected and actual side by side); "Accept drift" only creates a plan. Findings: filters from the address, keyset "load more" |
 | `…/compare?to=<environment>` | `features/compare/` | Two environments of the project compared by schema (`POST /schema-diffs`), read-only, with named states for a fingerprint mismatch, a stale sample and environments that cannot be compared (§2.4) |
+| `…/access`, `…/access?role=`, `…/access?relation=` | `features/database-access/` | Who can read or change what in the database, by which way, and whether the row policies hold them ([database-access.md](../03-database-model/database-access.md)): the roles that stand out first, what is not known below them, then every role; one role with its ways around policies, tables, functions and default privileges; one table or view with every role that reaches it and the other ways to its rows. Read live once and again on request (no polling), nothing changes from here; `…/schema/roles` and the detail of a table or view link to it |
 | `/findings` | `features/global-findings/` | Findings across every target the person may see (`GET /findings`), keyset paging, validated filters; under Overview (§2.4) |
 | `…/performance`, `…/advisors`, `…/backups` | `features/wave9/` | **[OBSERVED]** (Wave 9 Part B) performance: one row of links leads to its pages (statements, tables and indexes at `…/performance?view=tables`, connections and locks, growth, limits per role, cost of observing); sampled statement statistics, a row per statement with its figures and its part of the time of the statements shown (window, order, limit; regressions with a time coincidence, never a cause; resets and gaps; "Show history" opens `…/performance/<queryId>?range&role`, one statement over time with the migrations, restarts and resets beside it, a missing value drawn as a gap with its reason, and "What could make it faster": proposals with evidence, price and way back that open as a draft of the SQL page, or the reason why there is none) and live table and index statistics; `…/performance/activity?range` (connections, lock waits and applications over time, with links to what is there now) and `…/performance/growth?range&schema&table` (size per day, tables that changed most, indexes by use, one table day by day) and `…/performance/roles` (the connection limit and stored time limits of each role next to what it used, proposals, and a form that reads the roles through the node and opens the plan; without a node agent the SQL for an administrator) and `…/performance/observing` (what observing costs the database: the verdict, statements and connections, every sampler's time), all reached from links on the Performance page, no navigation entries of their own; advisors: a run per chosen category, skipped rules listed as not a pass, open advisor findings; backups: protection (RPO with basis and uncertainty, RTO only from a passed drill, PITR window, WAL coverage), repositories (lock green only when proven), policy, paged backups, drills (offline ones labeled attestations), restores, runs and cluster findings, and the actions refresh and verify (inline), run, drill, recovery, discard and policy (plans), the runbook download checked against its sha256 and the offline drill record; a refused activation stays disabled with the server's reason. **[DECIDED, maturation WEB-1]** Each live repository row has "Allow runs" (adopted_observed only, with the acknowledgement that the host configuration stays), "Attest offline key" (not for an unencrypted one; a key-like statement is refused before the request) and "Retire" (two acknowledgements, optional reason), each a plan that opens its review page; retired records are hidden by default and listed with `?repositories=all`, without actions **[OBSERVED]** (UXT-2 F3) Above the actions, "Before a backup can run" lists each prerequisite as in place, missing or not known (a word before the line, no badge or box), read now: a node agent serving the cluster's server (link to the server for enrollment, or to the node), its capabilities `backup.run@1`, `run.status@1`, `backup.list@1`, a repository that allows runs (the same `runnableRepositories` rule as "Plan a backup run"; an observed-only one points to "Allow runs", REV-WEB1 R2-2), a repository to restore from (observed), and the server's `EXPONETDB_BACKUP_EXECUTION`, which the Web App cannot read and so never shows as in place; it ends with what the Web App cannot do yet (create a repository, install the agent or engine). A failed read is "not known", never "missing". |
 | `…/connections`, `…/locks` | `features/connections/` | Connections: the figures that need attention, who blocks whom as a tree, then a row per session grouped by role and application (state and for how long, whom it blocks or waits for, one line of the statement) and the endpoints with probe results; more than three idle sessions of one application stand behind one line that counts them, but one that blocks others, was opened or had the focus last keeps its row, and nothing is folded with a filter, with the longest-first order or when the lock graph could not be read whole. Locks: the graph as tree and table. A session row opens in place with the statement, timings and actions: cancel query (inline, bound to backend and query start) and terminate session (a plan with a condition) for exactly that session, whose dialog keeps the session and the query it was opened for while the page reads on; disabled for ExponetDB's own sessions (told by their role; one that only carries its name is said to be not confirmed, here and on Locks, and the server refuses it too) and without `connections.operate` (Wave 9 Part B); the raw statement view is human only and re-authenticated |
@@ -303,6 +309,7 @@ immutable, so URLs are stable; ids are used for API calls).
 | **Overview** | `` | whether the database is all right in one sentence, version, placement, health in incident order (path, answers, stuck; [`../10-observability/health.md`](../10-observability/health.md)), open findings, recent changes, migrations vs other environments, health history |
 | **Data** | `/data` | the rows of a table or materialized view, read-only: the list of tables, the first 100 rows of the chosen one, filters, sort, cancel (§2.4 "Data") |
 | **Schema** | `/schema/...` | schemas, tables, views, materialized views, functions, triggers, types, sequences, extensions, indexes, policies, privileges, visualizer; fingerprint and drift status |
+| **Database access** | `/access` | the roles of the database: who gets past the ordinary checks, what each role reaches and why, what is not known |
 | **Migrations** | `/migrations` | ledger (applied, verified, by whom, checksum), pending bundles, plans, evidence from the evidence environment, drift findings, legacy import status |
 | **SQL** | `/sql` | read-only query workspace and migration drafting (§4) |
 | **Performance** | `/performance` | statement statistics, regressions linked to migrations, table and index health, wraparound, I/O, checkpoints |
@@ -314,9 +321,9 @@ immutable, so URLs are stable; ids are used for API calls).
 | **Activity** | `/activity` | the timeline of the database (changes, problems, bad health; §3.2) and its audit events |
 
 **[DECIDED]** (owner, 2026-10-21) The target's rail groups its sections as
-Studio groups a project's: the work on the data (Overview, Data, Schema, SQL), the
-changes (Migrations, Compare, Drift), the running database (Connections,
-Locks, Performance, Activity, Findings, Advisors) and the target's settings
+Studio groups a project's: the work on the data (Overview, Data, Schema, SQL,
+Database access), the changes (Migrations, Compare, Drift), the running database
+(Connections, Locks, Performance, Activity, Findings, Advisors) and the target's settings
 (Backups, Configuration). The tabs above the target's pages are gone; the rail
 is the target's navigation. Restore lives
 inside Backups because a restore always starts from a backup and its
@@ -757,9 +764,9 @@ else on this page still holds.
   to Query mode. The account's session list shows when each session ends if
   unused (`idleExpiresAt`) beside when it ends at the latest.
 - **[DECIDED, UXT-1 round 2 F-16, F-14; UXT-2 F18]** Without
-  `registry.manage` the databases list offers no "Register target" and no
-  links to add servers, register clusters or enroll nodes (which are small
-  outline buttons for those who may). Without `nodes.read` the overview says
+  `registry.manage` the databases list offers no "Register database". It links
+  no servers, clusters or nodes for anybody: these are under Infrastructure in
+  the menu. Without `nodes.read` the overview says
   in one quiet line that the Control Plane's health is for people who may
   read the servers of the whole installation, and reads nothing; without `backups.read` the
   target overview's Backups fact says it is not shown to the person, never

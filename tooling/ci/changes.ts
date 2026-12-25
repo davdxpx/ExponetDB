@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
  * changes documentation only skips the heavy jobs (PostgreSQL, browser,
  * image, Go, host, MCP and backup labs); the TypeScript and unit test jobs always
  * run, because the unit tests read the documentation (gate records, metrics, limits).
- * A push to main always runs everything.
+ * A push to main runs everything but the fault drills.
  *
  * The update lab runs only when the node agent or the CI itself changed. The fault drills run
  * every night, and for a pull request that changes them or what they break.
@@ -49,7 +49,11 @@ export function needsUpdateLab(paths: readonly string[]): boolean {
   )
 }
 
-/** Files and directories (`…/`) whose change starts the fault drills (nightly-drills.yml). */
+/**
+ * Files and directories (`…/`) whose change starts the fault drills (nightly-drills.yml). Only what a
+ * drill runs: `internal/hostsetup` is not here, because no drill runs `setup` or `remove`. Its own checks are
+ * required ones (`update-lab`, `node-pg`).
+ */
 export const DRILL_PATHS: readonly string[] = [
   '.github/workflows/nightly-drills.yml',
   'apps/server/test/drills/',
@@ -85,7 +89,7 @@ if (process.argv[1] !== undefined && fileURLToPath(import.meta.url) === process.
   let agent = true
   // A push runs none: the drills run every night on main.
   let drills = false
-  let reason = 'push or no base: everything runs'
+  let reason = 'push or no base: everything but the drills runs'
   if (base !== undefined && base !== '' && head !== undefined && head !== '') {
     // -z: without it git quotes names with special characters, and no prefix matches.
     const paths = execFileSync(

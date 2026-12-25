@@ -147,6 +147,40 @@ describe('ci.yml', () => {
     expect(ok).toContain('if [ "$heavy" = false ]; then may_skip=true; fi')
   })
 
+  it('makes ci-ok red for every result but success and the skips that changes asked for', () => {
+    const ok = all.get('ci-ok') ?? ''
+    expect(ok).toContain('RESULTS: $' + '{{ toJSON(needs) }}\n')
+    const script = ok.slice(ok.indexOf('        run: |\n') + 15).replaceAll(/^ {10}/gm, '')
+    const ids = [...all.keys()].filter((j) => j !== 'ci-ok' && j !== 'drills')
+    const green = (outputs: Record<string, string>, results: Record<string, string> = {}) => {
+      const needs = ids.map((j) => [
+        j,
+        { result: results[j] ?? 'success', outputs: j === 'changes' ? outputs : {} },
+      ])
+      const run = spawnSync('bash', ['-e', '-c', script], {
+        env: { PATH: process.env['PATH'], RESULTS: JSON.stringify(Object.fromEntries(needs)) },
+        encoding: 'utf8',
+      })
+      // Every job was looked at: the script did not end early.
+      for (const id of ids) expect(run.stdout, run.stderr).toContain(`${id}: `)
+      return run.status === 0
+    }
+    const everything = { heavy: 'true', agent: 'true' }
+    const docs = { heavy: 'false', agent: 'false' }
+    const heavySkipped = Object.fromEntries([...HEAVY, 'update-lab'].map((j) => [j, 'skipped']))
+    expect(green(everything)).toBe(true)
+    expect(green(docs, heavySkipped)).toBe(true)
+    expect(green({ heavy: 'true', agent: 'false' }, { 'update-lab': 'skipped' })).toBe(true)
+    for (const id of ids) {
+      for (const result of ['failure', 'cancelled', 'skipped']) {
+        expect(green(everything, { [id]: result }), `${id} ${result}`).toBe(false)
+      }
+      expect(green(docs, { ...heavySkipped, [id]: 'failure' }), id).toBe(false)
+    }
+    // Without an answer from `changes`, nothing may be skipped.
+    for (const id of Object.keys(heavySkipped)) expect(green({}, { [id]: 'skipped' })).toBe(false)
+  })
+
   it('still runs every check that ci-ok stands for', () => {
     expect(Object.keys(CHECKS).sort()).toEqual(
       [...all.keys()].filter((j) => !['changes', 'ci-ok', 'drills'].includes(j)).sort(),
@@ -357,12 +391,56 @@ describe('ci.yml', () => {
         text.match(/^ {6}fail-fast: false$/gm)?.length,
       )
     }
-    // The steps that run only sometimes: a part's own setup, and what is kept of a run.
-    expect([...new Set(code(ci).match(/^ {8}if: .*$/gm))].map((l) => l.trim()).sort()).toEqual([
-      'if: always()',
-      'if: failure()',
-      'if: matrix.chromium',
-      'if: matrix.cli',
+    // The steps that run only sometimes, by name: a part's own steps, and what is kept of a run.
+    const conditions = [...all].flatMap(([id, job]) =>
+      code(job)
+        .split(/^ {6}- /m)
+        .slice(1)
+        .flatMap((step) => {
+          const condition = /^(?: {8})?if: (.*)$/m.exec(step)?.[1]
+          const name = /^(?: {8})?name: (.*)$/m.exec(step)?.[1]
+          return condition === undefined ? [] : [`${id}: ${name}: ${condition}`]
+        }),
+    )
+    expect(conditions.sort()).toEqual([
+      'browser: Visual regression screenshots of a failed run: failure()',
+      'node-host-scenarios: Run record: always()',
+      'node-pg: Disposable clusters: matrix.clusters',
+      'node-pg: The wire client and the capabilities (race detector): matrix.clusters',
+      'postgres: CLI process suite against the installed artifact: matrix.cli',
+      'postgres: Packed CLI installed outside the repository: matrix.cli',
+      'unit: Install Chromium for the pinned Playwright: matrix.chromium',
+    ])
+    expect(code(ci)).not.toMatch(/\|\| (?:true|:|exit 0)\s*$|^ +(?:- )?run: (?:true|:)$/m)
+  })
+
+  it('runs all of the switchover lab in two parts, and every cluster check in one of them', () => {
+    const job = code(all.get('node-pg') ?? '')
+    const labs = [...job.matchAll(/^ {12}lab: (.*)$/gm)].map((m) => m[1] ?? '')
+    const named = labs[0]?.replace('-run ', '') ?? ''
+    // What the first part names is what the second leaves out, so a new test runs in one of them.
+    expect(named).toMatch(/^TestPglab[A-Z][A-Za-z]*$/)
+    expect(labs).toEqual([`-run ${named}`, `-run TestPglab -skip ${named}`])
+    // Go skips nothing for a name no test has: then the first part would be green and empty.
+    const dir = `${ROOT}agent/node/internal/replica`
+    const tests = readdirSync(dir)
+      .filter((f) => f.endsWith('_test.go'))
+      .map((f) => readFileSync(`${dir}/${f}`, 'utf8'))
+      .filter((text) => /^\/\/go:build .*pglab/m.test(text))
+      .flatMap((text) => [...text.matchAll(/^func (Test\w+)\(/gm)])
+      .map((m) => m[1] ?? '')
+    expect(tests.filter((t) => t.startsWith(named)).length).toBeGreaterThan(0)
+    expect(tests.filter((t) => !t.startsWith('TestPglab'))).toEqual([])
+    expect(job.match(/^ {10}- part: /gm)).toHaveLength(2)
+    expect(job).toContain('LAB: $' + '{{ matrix.lab }}')
+    expect(job).toContain('-parallel 8 "$' + '{lab[@]}" ./internal/replica\n')
+    // The clusters, and the packages that need them, in one part. A package that restarts them
+    // shares no call with another that uses them.
+    expect(job.match(/^ {12}clusters: true$/gm)).toHaveLength(1)
+    expect(job.match(/^ {8}if: matrix\.clusters$/gm)).toHaveLength(2)
+    expect([...job.matchAll(/-tags pgit (.*)$/gm)].map((m) => m[1])).toEqual([
+      './internal/pgwire ./internal/capabilities',
+      './internal/hostsetup',
     ])
   })
 

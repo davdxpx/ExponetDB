@@ -571,7 +571,10 @@ A person runs it as root; no job, socket or unit reaches it, so ExponetDB still
 never installs its own agent remotely. It writes down each thing it adds
 right before it adds it (`/var/lib/exponetdb-node-setup/record.json`, root
 only, read strictly). Neither the agent nor an update reads or writes this
-record, so it is no format of ADR-0042 §6. The root helper gets the job keys
+record, so it is no format of ADR-0042 §6. The person starts it with a line that
+ExponetDB shows with the enrollment token (`packages/nodes/src/agent-setup.ts`):
+it downloads the signed release this Control Plane carries and runs nothing of it
+before the digests fit; the token never stands in it. The root helper gets the job keys
 only when they are the ones the person's token named, as with `trust
 --expect-key`.
 

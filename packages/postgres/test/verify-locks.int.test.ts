@@ -23,7 +23,7 @@ import {
   SUPPORTED_MAJORS,
   type VerifyCheckSpec,
 } from '../src/parser/index.ts'
-import { open, prepareDatabase } from './targets.ts'
+import { open, prepareDatabase, prepareServer } from './targets.ts'
 
 /**
  * Target locks, the migrator's disconnect detection and the verify.sql
@@ -47,6 +47,7 @@ function checksOf(major: 16 | 17 | 18, text: string): VerifyCheckSpec[] {
 describe.each(matrix().map((s) => [s.major, s] as const))(
   'locks and verification on PostgreSQL %i',
   (_m, server) => {
+    prepareServer(server)
     it('excludes schema from schema and maintenance from both, in either order, and frees on release', async () => {
       const db = await prepareDatabase(server, `vl_lock_${server.major}`)
       const other = await prepareDatabase(server, `vl_lock2_${server.major}`)

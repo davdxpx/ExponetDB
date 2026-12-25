@@ -15,7 +15,8 @@
 # requires. It always runs and is green only when every job succeeded, or
 # when a heavy job was skipped because `changes` found a documentation-only
 # pull request, or the update lab because nothing of the node agent changed. A failed, cancelled or unexpectedly skipped job makes it red.
-# A push to main always runs every job.
+# It does not wait for the fault drills (`drills`). A push to main always runs every other job.
+# The drills run on main at night.
 #
 # Order: GitHub starts waiting jobs roughly in the order of this file, so the longest come first.
 # A long job that starts last is what a pull request waits for (pull-requests.md §5).
@@ -198,55 +199,6 @@ jobs:
         if: always()
         # The directory is root's (mode 0700), so root's shell expands the names.
         run: sudo sh -c 'cat "$1"/*.json' _ "$RUNNER_TEMP/lab-runs" || echo "no run record written"
-
-  node-pg:
-    needs: changes
-    if: needs.changes.outputs.heavy == 'true'
-    # The node agent's capabilities against PostgreSQL 16, 17 and 18 in the
-    # Debian packaging layout (Wave 5 Phase 5), on a runner with systemd as
-    # PID 1: restarts go through systemctl and the postgresql@ units. The
-    # clusters are disposable (tooling/dev/node-clusters.sh); nothing here is
-    # a real host or real data.
-    name: Node agent on PostgreSQL 16, 17, 18 (systemd)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 40
-    defaults:
-      run:
-        working-directory: agent/node
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-        timeout-minutes: 5
-        with:
-          persist-credentials: false
-
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
-        timeout-minutes: 5
-        with:
-          go-version-file: agent/node/go.mod
-          cache: false
-
-      - name: PostgreSQL 16, 17 and 18 from PGDG
-        working-directory: .
-        run: sudo bash tooling/ci/download.sh "90 300" bash tooling/ci/install-postgresql.sh postgresql-16 postgresql-17 postgresql-18
-
-      # The capability tests run as root.
-      - name: Disposable clusters
-        working-directory: .
-        run: |
-          sudo useradd --system --no-create-home --shell /usr/sbin/nologin exdbagent
-          sudo EXDB_NODE_AGENT_USER="root exdbagent" tooling/dev/node-clusters.sh "$RUNNER_TEMP/exdb-node" | tee "$RUNNER_TEMP/clusters.env"
-
-      - name: The wire client and the capabilities (race detector)
-        run: |
-          eval "$(cat "$RUNNER_TEMP/clusters.env")"
-          test -d /run/systemd/system
-          sudo -E env "PATH=$PATH" "EXDB_NODE_CLUSTERS=$EXDB_NODE_CLUSTERS" \
-            go test -race -count=1 -tags pgit ./internal/pgwire ./internal/capabilities
-
-      # A short run; a failure names its seed. By hand with more rounds:
-      # verify-host.ts. The tests mostly wait, so more run at once than cores.
-      - name: Switchovers between two servers under faults (pglab)
-        run: sudo -E env "PATH=$PATH" EXDB_REPLICA_ROUNDS=12 go test -tags pglab -count=1 -parallel 8 -run TestPglab ./internal/replica
 
   unit:
     # `bun run test` in three parts, each on its own runner: together they are every package's unit
@@ -454,6 +406,76 @@ jobs:
           npm install --global --offline --no-audit --no-fund --prefix "$prefix" apps/cli/dist/artifacts/exponetdb-cli-*.tgz
           cd apps/server
           EXDB_CLI_BIN="$prefix/bin/exponetdb" bunx vitest run --config vitest.integration.config.ts test/http-migrations.int.test.ts
+
+  node-pg:
+    needs: changes
+    if: needs.changes.outputs.heavy == 'true'
+    # The node agent's capabilities against PostgreSQL 16, 17 and 18 in the
+    # Debian packaging layout (Wave 5 Phase 5), on a runner with systemd as
+    # PID 1: restarts go through systemctl and the postgresql@ units. The
+    # clusters are disposable (tooling/dev/node-clusters.sh); nothing here is
+    # a real host or real data.
+    # Two parts, each on its own runner: together they are every check of the clusters and every
+    # test of the switchover lab (`tooling/test/workflows.test.ts` checks it). In one job they would
+    # come near 13 minutes, and the lab near the ten minutes `go test` gives a package.
+    name: Node agent on PostgreSQL 16, 17, 18 (${{ matrix.part }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: systemd, new major versions
+            clusters: true
+            lab: -run TestPglabMajor
+          - part: switchovers
+            lab: -run TestPglab -skip TestPglabMajor
+    defaults:
+      run:
+        working-directory: agent/node
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        timeout-minutes: 5
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        timeout-minutes: 5
+        with:
+          go-version-file: agent/node/go.mod
+          cache: false
+
+      - name: PostgreSQL 16, 17 and 18 from PGDG
+        working-directory: .
+        run: sudo bash tooling/ci/download.sh "90 300" bash tooling/ci/install-postgresql.sh postgresql-16 postgresql-17 postgresql-18
+
+      # The capability tests run as root.
+      - name: Disposable clusters
+        if: matrix.clusters
+        working-directory: .
+        run: |
+          sudo useradd --system --no-create-home --shell /usr/sbin/nologin exdbagent
+          sudo EXDB_NODE_AGENT_USER="root exdbagent" tooling/dev/node-clusters.sh "$RUNNER_TEMP/exdb-node" | tee "$RUNNER_TEMP/clusters.env"
+
+      - name: The wire client and the capabilities (race detector)
+        if: matrix.clusters
+        run: |
+          eval "$(cat "$RUNNER_TEMP/clusters.env")"
+          test -d /run/systemd/system
+          sudo -E env "PATH=$PATH" "EXDB_NODE_CLUSTERS=$EXDB_NODE_CLUSTERS" \
+            go test -race -count=1 -tags pgit ./internal/pgwire ./internal/capabilities
+          # By itself: the capabilities restart the same clusters.
+          sudo -E env "PATH=$PATH" "EXDB_NODE_CLUSTERS=$EXDB_NODE_CLUSTERS" \
+            go test -race -count=1 -tags pgit ./internal/hostsetup
+
+      # A short run; a failure names its seed. By hand with more rounds:
+      # verify-host.ts. The tests mostly wait, so more run at once than cores.
+      - name: Switchovers between two servers under faults (pglab)
+        env:
+          LAB: ${{ matrix.lab }}
+        run: |
+          read -ra lab <<<"$LAB"
+          sudo -E env "PATH=$PATH" EXDB_REPLICA_ROUNDS=12 go test -tags pglab -count=1 -parallel 8 "${lab[@]}" ./internal/replica
 
   browser:
     needs: changes
@@ -999,7 +1021,7 @@ jobs:
 
   drills:
     # The fault drills of nightly-drills.yml, when a pull request changes them or what they break.
-    # They start once every required job has ended, red or green: they take up to an hour, and
+    # They start once every required job has ended, red or green: they take over an hour, and
     # until then they would hold runners that the required checks wait for. Not part of ci-ok, as
     # before; they need the same jobs, so they are visible as waiting before ci-ok is green.
     name: Fault drills

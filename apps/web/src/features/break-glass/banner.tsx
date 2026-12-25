@@ -13,12 +13,20 @@ import { useRenderAt } from './clock.ts'
 import {
   BANNER_REFRESH_MS,
   breakGlassKeys,
+  type GrantRecord,
   type InProductNotification,
   myGrantsQuery,
   notificationsQuery,
   targetGrantsQuery,
 } from './keys.ts'
-import { activatePath, bannerOrder, grantPath, notificationText, usesOf } from './model.ts'
+import {
+  activatePath,
+  bannerOrder,
+  grantPath,
+  notificationText,
+  usesOf,
+  waitsUntil,
+} from './model.ts'
 import { RevokeGrantButton } from './revoke.tsx'
 
 /**
@@ -26,7 +34,7 @@ import { RevokeGrantButton } from './revoke.tsx'
  * "never silent"). Above every signed-in page, in this order:
  *
  * 1. For the activator: each of their active grants, "active on X until T,
- *    n of m uses", with Revoke (no re-authentication: reducing privilege is
+ *    n of m uses" (or "waits until T" in its objection window), with Revoke (no re-authentication: reducing privilege is
  *    never blocked).
  * 2. For every person with unacknowledged in-product notifications (every
  *    owner and admin after an activation; escalations, revocations,
@@ -103,11 +111,7 @@ function OwnGrants(): ReactNode {
       {active.map((grant) => (
         <div key={grant.grantId} className={STRIP_WARNING} data-banner-grant={grant.grantId}>
           <p className="m-0 min-w-0 flex-1" role="status" aria-live="polite">
-            {t('breakGlass.banner.mine', {
-              target: grant.target.path,
-              until: formatUtc(grant.expiresAt) ?? grant.expiresAt,
-              uses: usesOf(grant),
-            })}
+            <OwnGrantText grant={grant} />
           </p>
           <RevokeGrantButton
             grantId={grant.grantId}
@@ -120,6 +124,18 @@ function OwnGrants(): ReactNode {
       ))}
     </section>
   )
+}
+
+function OwnGrantText({ grant }: { readonly grant: GrantRecord }): ReactNode {
+  const opensAt = waitsUntil(grant)
+  const until = formatUtc(grant.expiresAt) ?? grant.expiresAt
+  return opensAt === undefined
+    ? t('breakGlass.banner.mine', { target: grant.target.path, until, uses: usesOf(grant) })
+    : t('breakGlass.banner.mineWaiting', {
+        target: grant.target.path,
+        opens: formatUtc(opensAt) ?? opensAt,
+        until,
+      })
 }
 
 /** An activation notice about the viewer's own activation. */
@@ -167,7 +183,7 @@ function Notifications({ manager }: { readonly manager: boolean }): ReactNode {
       data-kind={first.kind}
     >
       {/* A polite live region: a new activation or escalation is announced when it arrives. */}
-      <p className="m-0 min-w-0 flex-1" role="status" aria-live="polite">
+      <p className="m-0 min-w-0 flex-1 basis-full sm:basis-0" role="status" aria-live="polite">
         {notificationText(first, me.identity.id, (iso) => formatUtc(iso) ?? iso)}
         {more > 0 ? (
           <>
@@ -213,7 +229,10 @@ function TargetGrants({
   const Link = useLinkComponent()
   const read = useQuery({ ...targetGrantsQuery(client, path), enabled: manager })
   if (manager && read.isError) return <Failed error={read.error} />
-  const active = (read.data?.items ?? []).filter((grant) => grant.state === 'active')
+  // A grant in its objection window overrides nothing yet.
+  const active = (read.data?.items ?? []).filter(
+    (grant) => grant.state === 'active' && waitsUntil(grant) === undefined,
+  )
   if (active.length === 0) {
     // The way into an activation from a target: on its overview, for a person who may activate.
     return canActivate && overview ? (
