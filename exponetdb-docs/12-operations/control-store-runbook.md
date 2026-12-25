@@ -88,6 +88,8 @@ ExponetDB (C-35: backups must be restorable without ExponetDB):
   separately from the dump. The complete export contains sensitive SCRAM
   role verifiers, not plaintext passwords, and no keyring material; it is
   useless for decrypting stored secrets without the keyring;
+- the dump, the passwords and the keyring are not enough for a new server:
+  the whole list is in [`everything-is-lost.md` §2](./everything-is-lost.md#2-what-has-to-lie-outside);
 - prove every new kind of dump, and one dump at least once per quarter, with
   §3a, on another machine than the one the Control Store runs on.
 
@@ -148,6 +150,9 @@ line with its reason.
   wrong keyrings are refused with their reason.
 
 ## 4. RB-10 Control Store down
+
+When the whole server is gone, or the database server too, begin with
+[`everything-is-lost.md`](./everything-is-lost.md).
 
 Trigger: Control Plane `down` (every role not ready with
 `control_store` or `role_credential` failing), or data loss in

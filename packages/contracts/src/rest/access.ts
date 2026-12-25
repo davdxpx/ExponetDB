@@ -407,7 +407,8 @@ export const ApprovalRulesViewSchema = z
         description: z.string().max(512),
         appliesTo: z.array(z.string().max(64)),
         approvals: z.int().min(0).meta({
-          description: 'Approvals the rule requires at the installation (0: the rule asks none).',
+          description:
+            'Approvals the rule requires at the installation. 0 when it names no approval: it asks for something else, or its parameters cannot be used. A rule that does not pass and names no requirement denies, unless break-glass overrides it.',
         }),
         source: z.enum(['default', 'setting']),
         targetOverrides: z.int().min(0).meta({
