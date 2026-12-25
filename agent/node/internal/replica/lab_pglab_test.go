@@ -1312,6 +1312,19 @@ func labContext(t *testing.T) context.Context {
 	return ctx
 }
 
+// labRound gives one round of a test that goes through many the time a whole
+// test has. One limit for all rounds together says how fast the machine is, not
+// whether a step hangs; this one still ends a step that does. A test that fails
+// says how long each round took.
+func labRound(t *testing.T, what string, round func(ctx context.Context)) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), forLateServers(time.Minute))
+	defer cancel()
+	began := time.Now()
+	defer func() { t.Logf("%s: %s", what, time.Since(began).Round(time.Millisecond)) }()
+	round(ctx)
+}
+
 // Configuration that would undo the fence later is refused before anything
 // happens: the primary goes on, unfenced.
 func TestPglabRefusesConfiguration(t *testing.T) {

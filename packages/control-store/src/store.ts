@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { InvariantError } from '@exponetdb/kernel'
 import { LABELS, type MetricsRegistry, type SpanAttributes } from '@exponetdb/observability'
 import pg from 'pg'
+import { closeClient } from './close-client.ts'
 import { ControlStoreError, toControlStoreError } from './errors.ts'
 import type { ControlStoreRole } from './roles.ts'
 import { Row, rowsOf } from './rows.ts'
@@ -556,7 +557,7 @@ export class ControlStore implements Queryable {
           runTransaction(client, executor, queryClass, body, options),
       })
     } finally {
-      await client.end().catch(() => undefined)
+      await closeClient(client)
     }
   }
 
