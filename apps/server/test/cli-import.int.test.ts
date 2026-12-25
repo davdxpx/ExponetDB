@@ -1,6 +1,5 @@
 import { spawn } from 'node:child_process'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { type AddressInfo, createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -19,6 +18,7 @@ import {
 } from '@exponetdb/testkit'
 import { type ServerType, serve } from '@hono/node-server'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { freePort } from './support/free-port.ts'
 import { type McpWorld, mcpWorld, OWNER_ROLE } from './support/mcp-int-world.ts'
 
 /**
@@ -162,15 +162,6 @@ async function registerTarget(slug: string, database: string): Promise<string> {
   }
   await w.drive()
   return `${w.ids.slug}/platform/${slug}`
-}
-
-/** A free local port (the CLI checks that the server's OAuth issuer is the origin it calls). */
-async function freePort(): Promise<number> {
-  const probe = createServer()
-  await new Promise<void>((r) => probe.listen(0, '127.0.0.1', () => r()))
-  const port = (probe.address() as AddressInfo).port
-  await new Promise<void>((r) => probe.close(() => r()))
-  return port
 }
 
 beforeAll(async () => {
