@@ -3,6 +3,40 @@
 Written by the release train (exponetdb-docs/12-operations/versioning.md); newest first.
 Every entry is the title of a merged pull request.
 
+## 0.10.66.0 (2026-12-25)
+
+### Features
+
+- **web:** show who may do what in a database ([#260](https://github.com/davdxpx/ExponetDB/pull/260))
+- **breakglass:** a critical grant waits ten minutes while another owner can object ([#310](https://github.com/davdxpx/ExponetDB/pull/310))
+- **diagnostics:** propose row security where the neighbours have it ([#262](https://github.com/davdxpx/ExponetDB/pull/262))
+- **web:** show the databases list with less in the way ([#302](https://github.com/davdxpx/ExponetDB/pull/302))
+- **access:** show who may do what in a target's database ([#288](https://github.com/davdxpx/ExponetDB/pull/288))
+- **web:** lead from every table to its rows ([#294](https://github.com/davdxpx/ExponetDB/pull/294))
+- **node:** show the one line that sets a new server up ([#287](https://github.com/davdxpx/ExponetDB/pull/287))
+- **web:** show the settings of a database on a phone ([#282](https://github.com/davdxpx/ExponetDB/pull/282))
+- **web:** say per environment how far a project's migrations are ([#279](https://github.com/davdxpx/ExponetDB/pull/279))
+- **web:** show which statement takes the time on the Performance page ([#278](https://github.com/davdxpx/ExponetDB/pull/278))
+- **web:** show connections as rows and act on a session in its row ([#276](https://github.com/davdxpx/ExponetDB/pull/276))
+- **diagnostics:** name a database's own connection limit in its health ([#275](https://github.com/davdxpx/ExponetDB/pull/275))
+
+### Fixes
+
+- **node:** the root helper changes nothing once its agent is gone ([#285](https://github.com/davdxpx/ExponetDB/pull/285))
+- **web:** keep the page when the window crosses the phone width ([#303](https://github.com/davdxpx/ExponetDB/pull/303))
+- **backups:** say that a backup policy starts and deletes nothing ([#301](https://github.com/davdxpx/ExponetDB/pull/301))
+- **operations:** writes of access, registry and backup records check the worker's lease ([#299](https://github.com/davdxpx/ExponetDB/pull/299))
+- **control-store:** a verification never waits without end for its connection to close ([#298](https://github.com/davdxpx/ExponetDB/pull/298))
+- **postgres:** never wait without end for a server to close a refused connection ([#297](https://github.com/davdxpx/ExponetDB/pull/297))
+- **auth:** bind an invitation link to the roles of the invited person ([#286](https://github.com/davdxpx/ExponetDB/pull/286))
+- **nodes:** access rules count as verified once their loading is proven ([#283](https://github.com/davdxpx/ExponetDB/pull/283))
+- **api:** show discarded and baseline-checked migrations as what they are ([#280](https://github.com/davdxpx/ExponetDB/pull/280))
+- **web:** tell ExponetDB's own sessions by their role on Connections ([#277](https://github.com/davdxpx/ExponetDB/pull/277))
+
+### Performance
+
+- **web:** load the words of the infrastructure pages with those pages only ([#281](https://github.com/davdxpx/ExponetDB/pull/281))
+
 ## 0.10.54.0 (2026-12-24)
 
 ### Features

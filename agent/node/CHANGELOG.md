@@ -3,6 +3,19 @@
 Written by the release train (exponetdb-docs/12-operations/versioning.md); newest first.
 Every entry is the title of a merged pull request.
 
+## 0.11.0 (2026-12-25)
+
+### Features
+
+- **node:** show the one line that sets a new server up ([#287](https://github.com/davdxpx/ExponetDB/pull/287))
+
+### Fixes
+
+- **node:** give the setup's database sessions the agent's own settings ([#309](https://github.com/davdxpx/ExponetDB/pull/309))
+- **node:** the root helper changes nothing once its agent is gone ([#285](https://github.com/davdxpx/ExponetDB/pull/285))
+- **node:** a stop of the agent lets a begun change end ([#284](https://github.com/davdxpx/ExponetDB/pull/284))
+- **node:** a late order for a removed copy leaves nothing behind ([#274](https://github.com/davdxpx/ExponetDB/pull/274))
+
 ## 0.10.0 (2026-12-24)
 
 ### Features
