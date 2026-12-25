@@ -9,27 +9,10 @@ on:
   schedule:
     - cron: '23 1 * * *'
   workflow_dispatch:
-  # A changed drill proves itself before it is merged.
-  pull_request:
-    paths:
-      - .github/workflows/nightly-drills.yml
-      - apps/server/test/drills/**
-      - apps/server/test/host/**
-      - apps/server/test/support/**
-      - apps/server/vitest.drill.config.ts
-      - packages/testkit/src/proxy.ts
-      - agent/node/internal/helper/storage_drill_test.go
-      - agent/node/internal/helper/ledger_test.go
-      - agent/node/cmd/exponetdb-node/**
-      - agent/node/internal/agent/**
-      - agent/node/internal/journal/**
-      - agent/node/internal/testdisk/**
-      - agent/node/internal/replica/**
-      - agent/node/packaging/systemd/**
-      - tooling/dev/agent-abilities.txt
-      - tooling/dev/mixed-versions.sh
-      - tooling/dev/node-clusters.sh
-      - tooling/dev/slow-postgres.sh
+  # A changed drill proves itself at its pull request: ci.yml calls this file when one of
+  # `DRILL_PATHS` (tooling/ci/changes.ts) changes, after the required jobs. `ci-ok` does not wait
+  # for it, so read the result before the merge.
+  workflow_call:
 
 permissions:
   contents: read
@@ -50,6 +33,8 @@ jobs:
     timeout-minutes: 30
     strategy:
       fail-fast: false
+      # Runners are few; the mixed versions take longer than all of these in pairs.
+      max-parallel: 2
       matrix:
         drill:
           - connection
@@ -148,6 +133,8 @@ jobs:
     timeout-minutes: 40
     strategy:
       fail-fast: false
+      # Runners are few; the mixed versions take longer than all of these in pairs.
+      max-parallel: 2
       matrix:
         scenario:
           - agent-in-place

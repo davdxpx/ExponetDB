@@ -1,7 +1,6 @@
 import type { BindingScope, BuiltInRoleId, DisableIdentityRequest } from '@exponetdb/contracts'
 import type { Tx } from '@exponetdb/control-store'
-import { newId, type OAuthClientId } from '@exponetdb/kernel'
-import type { ExecutionContext, PlanRecord } from '@exponetdb/operations'
+import type { OAuthClientId } from '@exponetdb/kernel'
 import { exportJWK, generateKeyPair, SignJWT } from 'jose'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import {
@@ -25,6 +24,7 @@ import {
   bindRole,
   idn,
   invitePerson,
+  leased,
   signIn,
   work,
 } from './support/access.ts'
@@ -1292,23 +1292,6 @@ describe('erasing a person', () => {
       planIdentityChange(tx, a.context, session, 'access.identity.erase', id),
     )
 
-  /** The accepted operation of a plan and a lease on it, for a kind that is run without the driver. */
-  async function leased(planned: PlanRecord): Promise<ExecutionContext> {
-    const applied = await apply(h, a, session, planned)
-    if (applied.status !== 'accepted') throw new Error(applied.error.code)
-    const { operationId } = applied.operation
-    const leaseOwner = newId('prc', Date.now())
-    await h.withoutGuards(async (c) => {
-      await c.query(
-        `UPDATE operations.operations
-            SET lease_owner = $2, lease_expires_at = clock_timestamp() + interval '1 minute'
-          WHERE operation_id = $1`,
-        [operationId, leaseOwner],
-      )
-    })
-    return { plan: planned, operationId, leaseOwner, signal: new AbortController().signal }
-  }
-
   it('is refused at planning and again at execution while something is open', async () => {
     const lead = await person('admin')
     const foreign = await account(session)
@@ -1316,7 +1299,7 @@ describe('erasing a person', () => {
     const kind = a.kinds.get('access.identity.erase')
     const check = () => kind?.checkBindings?.(planned)
     expect(await check()).toEqual([])
-    const ctx = await leased(planned)
+    const ctx = await leased(h, a, session, planned)
 
     // A key set up after planning stops it, and so does an account given to the person.
     const k = await key(lead.session, foreign)

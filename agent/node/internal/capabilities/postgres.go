@@ -45,10 +45,10 @@ func (p postgresStatus) Run(ctx context.Context, job *verify.Job, run *agent.Run
 	if err := p.env.checkIdentity(ctx, c, job.Args); err != nil {
 		return nil, err
 	}
-	rows, err := c.Query(ctx, `SELECT current_setting('server_version') AS version,
+	rows, err := c.Query(ctx, `SELECT pg_catalog.current_setting('server_version'::pg_catalog.text) AS version,
 		pg_catalog.pg_postmaster_start_time() AS started, pg_catalog.pg_is_in_recovery() AS recovery`)
 	if err != nil {
-		return nil, err
+		return nil, c.SharedIfNotUnique(err)
 	}
 	r := rows.Each()[0]
 	started, _ := pgTime(r.Text("started"))
@@ -141,7 +141,7 @@ var errNotLoaded = errors.New("the configuration was not loaded again within 10 
 type postgresReload struct{ clusterBound }
 
 func (p postgresReload) Run(ctx context.Context, job *verify.Job, run *agent.Run) (canon.Object, error) {
-	_, c, err := p.env.session(ctx, job.Args, "")
+	_, c, err := p.env.session(ctx, run, job.Args, "")
 	if err != nil {
 		return nil, err
 	}
@@ -171,7 +171,7 @@ func (p postgresReload) Run(ctx context.Context, job *verify.Job, run *agent.Run
 type restartPlan struct{ clusterBound }
 
 func (p restartPlan) Run(ctx context.Context, job *verify.Job, run *agent.Run) (canon.Object, error) {
-	_, c, err := p.env.session(ctx, job.Args, "")
+	_, c, err := p.env.session(ctx, run, job.Args, "")
 	if err != nil {
 		return nil, err
 	}
@@ -225,7 +225,7 @@ func (p restartPlan) Run(ctx context.Context, job *verify.Job, run *agent.Run) (
 type postgresRestart struct{ clusterBound }
 
 func (p postgresRestart) Run(ctx context.Context, job *verify.Job, run *agent.Run) (canon.Object, error) {
-	in, c, err := p.env.session(ctx, job.Args, "")
+	in, c, err := p.env.session(ctx, run, job.Args, "")
 	if err != nil {
 		return nil, err
 	}
@@ -249,7 +249,7 @@ func (p postgresRestart) Run(ctx context.Context, job *verify.Job, run *agent.Ru
 		return nil, err
 	}
 	defer c.Close()
-	after, err := c.Query(ctx, `SELECT pg_catalog.pg_postmaster_start_time() AS started, current_setting('server_version') AS version`)
+	after, err := c.Query(ctx, `SELECT pg_catalog.pg_postmaster_start_time() AS started, pg_catalog.current_setting('server_version'::pg_catalog.text) AS version`)
 	if err != nil {
 		return nil, err
 	}

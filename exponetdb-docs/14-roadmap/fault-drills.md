@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Built 2026-12-22; runs every night (`.github/workflows/nightly-drills.yml`) |
+| Status | Built 2026-12-22; runs every night (`.github/workflows/nightly-drills.yml`), and for a pull request that changes a drill or what it breaks, after the required checks ([`pull-requests.md`](../12-operations/pull-requests.md) §5) |
 | Read before | [`test-strategy.md`](./test-strategy.md), [`../02-control-plane/operations-engine.md`](../02-control-plane/operations-engine.md) §4 |
 
 A fault drill breaks something on purpose while ExponetDB works, and then compares two things: what

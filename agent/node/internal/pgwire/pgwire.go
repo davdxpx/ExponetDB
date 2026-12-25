@@ -147,6 +147,98 @@ const insufficientPrivilege = "42501"
 // undefinedObject is the SQLSTATE of a setting the server does not know.
 const undefinedObject = "42704"
 
+// The two ways CheckSystemSchema ends without a yes. Their texts are fixed
+// tokens that the Control Plane knows (node-failures.ts).
+var (
+	// ErrSystemSchemaShared: a role that is no superuser may create objects in
+	// the schema pg_catalog of this database, or owns some.
+	ErrSystemSchemaShared = errors.New("system_schema_shared")
+	// ErrSystemSchemaUnread: the server gave no answer in time. Asking again may help.
+	ErrSystemSchemaUnread = errors.New("system_schema_unread")
+)
+
+// SystemSchemaSQL answers own, shared, or standby for a shared one of a
+// standby. Every argument has the exact type of what it is given to, and it
+// reads tables alone, no views.
+const SystemSchemaSQL = `SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM pg_catalog.pg_namespace n JOIN pg_catalog.pg_authid o ON o.oid = n.nspowner
+	WHERE n.nspname = 'pg_catalog' AND (NOT o.rolsuper
+		OR EXISTS (SELECT 1 FROM pg_catalog.aclexplode(n.nspacl) a LEFT JOIN pg_catalog.pg_authid g ON g.oid = a.grantee
+			WHERE a.privilege_type = 'CREATE'::pg_catalog.text AND g.rolsuper IS NOT TRUE)
+		OR EXISTS (SELECT 1 FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_authid r ON r.oid = p.proowner
+			WHERE p.pronamespace = n.oid AND NOT r.rolsuper)
+		OR EXISTS (SELECT 1 FROM pg_catalog.pg_operator p JOIN pg_catalog.pg_authid r ON r.oid = p.oprowner
+			WHERE p.oprnamespace = n.oid AND NOT r.rolsuper)
+		OR EXISTS (SELECT 1 FROM pg_catalog.pg_class p JOIN pg_catalog.pg_authid r ON r.oid = p.relowner
+			WHERE p.relnamespace = n.oid AND NOT r.rolsuper)
+		OR EXISTS (SELECT 1 FROM pg_catalog.pg_type p JOIN pg_catalog.pg_authid r ON r.oid = p.typowner
+			WHERE p.typnamespace = n.oid AND NOT r.rolsuper)))
+	THEN 'own' WHEN pg_catalog.pg_is_in_recovery() THEN 'standby' ELSE 'shared' END AS answer`
+
+// SystemSchemaLimit is how long the answer to a job may take.
+const SystemSchemaLimit = 5 * time.Second
+
+// SystemSchema judges an answer to SystemSchemaSQL.
+func SystemSchema(database, answer string) error {
+	const repair = "take the right to create in the schema pg_catalog away from every role that is no superuser, " +
+		"and drop what such a role made there (node runbook, section 13)"
+	switch answer {
+	case "own":
+		return nil
+	case "shared":
+		return fmt.Errorf("%w: database %s: %s", ErrSystemSchemaShared, database, repair)
+	case "standby":
+		return fmt.Errorf("%w: database %s: this server is a standby; on its primary, %s", ErrSystemSchemaShared, database, repair)
+	default:
+		return fmt.Errorf("%w: database %s: no answer that is known", ErrSystemSchemaUnread, database)
+	}
+}
+
+// NotUnique reports that PostgreSQL found more functions or operators of a name
+// than its own.
+func NotUnique(err error) bool {
+	var refused *Error
+	return errors.As(err, &refused) && refused.Code == "42725"
+}
+
+// SharedIfNotUnique gives such a failure of a statement that is asked without
+// the check the reason of the check, and leaves any other error as it is.
+func (c *Conn) SharedIfNotUnique(err error) error {
+	if NotUnique(err) {
+		return SystemSchema(c.o.Database, "shared")
+	}
+	return err
+}
+
+// CheckSystemSchema asks whether the schema pg_catalog of the session's
+// database is a superuser's alone. It waits as long as limit; 0 leaves that to
+// the server's own limit for a statement. A session it could not ask is broken.
+func (c *Conn) CheckSystemSchema(ctx context.Context, limit time.Duration) error {
+	within, cancel := context.WithCancel(ctx)
+	if limit > 0 {
+		within, cancel = context.WithTimeout(ctx, limit)
+	}
+	defer cancel()
+	rows, err := c.Query(within, SystemSchemaSQL)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if NotUnique(err) {
+		return SystemSchema(c.o.Database, "shared")
+	}
+	if err == nil {
+		// The limit may have passed with the answer: the session is no longer sure.
+		err = within.Err()
+	}
+	if err != nil {
+		return fmt.Errorf("%w: database %s: %w", ErrSystemSchemaUnread, c.o.Database, err)
+	}
+	answer := ""
+	if len(rows.Values) == 1 {
+		answer = rows.Each()[0].Text("answer")
+	}
+	return SystemSchema(c.o.Database, answer)
+}
+
 // Connect opens a session and authenticates by peer. Event triggers do not
 // run in it; PostgreSQL 16 has no setting for that (and no login triggers),
 // so there the session is opened without it, and a capability that changes

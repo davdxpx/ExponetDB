@@ -161,6 +161,8 @@ describe('the advisor catalog', () => {
       failedCount: 3,
       lastFailed: '2026-10-26T10:00:00.000000Z',
       lastArchived: '2026-10-26T09:00:00.000000Z',
+      waitingFiles: null,
+      stalledSeconds: null,
     }
     expect(walArchiveFailing.evaluate(archiver, env)[0]?.level).toBe('warning')
     expect(
@@ -168,6 +170,13 @@ describe('the advisor catalog', () => {
       'archiving recovered',
     ).toEqual([])
     expect(walArchiveFailing.evaluate({ ...archiver, mode: 'off' }, env)).toEqual([])
+    const uncounted = { ...archiver, failedCount: 0, lastFailed: null, waitingFiles: 3 }
+    const still = (stalledSeconds: number | null) =>
+      walArchiveFailing.evaluate({ ...uncounted, stalledSeconds }, env)
+    expect(still(null)).toEqual([])
+    expect(still(599)).toEqual([])
+    expect(still(600)[0]?.message).toContain('stands still')
+    expect(still(600)[0]?.evidence).toMatchObject({ waitingFiles: 3, stalledSeconds: 600 })
     expect(settingsPendingRestart.evaluate([{ name: 'shared_buffers' }], env)[0]?.object).toBe(
       'setting shared_buffers',
     )

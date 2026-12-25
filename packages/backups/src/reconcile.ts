@@ -1,7 +1,7 @@
 import type { CatalogReadReason } from '@exponetdb/contracts'
 import type { Queryable, Tx } from '@exponetdb/control-store'
 import { type JsonObject, newId } from '@exponetdb/kernel'
-import { newestChecks } from './records.ts'
+import { ARCHIVE_STATUS, newestChecks } from './records.ts'
 import { databaseIdOf } from './timelines.ts'
 
 /**
@@ -542,9 +542,9 @@ export async function latestArchive(
   const { rows } = await q.query(
     'backups.reconcile.archive',
     `SELECT o.result FROM nodes.observations o
-      WHERE o.cluster_id = $1 AND o.capability = 'wal.archive_status@1'
+      WHERE o.cluster_id = $1 AND o.capability = ANY($2::text[])
       ORDER BY o.observed_at DESC LIMIT 1`,
-    [clusterId],
+    [clusterId, ARCHIVE_STATUS],
   )
   const result = rows[0]?.json('result') as Record<string, unknown> | undefined
   if (result === undefined || result === null) return null

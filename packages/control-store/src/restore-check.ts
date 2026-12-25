@@ -5,6 +5,7 @@ import pg from 'pg'
 import { createDatabaseSql, databaseGrantsSql, inDatabaseSql, rolesSql } from './bootstrap-sql.ts'
 import { type BundleSet, expectedMigrations } from './bundles.ts'
 import { type CatalogDifference, catalogLines, compareCatalogs } from './catalog.ts'
+import { closeClient } from './close-client.ts'
 import type { DumpReport } from './dump.ts'
 import { toControlStoreError } from './errors.ts'
 import { compareSchema, readLedger } from './ledger.ts'
@@ -125,7 +126,7 @@ async function connected<T>(
         }),
     })
   } finally {
-    await client.end().catch(() => undefined)
+    await closeClient(client)
   }
 }
 

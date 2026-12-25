@@ -6,10 +6,12 @@ import (
 	"io"
 	"net"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/davdxpx/ExponetDB/agent/node/internal/config"
+	"github.com/davdxpx/ExponetDB/agent/node/internal/pgwire"
 )
 
 // listen puts a server on an instance's socket that reads the startup message
@@ -99,6 +101,41 @@ func TestAHangingInstanceIsAskedOnce(t *testing.T) {
 		if time.Now().After(deadline) {
 			t.Fatal("the server answers again and is still unknown")
 		}
+	}
+}
+
+// Also one that lets the agent in and then answers nothing: the look has no
+// limit of its own that would end it.
+func TestAnInstanceThatHangsAfterTheSignInIsAskedOnce(t *testing.T) {
+	dir := t.TempDir()
+	l, err := net.Listen("unix", filepath.Join(dir, ".s.PGSQL.5432"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var taken atomic.Int32
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			taken.Add(1)
+			t.Cleanup(func() { _ = c.Close() })
+			_, _ = c.Write([]byte("R\x00\x00\x00\x08\x00\x00\x00\x00Z\x00\x00\x00\x05I"))
+		}
+	}()
+	t.Cleanup(func() { _ = l.Close() })
+	look := Services(&Env{Config: &config.Config{Instances: []config.Instance{
+		{LocalName: "17/main", Port: 5432, SocketDirectory: dir}}}})
+	for end := time.Now().Add(pgwire.SystemSchemaLimit + time.Second); time.Now().Before(end); {
+		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+		if got := look(ctx); got[0].ServiceState != "unknown" {
+			t.Errorf("%+v", got)
+		}
+		cancel()
+	}
+	if n := taken.Load(); n != 1 {
+		t.Errorf("%d connections to a server that hangs", n)
 	}
 }
 

@@ -16,6 +16,7 @@ import (
 	"github.com/davdxpx/ExponetDB/agent/node/internal/agentrelease"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/agentupdate"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/fsafe"
+	"github.com/davdxpx/ExponetDB/agent/node/internal/pgwire"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/state"
 )
 
@@ -296,6 +297,9 @@ func fakePostgres(t *testing.T, h *Host, lines string) {
 		case "pg_lsclusters":
 			return lines, nil
 		case "psql":
+			if c.Args[len(c.Args)-1] == pgwire.SystemSchemaSQL {
+				return "own", nil
+			}
 			data, err := json.Marshal(goodCluster().facts)
 			return string(data), err
 		}
@@ -564,5 +568,97 @@ func TestARepeatedSetupTakesNoUpdateBack(t *testing.T) {
 	err := h.install(&Plan{Manifest: &agentrelease.Manifest{Version: "1.0.0"}}, false)
 	if err == nil || !strings.Contains(err.Error(), "use the package of 1.1.0") || units.stops != 0 {
 		t.Fatalf("%v, stopped %d times", err, units.stops)
+	}
+}
+
+func TestASharedSystemSchemaIsRefusedBeforeTheSetup(t *testing.T) {
+	ctx := context.Background()
+	h := testHost(t)
+	lets, answer := true, "own"
+	h.LookupUser = func(string) (User, error) { return User{UID: 26, GID: 26}, nil }
+	h.Run = func(_ context.Context, c Command) (string, error) {
+		switch sql := c.Args[len(c.Args)-1]; {
+		case !lets:
+			return "", errors.New("no password supplied")
+		case sql == pgwire.SystemSchemaSQL && answer == "":
+			return "", errors.New("canceling statement due to statement timeout")
+		case sql == pgwire.SystemSchemaSQL:
+			return answer, nil
+		}
+		return "1", nil
+	}
+	c := goodCluster()
+	for given, want := range map[string]error{"own": nil, "shared": pgwire.ErrSystemSchemaShared,
+		"standby": pgwire.ErrSystemSchemaShared, "": pgwire.ErrSystemSchemaUnread, "?": pgwire.ErrSystemSchemaUnread} {
+		answer = given
+		err := h.checkSystemSchema(ctx, &c)
+		if !errors.Is(err, want) || want == nil && err != nil || strings.Contains(fmt.Sprint(err), "on its primary") != (given == "standby") {
+			t.Errorf("%q: %v", given, err)
+		}
+	}
+	// What a cluster that lets nobody in means is said by those who ask it next.
+	// Once it does, it is asked for its schema before anything else.
+	lets, answer = false, "shared"
+	if err := h.checkSystemSchema(ctx, &c); err != nil {
+		t.Error(err)
+	}
+	if _, err := h.asOwner(ctx, &c, "SELECT 1"); err == nil || errors.Is(err, pgwire.ErrSystemSchemaShared) {
+		t.Error(err)
+	}
+	lets = true
+	for range 2 {
+		if _, err := h.asOwner(ctx, &c, "SELECT 1"); !errors.Is(err, pgwire.ErrSystemSchemaShared) {
+			t.Error(err)
+		}
+	}
+	answer = ""
+	if err := h.checkSystemSchema(ctx, &c); err == nil {
+		t.Error("no answer is a yes")
+	}
+	if _, err := h.asOwner(ctx, &c, "SELECT 1"); !errors.Is(err, pgwire.ErrSystemSchemaUnread) {
+		t.Error(err)
+	}
+	answer = "own"
+	if _, err := h.asOwner(ctx, &c, "SELECT 1"); err != nil {
+		t.Error(err)
+	}
+}
+
+// The setup and the removal refuse before they begin; one that was interrupted
+// comes to its end.
+func TestTheSetupAndTheRemovalAskForTheSystemSchemaFirst(t *testing.T) {
+	ctx := context.Background()
+	begun := testRecord()
+	begun.Clusters = []RecordCluster{{LocalName: "16/main", HbaFile: testHba, IdentFile: testIdent}}
+	removing := testRecord()
+	removing.Removal = &RecordRemoval{}
+	host := func() (*Host, *bool) {
+		h := removalHost(t)
+		fakePostgres(t, h, "16 main 5432 online postgres /d /l\n")
+		write(t, h, lsclusters, "")
+		write(t, h, "/proc/self/mountinfo", "")
+		answer, asked := h.Run, false
+		h.Run = func(ctx context.Context, c Command) (string, error) {
+			if c.Args[len(c.Args)-1] == pgwire.SystemSchemaSQL {
+				asked = true
+				return "shared", nil
+			}
+			return answer(ctx, c)
+		}
+		return h, &asked
+	}
+	for _, r := range []*Record{nil, begun} {
+		h, asked := host()
+		err := h.choose(ctx, &Plan{Record: r}, nil)
+		if *asked != (r == nil) || errors.Is(err, pgwire.ErrSystemSchemaShared) != (r == nil) {
+			t.Errorf("setup, begun %v: asked %v, %v", r != nil, *asked, err)
+		}
+	}
+	for _, r := range []*Record{nil, begun, removing} {
+		h, asked := host()
+		err := h.examine(ctx, &Removal{Record: r}, RemovalOptions{})
+		if first := r != removing; *asked != first || errors.Is(err, pgwire.ErrSystemSchemaShared) != first {
+			t.Errorf("removal, begun %v: asked %v, %v", !first, *asked, err)
+		}
 	}
 }

@@ -2,13 +2,14 @@ import type { BindingScope, BuiltInRoleId } from '@exponetdb/contracts'
 import type { ControlStore } from '@exponetdb/control-store'
 import { expectOk, type IdentityId, newId, parseId } from '@exponetdb/kernel'
 import {
+  type ExecutionContext,
   KindRegistry,
   type OperationRecord,
   type PlanRecord,
   processNextOperation,
   readOperation,
 } from '@exponetdb/operations'
-import { ACCESS_RULES, RuleRegistry } from '@exponetdb/policy'
+import { ACCESS_RULES, DATA_RULES, RuleRegistry } from '@exponetdb/policy'
 import {
   type AccessPolicyContext,
   type ApplyResult,
@@ -47,7 +48,7 @@ export function accessHarness(h: Harness): AccessHarness {
   const worker = h.db.store('exdb_worker')
   return {
     context: {
-      registry: new RuleRegistry(ACCESS_RULES),
+      registry: new RuleRegistry([...ACCESS_RULES, ...DATA_RULES]),
       codeVersion: '0.1.0+test',
       clock: h.clock,
     },
@@ -94,6 +95,28 @@ export async function apply(
   return h.deps.store.transaction('test.apply', (tx) =>
     applyAccessPlan(tx, a.context, a.kinds, session, plan.planId),
   )
+}
+
+/** The accepted operation of a plan and a lease on it, for a kind that is run without the driver. */
+export async function leased(
+  h: Harness,
+  a: AccessHarness,
+  session: SessionContext,
+  plan: PlanRecord,
+): Promise<ExecutionContext> {
+  const applied = await apply(h, a, session, plan)
+  if (applied.status !== 'accepted') throw new Error(applied.error.code)
+  const { operationId } = applied.operation
+  const leaseOwner = newId('prc', Date.now())
+  await h.withoutGuards(async (c) => {
+    await c.query(
+      `UPDATE operations.operations
+          SET lease_owner = $2, lease_expires_at = clock_timestamp() + interval '1 minute'
+        WHERE operation_id = $1`,
+      [operationId, leaseOwner],
+    )
+  })
+  return { plan, operationId, leaseOwner, signal: new AbortController().signal }
 }
 
 /** Runs the worker until the operation finishes (execute, verify). */

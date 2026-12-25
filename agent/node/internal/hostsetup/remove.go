@@ -115,6 +115,13 @@ func (h *Host) examine(ctx context.Context, p *Removal, o RemovalOptions) error 
 	if err != nil {
 		return err
 	}
+	for i := range clusters {
+		if c := &clusters[i]; c.Online && !(p.Record != nil && p.Record.Removal != nil) {
+			if err := h.checkSystemSchema(ctx, c); err != nil {
+				return err
+			}
+		}
+	}
 	if err := h.checkCallers(ctx, p, clusters); err != nil {
 		return err
 	}

@@ -22,10 +22,11 @@ import type { InstallationKeys } from './keys.ts'
  * a block are refused with `RATE_LIMITED` before any credential is
  * checked. Counting is one atomic upsert per bucket. The password step
  * locks its buckets' rows and counts the attempt before the password is
- * checked (`lockBuckets`, then a failure; a right password gives it back),
- * so concurrent guesses take turns instead of all passing the check before
+ * checked (`lockBuckets`, then a failure; only the finished sign-in gives
+ * it back, so the limit tells nothing about the password), so concurrent guesses take turns instead of all passing the check before
  * the first failure is counted. A successful sign-in clears the account
- * and identity buckets, never the client bucket.
+ * and identity buckets, never the client bucket, which only loses the one
+ * attempt.
  */
 export type BucketKind = 'acct' | 'ip' | 'idn'
 
@@ -149,7 +150,7 @@ export async function lockBuckets(tx: Tx, buckets: readonly Bucket[]): Promise<n
   return rows.reduce((max, row) => Math.max(max, row.int('wait')), 0)
 }
 
-/** Gives back an attempt counted in advance that turned out right (never below zero; blocks stay). */
+/** Gives back an attempt counted in advance whose sign-in was finished (never below zero; blocks stay). */
 export async function refundAttempt(tx: Tx, buckets: readonly Bucket[]): Promise<void> {
   await tx.query(
     'auth.rate_limit.refund',

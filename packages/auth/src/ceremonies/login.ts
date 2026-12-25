@@ -230,7 +230,8 @@ export async function passwordLogin(
   const request = await auditRequest(deps.keys, meta)
   // The attempt is counted before the password is checked, under the buckets'
   // row locks: a burst of guesses cannot all pass the check before the first
-  // failure is recorded. A right password gives its attempt back below.
+  // failure is recorded. Only a finished sign-in gives it back: a password that
+  // is not counted would show in the limit of the next attempt.
   const attempt = await deps.store.transaction('auth.login.password_attempt', async (tx) => {
     const wait = await lockBuckets(tx, [account, ip])
     if (wait > 0) {
@@ -295,7 +296,6 @@ export async function passwordLogin(
         attempt.deliveries,
       )
     }
-    await refundAttempt(tx, [account, ip])
     if (newHash !== undefined) {
       await tx.query('auth.password.rehash_drop', 'DELETE FROM auth.factors WHERE factor_id = $1', [
         candidate.factorId,
@@ -451,6 +451,8 @@ function secondFactorStep(
       buckets.push(await accountBucket(deps.keys, normalizeEmail(identity.email)))
     }
     await clearBuckets(tx, buckets)
+    // The password step counted this sign-in for the client address too.
+    await refundAttempt(tx, [ip])
     await auditSignIn(tx, deps, meta, identity, session.sessionId, method)
     return success(
       signedIn(identity, session.sessionId, assurance, recovery || identity.recoveryRequired),

@@ -1263,6 +1263,32 @@ describe('REV-APR P2-2: guards each pinned by a test', () => {
   })
 })
 
+describe('a policy setting of one target', () => {
+  it('is not applied after the setting of the installation above it changed', async () => {
+    const settings = (scopeKind: string, scopeId: string, params: object) => ({
+      scopeKind,
+      scopeId,
+      ruleId: 'data.read',
+      params,
+    })
+    const path = '/api/v1/policy-settings/plans'
+    const own = settings('target', w.ids.stagingTarget, { mode: 'by_tier' })
+    await w.owner.reauth()
+    const older = await w.owner.browser.call('POST', path, own)
+    expect(older.status, older.text).toBe(201)
+    await w.planAndApply(
+      path,
+      settings('installation', 'installation', { sensitiveColumns: ['*.*.password'] }),
+      { reauth: true },
+    )
+    await w.owner.reauth()
+    const stale = await w.owner.browser.call('POST', `/api/v1/plans/${older.body.id}/apply`, {})
+    expect([stale.status, stale.body.code]).toEqual([409, 'PLAN_STALE'])
+    // Planned again, it is judged against the setting that applies now.
+    await w.planAndApply(path, own, { reauth: true })
+  })
+})
+
 describe('REV-APR P3-6: a policy change is never covered by an authorization window', () => {
   it('refuses a window that lists a policy settings plan, and the preview says why', async () => {
     await w.owner.reauth()

@@ -118,6 +118,9 @@ export const wave9Messages = {
     'The files of a backup were checked and passed. It does not count: the list of its repository is out of date. Refresh the catalog.',
   'wave9.reason.noVerifiedBackup': 'No checked backup counts for the protection.',
   'wave9.reason.walArchiveFailing': 'WAL archiving is failing.',
+  'wave9.reason.walArchiveStalled':
+    'WAL archiving stands still: files wait, and none was archived for at least 10 minutes. Check the archive command on the server.',
+  'wave9.reason.walArchiveUnknown': 'It is not known whether WAL is being archived right now.',
   'wave9.reason.walGap':
     'The archived WAL has a gap that cuts off a backup in the list. Take a full backup now.',
   'wave9.reason.walContinuityUnproven':
@@ -169,7 +172,7 @@ export const wave9Messages = {
     'If the running cluster is lost, this repository cannot bring back what it does not hold by then.',
   'wave9.preview.lastCopy.unknown': 'Unknown: the last archived WAL has no measured time',
   'wave9.preview.archiveRead': 'Archive listed',
-  'wave9.preview.archiveFailing': 'Archiving was failing when the node last checked:',
+  'wave9.preview.archiveFailing': 'Archiving was not working when last checked:',
   'wave9.preview.archiveUnknown': 'Whether archiving works is not known.',
   'wave9.preview.fromBackup': 'Built from the backup that finished',
   'wave9.preview.others.unread': 'The migration lists of {count} of them were never read.',

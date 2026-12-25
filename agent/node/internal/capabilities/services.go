@@ -128,7 +128,15 @@ func (e *Env) service(in config.Instance) protocol.HeartbeatRequestCluster {
 		return out
 	}
 	defer c.Close()
-	rows, err := c.Query(context.Background(), serviceSQL)
+	// The numbers stay unread where the system schema is not a superuser's alone.
+	// The limit is the server's: a look that gave up would be begun again.
+	if err = c.CheckSystemSchema(context.Background(), 0); errors.Is(err, pgwire.ErrSystemSchemaShared) {
+		return out
+	}
+	var rows *pgwire.Rows
+	if err == nil {
+		rows, err = c.Query(context.Background(), serviceSQL)
+	}
 	if err != nil || len(rows.Each()) == 0 {
 		// It took the session and then went down: not reported as running. A
 		// server that refuses or ends the statement itself runs.
