@@ -4,11 +4,13 @@ package hostsetup
 
 import (
 	"context"
+	"errors"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/davdxpx/ExponetDB/agent/node/internal/pgtest"
+	"github.com/davdxpx/ExponetDB/agent/node/internal/pgwire"
 )
 
 // The sessions of the setup and the removal have settings of their own: what
@@ -25,6 +27,7 @@ func TestTheAnswersDoNotDependOnTheDatabase(t *testing.T) {
 			c := &Cluster{LocalName: in.LocalName, Major: major, Port: in.Port, Owner: "postgres", facts: facts{Sockets: in.SocketDirectory}}
 			ask := func(sql string) string {
 				t.Helper()
+				c.unproven = nil // also what sets the schema back
 				out, err := h.asOwner(ctx, c, sql)
 				if err != nil {
 					t.Fatalf("%s: %v", sql, err)
@@ -40,7 +43,8 @@ func TestTheAnswersDoNotDependOnTheDatabase(t *testing.T) {
 			questions, before = append(questions, session), append(before, "pg_catalog postgres read committed")
 			// Also at the start: a run that was killed left it behind.
 			restore := func() {
-				ask(`SET ROLE NONE; ALTER DATABASE postgres RESET ALL;
+				ask(`SET ROLE NONE; REVOKE CREATE ON SCHEMA pg_catalog FROM PUBLIC;
+					DROP FUNCTION IF EXISTS pg_catalog.pg_is_in_recovery(int); ALTER DATABASE postgres RESET ALL;
 					DROP SCHEMA IF EXISTS setup_test CASCADE; DROP ROLE IF EXISTS setup_test`)
 			}
 			restore()
@@ -60,6 +64,20 @@ func TestTheAnswersDoNotDependOnTheDatabase(t *testing.T) {
 						AS $$BEGIN PERFORM pg_catalog.set_config('search_path', 'setup_test', false); END$$;
 					CREATE EVENT TRIGGER setup_test ON login EXECUTE FUNCTION setup_test.begin()`)
 			}
+			if err := h.checkSystemSchema(ctx, c); err != nil {
+				t.Error(err)
+			}
+			ask(`GRANT CREATE ON SCHEMA pg_catalog TO PUBLIC`)
+			if err := h.checkSystemSchema(ctx, c); !errors.Is(err, pgwire.ErrSystemSchemaShared) {
+				t.Errorf("everybody may create in pg_catalog: %v", err)
+			}
+			restore()
+			// The words of psql for more functions of a name than PostgreSQL's own.
+			ask(`CREATE FUNCTION pg_catalog.pg_is_in_recovery(int DEFAULT 1) RETURNS boolean LANGUAGE sql AS 'SELECT true'`)
+			if err := h.checkSystemSchema(ctx, c); !errors.Is(err, pgwire.ErrSystemSchemaShared) {
+				t.Errorf("another pg_is_in_recovery: %v", err)
+			}
+			restore()
 			for _, change := range changes {
 				ask(change)
 				for i, sql := range questions {

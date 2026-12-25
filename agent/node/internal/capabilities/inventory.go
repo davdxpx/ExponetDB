@@ -35,7 +35,7 @@ func (e *Env) localCluster(in config.Instance) *protocol.LocalCluster {
 		return nil
 	}
 	defer c.Close()
-	rows, err := c.Query(context.Background(), `SELECT system_identifier::text AS id, current_setting('server_version') AS version
+	rows, err := c.Query(context.Background(), `SELECT system_identifier::text AS id, pg_catalog.current_setting('server_version'::pg_catalog.text) AS version
 		FROM pg_catalog.pg_control_system()`)
 	if err != nil || len(rows.Each()) == 0 {
 		return nil

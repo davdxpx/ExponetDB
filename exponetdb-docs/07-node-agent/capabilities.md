@@ -104,6 +104,7 @@ the chosen backup engine package, `libpq5`. Anything else is outside scope (C-3)
 |---|---|---|---|---|
 | `wal.status@1` | read | agent | — | current LSN, WAL dir size, `max_wal_size`, replication slots and retained WAL, `pg_stat_wal` |
 | `wal.archive_status@1` | read | agent | — | `pg_stat_archiver`, last archived/failed segment and time, engine-specific archive check |
+| `wal.archive_status@2` | read | agent | — | as `@1`, and the files that wait for the archive: how many, since when the oldest waits, and for how many seconds none has left ([`health.md` §3.1](../10-observability/health.md#31-archiving-that-stands-still), the same rule on the server itself). All three are `null` when that is not known: the list could not be read within 2 s, or the server does not archive. PostgreSQL counts no command that hangs and no empty one, so `@1` cannot show them. `@1` stays for a Control Plane before this one; an agent without `@2` is asked for `@1` |
 | `backup.list@1` | read | helper (engine `info` with fixed argv, run as the engine user through a transient unit; restic `snapshots`) | — | engine catalog: backups, sizes, LSN ranges, archive range, the stanza's `db-system-id` and cipher (Wave 9 Part B, ADR-0037) |
 | `backup.list@2` | read | helper (as `@1`) | — | the same catalog in pages (`backupOffset`, `gapOffset`; at most 500 backups and 2,000 WAL gaps each) under `catalogDigest`, a digest of the whole list, with the totals; each gap with the segment before and after it. What the node could not read is counted (`unreadBackups`, `unreadArchives`) instead of one flag for every cap. `@1` stays for a Control Plane or an agent of an earlier release; its `truncated` is also set when only the gaps (64 per archive id) were cut |
 | `backup.timers@1` | read | helper (`systemctl list-timers`, fixed argv) | — | timers that name pgbackrest, restic or backup: discovered, never changed (adopt mode, ADR-0036 §3) |
@@ -457,6 +458,23 @@ Capabilities outside Wave 5 (backups and restore, `packages.apply_update`,
   extension brought along (pgaudit has some): a person disables them for the
   change, and one that a step of the change creates runs for the steps after
   it, so such an extension comes last or in a change of its own.
+- **Whose the system schema is.** Before a job begins, and before the setup or
+  the removal does, the node asks whether the schema `pg_catalog` of the
+  database it works in is a superuser's alone: no other role holds the right to
+  create objects there or owns the schema, a relation, a type, a function or an
+  operator in it. What an extension puts there belongs to a superuser and is
+  fine. Otherwise nothing begins, and the operation says `system_schema_shared`
+  with what to do (for a standby: at its primary). A job that gets no answer
+  within five seconds does not begin either and says `system_schema_unread`.
+  PostgreSQL itself never gives that right away, only a superuser does, per
+  database. An operation that began to change the host comes to its end: the
+  journal has its beginning before the change and after a restart, and so has
+  the record of an interrupted setup or removal; a job that only reads begins
+  nothing. Backups, restores, their restore points (`wal.archive_status`, whose
+  files that wait are then not known) and the update of the agent do not depend
+  on the answer. The heartbeat then says that the server runs, with its numbers
+  unread. A capability of the catalog is sorted in
+  `agent/node/internal/capabilities/schemacheck_test.go`.
 - **What a session takes from a database.** Every session of the agent, the
   helper, the replication steps, the setup and the removal sets these itself, with the startup, so
   that a value stored for the database or a role does not apply:

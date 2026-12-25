@@ -149,6 +149,9 @@ describe('job ends (control-plane.md §9.4)', () => {
     expect(excerptCause("stopped at the job's run limit: /var/lib/x")).toBe('run_limit')
     expect(excerptCause('interrupted: agent restarted')).toBe('interrupted')
     expect(excerptCause('helper unavailable: dial unix /run/x')).toBe('helper_unavailable')
+    // pgwire.SystemSchema and Conn.CheckSystemSchema of the agent.
+    expect(excerptCause('system_schema_shared: database app: take')).toBe('system_schema_shared')
+    expect(excerptCause('system_schema_unread: database app: i/o')).toBe('system_schema_unread')
     expect(excerptCause('dial tcp: helper unavailable')).toBeUndefined()
     expect(excerptCause(null)).toBeUndefined()
   })

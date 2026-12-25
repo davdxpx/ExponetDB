@@ -300,6 +300,10 @@ function detailText(detail: ConditionDetail): string {
       return t('overview.health.condition.oldest', {
         duration: formatDuration(detail.seconds * 1_000),
       })
+    case 'stalled':
+      return t('overview.health.condition.stalled', {
+        duration: formatDuration(detail.seconds * 1_000),
+      })
     case 'xidAge':
       return t('overview.health.condition.xidAge', { age: formatCount(detail.age) })
   }

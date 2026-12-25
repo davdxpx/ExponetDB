@@ -278,12 +278,54 @@ describe('password and TOTP fallback', () => {
     expect(JSON.stringify(audits)).not.toContain('ghost')
   })
 
+  it('counts the password step alike for a right and a wrong password, until the sign-in is finished', async () => {
+    const counts = async () =>
+      h.db.asSuperuser(
+        async (c) =>
+          (
+            await c.query(
+              `SELECT split_part(bucket, ':', 1) AS kind, failures FROM auth.rate_limits ORDER BY 1`,
+            )
+          ).rows,
+      )
+    await age(h, 'DELETE FROM auth.rate_limits', [])
+    const attempts = async (password: string) => {
+      const answers: (string | undefined)[] = []
+      for (let i = 0; i <= RATE_LIMITS.acct.delayAfter; i++) {
+        answers.push(
+          errorCode(await passwordLogin(h.deps, meta('203.0.113.70'), owner.email, password)),
+        )
+      }
+      const seen = { answers, counts: await counts() }
+      await age(h, 'DELETE FROM auth.rate_limits', [])
+      return seen
+    }
+    const right = await attempts(PASSWORD)
+    expect(right).toEqual(await attempts('not the password'))
+    expect(right.answers.at(-1)).toBe('RATE_LIMITED')
+
+    const m = meta('203.0.113.70')
+    await passwordLogin(h.deps, m, owner.email, 'not the password')
+    const step = await passwordLogin(h.deps, m, owner.email, PASSWORD)
+    await resetTotpStep(h, owner.identityId)
+    value(await totpLogin(h.deps, m, ceremonyHandle(step), totpNow(owner.totpSecret)))
+    // The account starts again; the client address keeps the wrong password only.
+    expect(await counts()).toEqual([
+      { kind: 'acct', failures: 0 },
+      { kind: 'ip', failures: 1 },
+    ])
+    await age(h, 'DELETE FROM auth.rate_limits', [])
+  })
+
   it('a locked identity fails silently at the second step (no distinct answer)', async () => {
     await resetTotpStep(h, owner.identityId)
     const handles: string[] = []
+    // Only the identity bucket is under test: the password step starts afresh each time.
+    const release = () => age(h, `DELETE FROM auth.rate_limits WHERE bucket LIKE 'acct:%'`, [])
     for (let i = 0; i < RATE_LIMITS.idn.maxFailures; i++) {
       const step = await passwordLogin(h.deps, meta(`192.0.2.${100 + i}`), owner.email, PASSWORD)
       handles.push(ceremonyHandle(step))
+      await release()
     }
     for (const handle of handles) {
       await age(

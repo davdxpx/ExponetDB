@@ -240,7 +240,10 @@ async function form(path: string, fields: Record<string, string>) {
 }
 
 /** The first-party CLI's loopback sign-in, driven through the owner's browser. */
-async function cliToken(scopes: string = SCOPES): Promise<string> {
+async function cliToken(
+  scopes: string = SCOPES,
+  tiers: readonly string[] = ['nonprod', 'prod'],
+): Promise<string> {
   await reauth()
   const verifier =
     'v'.repeat(20) + Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64url')
@@ -267,7 +270,7 @@ async function cliToken(scopes: string = SCOPES): Promise<string> {
     request,
     decision: 'allow',
     scopes: scopes.split(' '),
-    tiers: ['nonprod', 'prod'],
+    tiers,
     lifetimeDays: 30,
     acknowledgeProduction: true,
   })
@@ -627,6 +630,95 @@ describe('CLI step-up (ADR-0026)', () => {
 })
 
 describe('break-glass activation from the CLI (maturation BG)', () => {
+  it('shows nothing about a target outside the consent: it answers like an unknown one', async () => {
+    const world = await registryWorld(db)
+    const [prod, nonprod] = [
+      await placeTarget(db, world, 'prod'),
+      await placeTarget(db, world, 'nonprod'),
+    ]
+    const token = await cliToken(`${SCOPES} breakglass.activate`, ['nonprod'])
+    const ask = async (...targets: string[]) => {
+      const r = await cli(token, 'POST', '/api/v1/step-ups', {
+        action: 'breakglass.activate',
+        activation: {
+          targets,
+          request: {
+            rules: ['migration.staging-evidence'],
+            reason: 'Staging is unreachable today.',
+          },
+        },
+      })
+      const { requestId: _, ...body } = r.body
+      return { status: r.status, body }
+    }
+    expect((await ask(nonprod)).status).toBe(201)
+    const outside = await ask(prod)
+    expect([outside.status, outside.body.code]).toEqual([404, 'TARGET_NOT_FOUND'])
+    expect(outside).toEqual(await ask(newId('tgt', Date.now())))
+    expect((await ask(nonprod, prod)).status).toBe(404)
+  })
+
+  it('shows a step-up and the plan it is for only to the consent that may read them', async () => {
+    const world = await registryWorld(db)
+    const target = await placeTarget(db, world, 'prod')
+    const wide = await cliToken(`${SCOPES} breakglass.activate policy.manage access.read`)
+    const narrow = await cliToken(`${SCOPES} breakglass.activate policy.manage access.read`, [
+      'nonprod',
+    ])
+    const requested = await cli(wide, 'POST', '/api/v1/step-ups', {
+      action: 'breakglass.activate',
+      activation: {
+        targets: [target],
+        request: { rules: ['migration.staging-evidence'], reason: 'Staging is unreachable today.' },
+      },
+    })
+    const path = `/api/v1/step-ups/${requested.body.id}`
+    expect((await cli(wide, 'GET', path)).status).toBe(200)
+    expect((await cli(narrow, 'GET', path)).status).toBe(404)
+    expect((await cli(narrow, 'POST', `${path}/cancel`, {})).status).toBe(404)
+    expect((await owner.browser.call('GET', path)).body.state).toBe('pending')
+
+    const planned = await cli(wide, 'POST', '/api/v1/policy-settings/plans', {
+      scopeKind: 'target',
+      scopeId: target,
+      ruleId: 'data.read',
+      params: { mode: 'disabled' },
+    })
+    expect([planned.status, planned.body?.code]).toEqual([201, undefined])
+    const { id: planId, planHash } = planned.body
+    expect((await cli(narrow, 'GET', `/api/v1/plans/${planId}`)).status).toBe(404)
+    const apply = { action: 'plan.apply', planId }
+    expect((await cli(narrow, 'POST', '/api/v1/step-ups', apply)).body.code).toBe('NOT_FOUND')
+    const window = { action: 'authorization_window.create', plans: [{ planId, planHash }] }
+    expect((await cli(narrow, 'POST', '/api/v1/step-ups', window)).body.code).toBe('NOT_FOUND')
+    expect((await cli(wide, 'POST', '/api/v1/step-ups', apply)).status).toBe(201)
+  })
+
+  it('takes no activation for a database that was taken out of service', async () => {
+    const world = await registryWorld(db)
+    const target = await placeTarget(db, world, 'prod')
+    await db.asSuperuser(async (c) => {
+      await c.query('BEGIN')
+      await c.query('SET LOCAL session_replication_role = replica')
+      await c.query(`UPDATE registry.targets SET state = 'decommissioned' WHERE target_id = $1`, [
+        target,
+      ])
+      await c.query('COMMIT')
+    })
+    const token = await cliToken(`${SCOPES} breakglass.activate`)
+    const request = {
+      rules: ['migration.staging-evidence'],
+      reason: 'Staging is unreachable today.',
+    }
+    const asked = await cli(token, 'POST', '/api/v1/step-ups', {
+      action: 'breakglass.activate',
+      activation: { targets: [target], request },
+    })
+    expect(asked.body.code).toBe('TARGET_NOT_FOUND')
+    const path = `/api/v1/targets/${target}/break-glass-grants`
+    expect((await cli(token, 'POST', path, request)).body.code).toBe('TARGET_NOT_FOUND')
+  })
+
   it('needs a browser-confirmed step-up bound to the person and the grant, redeemed once', async () => {
     const world = await registryWorld(db)
     const target = await placeTarget(db, world, 'prod')

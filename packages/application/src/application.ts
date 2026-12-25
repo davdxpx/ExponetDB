@@ -81,6 +81,7 @@ import {
   type SessionContext,
   type StepUpAction,
   type StepUpBinding,
+  type StepUpReader,
   type SubjectRef,
   scopeChain,
   scopeOfBinding,
@@ -235,10 +236,12 @@ import {
   type RegistryActor,
   RegistryError,
   operationActor as registryOperationActor,
+  type TargetRecord,
   targetIdsOf,
 } from '@exponetdb/registry'
 import { AuditChainReader } from './audit-chain.ts'
 import { type AuditExportQuery, auditExportNdjson, readAuditExport } from './audit-export.ts'
+import { AUDIT_TARGET } from './audit-target.ts'
 import { BackupUseCases } from './backups.ts'
 import { activationDigest, activationSummary, BreakGlassUseCases } from './breakglass.ts'
 import { confirmationOf, productionWrite } from './confirmation.ts'
@@ -689,6 +692,14 @@ const REMEMBERED_BYTES = 32_768
 export function rememberedPlan(view: PlanView): JsonValue {
   const whole = json(view)
   return Buffer.byteLength(JSON.stringify(whole)) <= REMEMBERED_BYTES ? whole : { id: view.id }
+}
+
+/** Whose step-ups a caller sees: the person's own, and through the CLI only those its grant asked for. */
+function stepUpReader(caller: Caller): StepUpReader {
+  const identityId = identityOf(caller)
+  return caller.kind === 'bearer'
+    ? { identityId, grantId: ownCliGrant(caller.principal)?.grantId ?? null }
+    : { identityId }
 }
 
 export class Application {
@@ -1156,6 +1167,37 @@ export class Application {
   }
 
   /**
+   * The targets of an activation somebody is about to confirm: everything
+   * `breakglass.activate` asks for except the proof itself, which this
+   * confirmation is to bring. A target outside the person's reach answers
+   * like an unknown one (error-model.md §4), and nothing about it is shown.
+   */
+  async #activationTargets(
+    tx: Tx,
+    caller: Caller,
+    refs: readonly string[],
+  ): Promise<TargetRecord[]> {
+    const action = 'breakglass.activate'
+    await this.#admit(tx, action, caller)
+    const targets: TargetRecord[] = []
+    for (const ref of refs) {
+      const target = await findTarget(tx, ref)
+      if (target === undefined || target.state === 'decommissioned') {
+        throw new RegistryError('TARGET_NOT_FOUND')
+      }
+      if (targets.some((t) => t.targetId === target.targetId)) continue
+      try {
+        await this.#authorize(tx, action, caller, { kind: 'target', targetId: target.targetId })
+      } catch (error) {
+        // The proof is the last thing the engine asks for: everything before it holds.
+        if (!(error instanceof AuthError) || error.code !== 'REAUTH_REQUIRED') throw error
+      }
+      targets.push(target)
+    }
+    return targets
+  }
+
+  /**
    * A re-authentication that confirms one break-glass activation (REV-BG F-3, Web): the content
    * is resolved first (an unknown target refuses before any proof is made), and a successful
    * proof is recorded bound to the activation digest, the same digest the CLI's step-up binds.
@@ -1172,13 +1214,11 @@ export class Application {
     const digest = await this.#d.auth.store.transaction(
       'application.breakglass.proof_content',
       async (tx) => {
-        const targets: string[] = []
-        for (const ref of binding.targets) {
-          const target = await findTarget(tx, ref)
-          if (target === undefined) throw new RegistryError('TARGET_NOT_FOUND')
-          if (!targets.includes(target.targetId)) targets.push(target.targetId)
-        }
-        return activationDigest(targets, binding.request)
+        const targets = await this.#activationTargets(tx, sessionCaller(session), binding.targets)
+        return activationDigest(
+          targets.map((t) => t.targetId),
+          binding.request,
+        )
       },
     )
     const outcome = await run()
@@ -1929,6 +1969,14 @@ export class Application {
     return decision.allowed
   }
 
+  /** Whether `GET /plans/{id}` would show the plan to the caller. */
+  #mayReadPlan(q: Queryable, caller: Caller, plan: PlanRecord): Promise<boolean> {
+    return this.#mayRead(q, caller, 'plan.get', plan.kind, {
+      kind: 'plan',
+      subject: subjectOf(plan),
+    })
+  }
+
   async plan(caller: Caller, planId: string): Promise<PlanRead> {
     return this.#d.auth.store.transaction('application.plan.get', async (tx) => {
       const plan = isId('pln', planId) ? await readPlan(tx, planId) : undefined
@@ -2098,9 +2146,10 @@ export class Application {
   /**
    * Audit events, newest first (`audit.search`): `audit.read` at the
    * installation for everything, or covering one target for its events
-   * only (`target`). Without a target, a person or a grant that may not read
-   * everything gets the events of the targets they may. Actors stay pseudonymous; a change description, the
-   * request pseudonyms and the decision are not part of the read view.
+   * only (`target`; {@link AUDIT_TARGET} says which those are). Without a
+   * target, a person or a grant that may not read everything gets the events
+   * of the targets they may. Actors stay pseudonymous; a change description,
+   * the request pseudonyms and the decision are not part of the read view.
    */
   async auditEvents(
     caller: Caller,
@@ -2136,12 +2185,14 @@ export class Application {
         caller,
         query.target === undefined ? INSTALLATION : { kind: 'target', targetId: query.target },
       )
+      // Compiling the query takes longer than reading a page with it.
+      await tx.query('application.audit.search.jit', 'SET LOCAL jit = off')
       const { rows } = await tx.query(
         'application.audit.search',
         `SELECT seq, event FROM audit.audit_events
           WHERE ($1::timestamptz IS NULL OR occurred_at >= $1)
             AND ($2::timestamptz IS NULL OR occurred_at < $2)
-            AND ($3::text IS NULL OR event::jsonb -> 'subject' ->> 'targetId' = $3)
+            AND ($3::text IS NULL OR ${AUDIT_TARGET} = $3)
             AND ($4::text IS NULL OR action = $4)
             AND ($5::text IS NULL OR actor_id = $5)
             AND ($6::text IS NULL OR event::jsonb -> 'result' ->> 'status' = $6)
@@ -2210,11 +2261,13 @@ export class Application {
     const SCAN_LIMIT = 2000
     return this.#d.auth.store.transaction('application.audit.search', async (tx) => {
       await this.#admit(tx, 'audit.search', caller)
+      // Compiling the query takes longer than reading a page with it.
+      await tx.query('application.audit.search.jit', 'SET LOCAL jit = off')
       const { rows } = await tx.query(
         'application.audit.search.targets',
-        `SELECT seq, event, event::jsonb -> 'subject' ->> 'targetId' AS target_id
+        `SELECT seq, event, ${AUDIT_TARGET} AS target_id
            FROM audit.audit_events
-          WHERE event::jsonb -> 'subject' ->> 'targetId' IS NOT NULL
+          WHERE ${AUDIT_TARGET} IS NOT NULL
             AND ($1::timestamptz IS NULL OR occurred_at >= $1)
             AND ($2::timestamptz IS NULL OR occurred_at < $2)
             AND ($3::text IS NULL OR action = $3)
@@ -2666,7 +2719,8 @@ export class Application {
             NOT_WINDOWABLE.has(plan.kind) ||
             plan.actor.kind !== 'human' ||
             plan.actor.identityId !== grant.identityId ||
-            plan.actor.client !== 'cli'
+            plan.actor.client !== 'cli' ||
+            !(await this.#mayReadPlan(tx, caller, plan))
           ) {
             throw new AuthError('NOT_FOUND')
           }
@@ -2683,7 +2737,8 @@ export class Application {
           plan === undefined ||
           plan.state !== 'active' ||
           plan.actor.identityId !== grant.identityId ||
-          plan.actor.client !== 'cli'
+          plan.actor.client !== 'cli' ||
+          !(await this.#mayReadPlan(tx, caller, plan))
         ) {
           throw new AuthError('NOT_FOUND')
         }
@@ -2697,7 +2752,7 @@ export class Application {
         bound = { planId: plan.planId, planHash: plan.planHash, tokenId: null }
       } else if (body.action === 'breakglass.activate') {
         // Bound to the exact activation the person confirms (REV-BG F-3); the activation itself is
-        // authorized when the receipt is redeemed (break-glass.md §8.3).
+        // authorized again when the receipt is redeemed (break-glass.md §8.3).
         const activation = body.activation
         if (body.planId !== undefined || body.tokenId !== undefined || activation === undefined) {
           throw new RegistryError('VALIDATION_FAILED', {
@@ -2710,12 +2765,7 @@ export class Application {
             ],
           })
         }
-        const targets: { targetId: string; path: string; tier: string }[] = []
-        for (const ref of activation.targets) {
-          const target = await findTarget(tx, ref)
-          if (target === undefined) throw new RegistryError('TARGET_NOT_FOUND')
-          if (!targets.some((t) => t.targetId === target.targetId)) targets.push(target)
-        }
+        const targets = await this.#activationTargets(tx, caller, activation.targets)
         bound = {
           planId: null,
           planHash: activationDigest(
@@ -2810,7 +2860,7 @@ export class Application {
     await this.#admit(this.#d.auth.store, 'step_up.get', caller)
     const view = await readStepUp(
       this.#d.auth.store,
-      identityOf(caller),
+      stepUpReader(caller),
       stepUpId,
       this.publicOrigin,
     )
@@ -2855,7 +2905,7 @@ export class Application {
       await this.#admit(tx, 'step_up.cancel', caller)
       return this.#withPlans(
         tx,
-        await cancelStepUp(tx, identityOf(caller), stepUpId, this.publicOrigin),
+        await cancelStepUp(tx, stepUpReader(caller), stepUpId, this.publicOrigin),
       )
     })
   }

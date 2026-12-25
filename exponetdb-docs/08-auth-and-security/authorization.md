@@ -161,7 +161,7 @@ engine decides; the delegation can only take away.
   never names anything else. `node.list` lists the nodes whose server the
   grant covers (the server's tier as above; a server without a known tier
   passes only an unrestricted grant); `audit.search` without a target lists
-  the events whose subject names a target the grant covers and whose audit
+  the events about a target ([`audit.md` §5](../02-control-plane/audit.md#5-reading)) the grant covers and whose audit
   the identity may read (installation-wide events never); `operation.list`
   and `plan.list` already decide each item. Each list examines at most
   2 000 candidates per call and continues with its cursor. The same use

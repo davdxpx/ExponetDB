@@ -16,6 +16,10 @@ export const CATALOG_STALE_AFTER_MS = 30 * 60_000
 /** How far an observed time may lie in the future (clock skew) before it is not believed. */
 export const FUTURE_TOLERANCE_MS = 5 * 60_000
 export const ARCHIVE_STALE_AFTER_MS = 10 * 60_000
+/** A health sample is taken every 15 s and asks for archiving once a minute: older is not "now". */
+export const ARCHIVING_STALE_AFTER_MS = 3 * 60_000
+/** A file that was archived this recently shows that archiving does not stand still. */
+export const ARCHIVED_RECENTLY_MS = 10 * 60_000
 /** A lock's rules can be changed at the provider: its experiment is repeated within a year. */
 export const LOCK_PROOF_MAX_AGE_MS = 365 * 86_400_000
 
@@ -80,6 +84,17 @@ export interface ArchiveFact {
   readonly observedAtMs: number
 }
 
+/**
+ * Whether files stand still (health.md §3.1): files wait and none leaves, or files leave or none
+ * waits. The newest health sample of a database on the cluster says it, and the agent.
+ */
+export interface ArchivingFact {
+  readonly stalled: boolean
+  /** PostgreSQL counted the last attempt as failed. */
+  readonly attemptFailed: boolean
+  readonly observedAtMs: number
+}
+
 export interface DrillFact {
   readonly id: string
   readonly mode: 'control_plane' | 'offline_runbook'
@@ -104,6 +119,10 @@ export interface ProtectionInput {
   readonly backups: readonly BackupFact[]
   readonly wal: readonly WalFact[]
   readonly archive: ArchiveFact | null
+  /** Null: no health sample could read it, or no database of the cluster is watched. */
+  readonly archiving: ArchivingFact | null
+  /** Null: the agent does not know (one without `wal.archive_status@2`, or an unreadable list). */
+  readonly agentArchiving: ArchivingFact | null
   readonly drills: readonly DrillFact[]
   readonly policy: PolicyFact | null
   /** The node's reported clock skew (absolute), when known. */
@@ -225,6 +244,42 @@ function uncountedReason(
   return newest.beforeTimelineChange ? 'checked_before_timeline_change' : undefined
 }
 
+/**
+ * Whether files stand still, by the newest answer: the health sample of a database and the agent
+ * put the same question to the server. An older "stands still" is over once a newer answer says so.
+ */
+function newestArchiving(input: ProtectionInput): ArchivingFact | null {
+  const within = (fact: ArchivingFact | null, ms: number) =>
+    fact !== null && input.nowMs - fact.observedAtMs <= ms ? fact : null
+  const sample = within(input.archiving, ARCHIVING_STALE_AFTER_MS)
+  const agent = within(input.agentArchiving, ARCHIVE_STALE_AFTER_MS)
+  if (sample === null || agent === null) return sample ?? agent
+  return agent.observedAtMs > sample.observedAtMs ? agent : sample
+}
+
+/**
+ * Whether archiving was failing or stood still, and when that was read; null when nothing says it.
+ * The counters alone do not: PostgreSQL never counts a command that hangs.
+ */
+export function archivingFailing(input: ProtectionInput): {
+  readonly failing: boolean | null
+  readonly atMs: number | null
+} {
+  const { archive, nowMs } = input
+  if (archive?.failing === true) return { failing: true, atMs: archive.observedAtMs }
+  const newest = newestArchiving(input)
+  if (newest !== null) return { failing: newest.stalled, atMs: newest.observedAtMs }
+  return {
+    failing: archivedRecently(archive, nowMs) ? false : null,
+    atMs: archive?.observedAtMs ?? null,
+  }
+}
+
+function archivedRecently(archive: ArchiveFact | null, nowMs: number): boolean {
+  const at = archive?.lastArchivedAtMs ?? null
+  return at !== null && at <= nowMs + FUTURE_TOLERANCE_MS && nowMs - at <= ARCHIVED_RECENTLY_MS
+}
+
 export function computeProtection(input: ProtectionInput): BackupProtection {
   const { nowMs } = input
   const reasons = new Set<Reason>()
@@ -281,12 +336,20 @@ export function computeProtection(input: ProtectionInput): BackupProtection {
     if (uncounted !== undefined) reasons.add(uncounted)
   }
 
-  // WAL: the archive must be observed recently and not failing to count as a basis.
+  // WAL: the archive must be observed recently and neither fail nor stand still to count as a basis.
+  const archiving = newestArchiving(input)
   const archiveOk =
     input.archive !== null &&
     !input.archive.failing &&
+    archiving?.stalled !== true &&
     nowMs - input.archive.observedAtMs <= ARCHIVE_STALE_AFTER_MS
-  if (input.archive?.failing === true) reasons.add('wal_archive_failing')
+  if (input.archive?.failing === true || (archiving?.stalled && archiving.attemptFailed)) {
+    reasons.add('wal_archive_failing')
+  } else if (archiving?.stalled === true) {
+    reasons.add('wal_archive_stalled')
+  } else if (archiving === null && live.length > 0 && !archivedRecently(input.archive, nowMs)) {
+    reasons.add('wal_archive_unknown')
+  }
   const wal = input.wal.filter(
     (w) => readableIds.has(w.repositoryId) && offHostIds.has(w.repositoryId),
   )
@@ -398,6 +461,7 @@ export function computeProtection(input: ProtectionInput): BackupProtection {
     state = 'unprotected'
   } else if (
     has('wal_archive_failing') ||
+    has('wal_archive_stalled') ||
     has('wal_gap') ||
     has('checked_before_timeline_change') ||
     has('rpo_above_objective') ||
@@ -416,6 +480,7 @@ export function computeProtection(input: ProtectionInput): BackupProtection {
     // Nothing is known to be wrong, and a proof is missing or too old.
     drillState !== 'passed_in_cadence' ||
     has('wal_continuity_unproven') ||
+    has('wal_archive_unknown') ||
     has('lock_not_proven') ||
     has('subkey_check_missing')
   ) {

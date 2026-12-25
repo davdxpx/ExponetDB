@@ -262,7 +262,9 @@ export class BreakGlassUseCases {
     const targets: NonNullable<Awaited<ReturnType<typeof findTarget>>>[] = []
     for (const ref of refs) {
       const target = await findTarget(this.#h.store, ref)
-      if (target === undefined) throw new RegistryError('TARGET_NOT_FOUND')
+      if (target === undefined || target.state === 'decommissioned') {
+        throw new RegistryError('TARGET_NOT_FOUND')
+      }
       if (!targets.some((t) => t.targetId === target.targetId)) targets.push(target)
     }
     // A CLI request carries a step-up receipt (ADR-0026) that is matched in the transaction; the

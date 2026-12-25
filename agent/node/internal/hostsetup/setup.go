@@ -424,6 +424,11 @@ func (h *Host) choose(ctx context.Context, plan *Plan, names []string) error {
 			}
 			return fmt.Errorf("%w. To leave this cluster out, name the others with --cluster", err)
 		}
+		if mine == nil {
+			if err := h.checkSystemSchema(ctx, &c); err != nil {
+				return refuse(err)
+			}
+		}
 		if err := h.readFacts(ctx, &c); err != nil {
 			return refuse(err)
 		}

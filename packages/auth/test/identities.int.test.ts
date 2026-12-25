@@ -243,6 +243,10 @@ describe('invitations', () => {
         'dev@example.test',
         PASSWORD,
       )
+      // Only the identity bucket is under test: the password step starts afresh each time.
+      await h.db.asSuperuser(async (c) => {
+        await c.query(`DELETE FROM auth.rate_limits WHERE bucket LIKE 'acct:%'`)
+      })
       const failed = await totpLogin(h.deps, meta(), ceremonyHandle(step), '000000')
       expect(errorCode(failed)).toBe('AUTHENTICATION_FAILED')
       // Delivery runs after commit (the application layer does this for every ceremony).

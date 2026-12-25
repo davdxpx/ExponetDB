@@ -404,6 +404,62 @@ describe('the storage of the backups', () => {
     expect(await findings()).not.toContain('backup_catalog_divergence')
   })
 
+  it('is written to by a command that hangs: the agent names the files that wait, an older one its counters', async () => {
+    const [node] = await w.sql(`SELECT capabilities FROM nodes.nodes WHERE state = 'active'`)
+    const offered: { name: string; major: number }[] = node?.['capabilities'] ?? []
+    const knows = offered.some((c) => c.name === 'wal.archive_status' && c.major === 2)
+    if (process.env['EXDB_NODE_AGENT_RELEASE'] === undefined) expect(knows).toBe(true)
+    const command = async (text: string) => {
+      await w.psql(`ALTER SYSTEM SET archive_command = '${text}'`)
+      await w.psql('SELECT pg_reload_conf()')
+    }
+    const told = async () => {
+      expect((await refresh()).state).toBe('succeeded')
+      const [row] = await w.sql(
+        `SELECT capability, result FROM nodes.observations
+          WHERE capability LIKE 'wal.archive_status@%' ORDER BY observed_at DESC LIMIT 1`,
+      )
+      expect(row?.['capability']).toBe(`wal.archive_status@${knows ? 2 : 1}`)
+      return row?.['result'] as { failedCount: number; stalledSeconds?: number | null }
+    }
+    const push = await w.psql('SHOW archive_command')
+    const before = await told()
+    try {
+      await command('sleep 600')
+      await w.psql('CREATE TABLE public.written_while_it_hangs (id int)')
+      await w.psql('SELECT pg_switch_wal()')
+      await eventually(
+        'the command to hang',
+        () => run('pgrep', ['-u', 'postgres', '-x', 'sleep']).catch(() => null),
+        (running) => running !== null,
+        30_000,
+      )
+      await new Promise((resolve) => setTimeout(resolve, 2_000))
+      const hanging = await told()
+      // PostgreSQL itself counts nothing.
+      expect(hanging.failedCount).toBe(before.failedCount)
+      if (knows) {
+        expect(hanging).toMatchObject({
+          waitingFiles: expect.any(Number),
+          oldestWaitingAt: expect.any(String),
+        })
+        expect(hanging.stalledSeconds).toBeGreaterThan(0)
+      }
+    } finally {
+      await command(push)
+      await run('pkill', ['-u', 'postgres', '-x', 'sleep']).catch(() => undefined)
+    }
+    await eventually(
+      'the archive to catch up',
+      () => run('bash', ['-c', `ls ${w.instance.dataDirectory}/pg_wal/archive_status`]),
+      ({ stdout }) => !stdout.includes('.ready'),
+      120_000,
+    )
+    const after = await told()
+    if (knows) expect(after).toMatchObject({ waitingFiles: 0, stalledSeconds: null })
+    await showsTheTruth()
+  })
+
   it('is away while the database writes: the archive is shown as failing until it has caught up', async () => {
     const archive = async () => {
       await w.inspect('wal.archive_status@1')
