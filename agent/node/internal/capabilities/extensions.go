@@ -56,7 +56,7 @@ type extensionsInspect struct {
 }
 
 func (p extensionsInspect) Run(ctx context.Context, job *verify.Job, run *agent.Run) (canon.Object, error) {
-	_, c, err := p.env.session(ctx, job.Args, text(job.Args, "database"))
+	_, c, err := p.env.session(ctx, run, job.Args, text(job.Args, "database"))
 	if err != nil {
 		return nil, err
 	}
@@ -147,7 +147,7 @@ func holdEventTriggers(ctx context.Context, c *pgwire.Conn) (canon.Array, error)
 // with CASCADE: a dependency is its own step. No event trigger runs for it. A version the server does not
 // have (a missing package) is refused before anything changes.
 func (p extensionsApply) Run(ctx context.Context, job *verify.Job, run *agent.Run) (canon.Object, error) {
-	_, c, err := p.env.session(ctx, job.Args, text(job.Args, "database"))
+	_, c, err := p.env.session(ctx, run, job.Args, text(job.Args, "database"))
 	if err != nil {
 		return nil, err
 	}
@@ -229,14 +229,14 @@ func (p extensionsApply) Run(ctx context.Context, job *verify.Job, run *agent.Ru
 type walStatus struct{ clusterBound }
 
 func (p walStatus) Run(ctx context.Context, job *verify.Job, run *agent.Run) (canon.Object, error) {
-	_, c, err := p.env.session(ctx, job.Args, "")
+	_, c, err := p.env.session(ctx, run, job.Args, "")
 	if err != nil {
 		return nil, err
 	}
 	defer c.Close()
 	rows, err := c.Query(ctx, `SELECT CASE WHEN pg_catalog.pg_is_in_recovery() THEN NULL ELSE pg_catalog.pg_current_wal_lsn()::text END AS lsn,
 		(SELECT coalesce(sum(size), 0) FROM pg_catalog.pg_ls_waldir()) AS bytes,
-		current_setting('max_wal_size') AS max, w.wal_records, w.wal_bytes
+		pg_catalog.current_setting('max_wal_size'::pg_catalog.text) AS max, w.wal_records, w.wal_bytes
 		FROM pg_catalog.pg_stat_wal w`)
 	if err != nil {
 		return nil, err
@@ -312,12 +312,16 @@ SELECT w.files, w.oldest,
 	archivingDeadline = 2 * time.Second
 )
 
-// waitingFiles asks for the files that wait for the archive. Whatever keeps
+// waitingFiles asks for the files that wait for the archive, once the system
+// schema is found a superuser's alone (Conn.CheckSystemSchema). Whatever keeps
 // it from an answer leaves the three values null, "not known": the counters
 // of the archiver are read before and stay valid.
 func waitingFiles(ctx context.Context, c *pgwire.Conn) (files, oldest, stalled any) {
 	ctx, cancel := context.WithTimeout(ctx, archivingDeadline+time.Second)
 	defer cancel()
+	if c.CheckSystemSchema(ctx, pgwire.SystemSchemaLimit) != nil {
+		return nil, nil, nil
+	}
 	busy, err := c.Query(ctx, archivingBusySQL)
 	if err != nil || busy.Each()[0].Bool("busy") {
 		return nil, nil, nil
@@ -341,15 +345,16 @@ func waitingFiles(ctx context.Context, c *pgwire.Conn) (files, oldest, stalled a
 }
 
 func (p walArchiveStatus) Run(ctx context.Context, job *verify.Job, run *agent.Run) (canon.Object, error) {
-	_, c, err := p.env.session(ctx, job.Args, "")
+	// Not session: the restore points of the backups count on this answer.
+	_, c, err := p.env.identified(ctx, job.Args, "")
 	if err != nil {
 		return nil, err
 	}
 	defer c.Close()
-	rows, err := c.Query(ctx, `SELECT current_setting('archive_mode') AS mode, archived_count, failed_count,
-		last_archived_wal, last_archived_time, last_failed_wal, last_failed_time FROM pg_catalog.pg_stat_archiver`)
+	rows, err := c.Query(ctx, `SELECT pg_catalog.current_setting('archive_mode'::pg_catalog.text) AS mode, archived_count, failed_count,
+		last_archived_wal, last_archived_time, last_failed_wal, last_failed_time FROM pg_catalog.pg_stat_get_archiver()`)
 	if err != nil {
-		return nil, err
+		return nil, c.SharedIfNotUnique(err)
 	}
 	r := rows.Each()[0]
 	name := func(col string) any {

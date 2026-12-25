@@ -458,6 +458,23 @@ Capabilities outside Wave 5 (backups and restore, `packages.apply_update`,
   extension brought along (pgaudit has some): a person disables them for the
   change, and one that a step of the change creates runs for the steps after
   it, so such an extension comes last or in a change of its own.
+- **Whose the system schema is.** Before a job begins, and before the setup or
+  the removal does, the node asks whether the schema `pg_catalog` of the
+  database it works in is a superuser's alone: no other role holds the right to
+  create objects there or owns the schema, a relation, a type, a function or an
+  operator in it. What an extension puts there belongs to a superuser and is
+  fine. Otherwise nothing begins, and the operation says `system_schema_shared`
+  with what to do (for a standby: at its primary). A job that gets no answer
+  within five seconds does not begin either and says `system_schema_unread`.
+  PostgreSQL itself never gives that right away, only a superuser does, per
+  database. An operation that began to change the host comes to its end: the
+  journal has its beginning before the change and after a restart, and so has
+  the record of an interrupted setup or removal; a job that only reads begins
+  nothing. Backups, restores, their restore points (`wal.archive_status`, whose
+  files that wait are then not known) and the update of the agent do not depend
+  on the answer. The heartbeat then says that the server runs, with its numbers
+  unread. A capability of the catalog is sorted in
+  `agent/node/internal/capabilities/schemacheck_test.go`.
 - **What a session takes from a database.** Every session of the agent, the
   helper, the replication steps, the setup and the removal sets these itself, with the startup, so
   that a value stored for the database or a role does not apply:

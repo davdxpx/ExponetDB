@@ -157,7 +157,7 @@ func (s *rolesState) holds(role string, database *string, name string, value *st
 type rolesInspect struct{ clusterBound }
 
 func (p rolesInspect) Run(ctx context.Context, job *verify.Job, run *agent.Run) (canon.Object, error) {
-	_, c, err := p.env.session(ctx, job.Args, "")
+	_, c, err := p.env.session(ctx, run, job.Args, "")
 	if err != nil {
 		return nil, err
 	}
@@ -307,7 +307,7 @@ func settingClass(ctx context.Context, c *pgwire.Conn, name string) (string, err
 }
 
 func (p rolesPlan) Run(ctx context.Context, job *verify.Job, run *agent.Run) (canon.Object, error) {
-	_, c, err := p.env.session(ctx, job.Args, "")
+	_, c, err := p.env.session(ctx, run, job.Args, "")
 	if err != nil {
 		return nil, err
 	}
@@ -500,7 +500,7 @@ func boolWord(b bool) string {
 // transaction, and a verifier never appears in a statement's text: it is a
 // session value the statement reads.
 func (p rolesApply) Run(ctx context.Context, job *verify.Job, run *agent.Run) (canon.Object, error) {
-	_, c, err := p.env.session(ctx, job.Args, "")
+	_, c, err := p.env.session(ctx, run, job.Args, "")
 	if err != nil {
 		return nil, err
 	}
@@ -607,7 +607,7 @@ func (p rolesApply) apply(ctx context.Context, c *pgwire.Conn, s *rolesState, ru
 		}
 		err := c.Exec(ctx, `DO $do$ BEGIN
 			EXECUTE pg_catalog.format('ALTER ROLE %I PASSWORD %L',
-				pg_catalog.current_setting('exponetdb.role'), pg_catalog.current_setting('exponetdb.verifier'));
+				pg_catalog.current_setting('exponetdb.role'::pg_catalog.text), pg_catalog.current_setting('exponetdb.verifier'::pg_catalog.text));
 			END $do$`)
 		_ = c.Exec(ctx, `SELECT pg_catalog.set_config('exponetdb.verifier', '', true)`)
 		return err

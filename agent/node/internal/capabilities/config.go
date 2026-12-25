@@ -33,7 +33,7 @@ type setting struct {
 // readFile reads a server-side file as the superuser can (nil when absent).
 func readFile(ctx context.Context, c *pgwire.Conn, path string) ([]byte, bool, error) {
 	rows, err := c.Query(ctx, `SELECT CASE WHEN (pg_catalog.pg_stat_file($1, true)).size IS NULL THEN NULL
-		ELSE pg_catalog.pg_read_binary_file($1) END AS content`, path)
+		ELSE pg_catalog.pg_read_binary_file($1::pg_catalog.text) END AS content`, path)
 	if err != nil {
 		return nil, false, err
 	}
@@ -245,7 +245,7 @@ func (e *Env) inspectConfig(ctx context.Context, c *pgwire.Conn, in config.Insta
 	// set there as "override" when PostgreSQL recomputed it at startup, and
 	// such a value wins over a file line at every restart (G6 finding A4).
 	// Names only; the file is never exported.
-	opts, err := c.Query(ctx, `SELECT pg_catalog.pg_read_file('postmaster.opts') AS opts`)
+	opts, err := c.Query(ctx, `SELECT pg_catalog.pg_read_file('postmaster.opts'::pg_catalog.text) AS opts`)
 	if err != nil {
 		return nil, err
 	}
@@ -363,7 +363,7 @@ func (e *Env) inspectConfig(ctx context.Context, c *pgwire.Conn, in config.Insta
 type configInspect struct{ clusterBound }
 
 func (p configInspect) Run(ctx context.Context, job *verify.Job, run *agent.Run) (canon.Object, error) {
-	in, c, err := p.env.session(ctx, job.Args, "")
+	in, c, err := p.env.session(ctx, run, job.Args, "")
 	if err != nil {
 		return nil, err
 	}
@@ -430,7 +430,7 @@ func managedLine(rows []pgwire.Row, fragment, name string, requested *string, ty
 }
 
 func (p configPlan) Run(ctx context.Context, job *verify.Job, run *agent.Run) (canon.Object, error) {
-	in, c, err := p.env.session(ctx, job.Args, "")
+	in, c, err := p.env.session(ctx, run, job.Args, "")
 	if err != nil {
 		return nil, err
 	}
@@ -626,7 +626,7 @@ type configApply struct{ clusterBound }
 // managed fragment with the plan's changes only (every other line stays on
 // the host as it is), reloads when asked and reports what PostgreSQL loaded.
 func (p configApply) Run(ctx context.Context, job *verify.Job, run *agent.Run) (canon.Object, error) {
-	in, c, err := p.env.session(ctx, job.Args, "")
+	in, c, err := p.env.session(ctx, run, job.Args, "")
 	if err != nil {
 		return nil, err
 	}

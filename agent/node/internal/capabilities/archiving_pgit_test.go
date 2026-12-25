@@ -94,6 +94,15 @@ func TestArchiveStatusNamesWhatWaits(t *testing.T) {
 			t.Fatalf("%s", mustJSON(o))
 		}
 
+		// Nor are they known where the system schema is not a superuser's alone.
+		h.sql(`GRANT CREATE ON SCHEMA pg_catalog TO PUBLIC`)
+		o = status()
+		h.sql(`REVOKE CREATE ON SCHEMA pg_catalog FROM PUBLIC`)
+		unknown(o, "a shared system schema")
+		if field(o, "archiveMode") != `"on"` {
+			t.Fatalf("%s", mustJSON(o))
+		}
+
 		// A list that does not come leaves the counters, and only the three values are missing.
 		slow, err := pgwire.Connect(context.Background(), pgwire.Options{SocketDirectory: h.in.SocketDirectory, Port: h.in.Port,
 			User: "exponetdb_node", Database: "postgres", Settings: []string{"allow_system_table_mods=on"}})

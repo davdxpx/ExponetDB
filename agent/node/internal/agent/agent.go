@@ -1003,6 +1003,7 @@ func (a *Agent) execute(ctx context.Context, job *verify.Job) {
 	}
 	c, _ := a.registry.Get(job.Capability)
 	run := a.newRun(ctx, job, c)
+	run.Continues = a.journal.Began(job.OperationID)
 	a.mu.Lock()
 	installationID, secret := a.st.InstallationID, state.Seed(a.id.NodeEncryptionSecret)
 	a.mu.Unlock()

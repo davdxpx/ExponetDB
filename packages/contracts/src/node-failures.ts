@@ -38,6 +38,8 @@ export const NODE_FAILURE_REASONS = [
   'run_limit',
   'interrupted',
   'result_invalid',
+  'system_schema_shared',
+  'system_schema_unread',
   'capability_failed',
   'proof_invalid',
   // No statement of the node proves an end.
