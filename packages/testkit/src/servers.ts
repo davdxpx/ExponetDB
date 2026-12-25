@@ -261,6 +261,19 @@ export async function withClusterGlobalsFrozen<T>(s: TestServer, fn: () => Promi
   })
 }
 
+/**
+ * The longest one statement of a suite's turn on a shared server may take (building a template,
+ * setting the roles). The others wait for the turn to end, in hooks with minutes of patience, so
+ * a statement that hangs must fail in the suite that runs it, by name, and give the turn back.
+ * Building the largest template takes seconds in all, under a minute on a very slow runner.
+ */
+const TURN_STATEMENT_MS = 120_000
+
+/** Bounds each statement of the session: PostgreSQL cancels one that runs longer (57014). */
+export async function boundStatements(c: pg.Client, ms = TURN_STATEMENT_MS): Promise<void> {
+  await c.query(`SET statement_timeout = ${Math.trunc(ms)}`)
+}
+
 /** A password for a test login role, derived from the run's superuser secret (stable across suites). */
 export function testRolePassword(role: string): string {
   return createHmac('sha256', testTargets().superuserPassword)
