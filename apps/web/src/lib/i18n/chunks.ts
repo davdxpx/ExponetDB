@@ -22,6 +22,7 @@ export const CHUNK_NAMES = [
   'performance',
   'backups',
   'infrastructure',
+  'database-access',
 ] as const
 export type ChunkName = (typeof CHUNK_NAMES)[number]
 
@@ -92,6 +93,8 @@ export const CHUNK_PARTS: Readonly<Record<ChunkName, readonly string[]>> = {
   backups: ['targetBackups', 'repositoryLifecycle'],
   // The pages of servers, clusters, nodes and certificates; what others show too is in `app`.
   infrastructure: ['infrastructure'],
+  // Who may do what in a database: its own page only.
+  'database-access': ['databaseAccess'],
 }
 
 type ChunkModule = { readonly messages: Readonly<Record<string, string>> }
@@ -109,6 +112,7 @@ export const CHUNK_LOADERS: Readonly<Record<ChunkName, () => Promise<ChunkModule
   performance: () => import('./chunks/catalog-performance.ts'),
   backups: () => import('./chunks/catalog-backups.ts'),
   infrastructure: () => import('./chunks/catalog-infrastructure.ts'),
+  'database-access': () => import('./chunks/catalog-database-access.ts'),
 }
 
 /** The pages that work without a session: no shell, only the sign-in and enrollment words. */
@@ -172,6 +176,7 @@ export function chunksForPath(pathname: string): readonly ChunkName[] {
   if (PERFORMANCE.test(path)) chunks.add('performance')
   if (BACKUPS.test(path)) chunks.add('backups')
   if (under(path, '/infrastructure')) chunks.add('infrastructure')
+  if (/^\/t\/[^/]+\/[^/]+\/[^/]+\/access$/.test(path)) chunks.add('database-access')
   return [...chunks]
 }
 

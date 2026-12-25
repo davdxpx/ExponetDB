@@ -13,23 +13,6 @@ import (
 // whatever its outcome (ADR-0025). The step this agent journals after
 // reload returned must be that name, and every capability the contracts
 // give a reload step must be one this agent implements with an effect step.
-// The Control Plane reads the same proof for the access rules from the names
-// of these steps (HbaApplyKind.verify): renamed ones would prove nothing.
-func TestTheStepsOfTheAccessRulesKeepTheirNames(t *testing.T) {
-	source, err := os.ReadFile("hba.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	at := 0
-	for _, name := range []string{"write_file", "restore", "reload"} {
-		i := strings.Index(string(source[at:]), `step(run, "`+name+`")`)
-		if i < 0 {
-			t.Fatalf("hba.go journals no step %q after the ones before it", name)
-		}
-		at += i
-	}
-}
-
 func TestReloadStepIsTheContracts(t *testing.T) {
 	v, err := schema.Protocol()
 	if err != nil {
@@ -56,5 +39,23 @@ func TestReloadStepIsTheContracts(t *testing.T) {
 	}
 	if v.ReloadStep("postgres.config.inspect@2") != "" || v.ReloadStep("postgres.hba.apply@2") != "" {
 		t.Fatal("only capabilities whose statement proves a reload carry a reload step")
+	}
+}
+
+// The Control Plane reads the same proof for the access rules from the names
+// of these steps (HbaApplyKind.verify): renamed ones would prove nothing. What
+// takes the change back is written before the steps that need it.
+func TestTheStepsOfTheAccessRulesKeepTheirNames(t *testing.T) {
+	source, err := os.ReadFile("hba.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := 0
+	for _, name := range []string{"restore", "write_file", "reload"} {
+		i := strings.Index(string(source[at:]), `step(run, "`+name+`")`)
+		if i < 0 {
+			t.Fatalf("hba.go journals no step %q after the ones before it", name)
+		}
+		at += i
 	}
 }

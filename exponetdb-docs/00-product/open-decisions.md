@@ -93,7 +93,7 @@ to **[DECIDED]** with a link to the resolved entry.
 | OD-72 | A production baseline that covers bundles applied outside ExponetDB | **resolved 2026-11-04** (owner, REOSA production session) | build it: the baseline of a target can name stored bundles whose effect the imported history already holds; they become ledger rows of their own, checked by the baseline's verification | REOSA production as a managed target (P2 below) | decided |
 | OD-73 | The worker's own catalog refresh | **resolved 2026-11-09** (owner) | the worker plans and accepts `backup.catalog.refresh` as the system every 5 minutes per cluster with an observed repository, one open refresh at a time | the protection state of REOSA production (no longer `unknown` for want of a refresh); `BACKUP_REQUIRED` at production approvals | decided |
 | OD-74 | Break-glass without an external notification channel (maturation BG) | **open**; provisional decision D-2 built | (a) allow an acknowledged degraded mode: only in-product notification, capped at 30 minutes and 3 uses whatever the tier, independent review; an owner may require an external channel by policy parameter; (b) require an enabled external channel (webhook, later e-mail, OD-21) for every activation | nothing blocked; default (a) is built | yes, (a) recommended |
-| OD-75 | Co-sign or veto window for `critical` break-glass grants with two or more owners (maturation BG) | **open**; provisional decision D-3 (none) built | (a) none: activation proceeds, independent review after; (b) a veto window: the other owners are told, any may approve at once or veto, without a veto the activation proceeds after 10 minutes; (c) a required second owner's approval | nothing blocked; default (a) is built | yes, (b) recommended for `critical` |
+| OD-75 | Co-sign or veto window for `critical` break-glass grants with two or more owners (maturation BG) | **decided** (b), 2026-12-22 (under the owner's delegation, D-33; the owner can change it) | (a) none: activation proceeds, independent review after; (b) a veto window: the other owners are told, any may approve at once or veto, without a veto the activation proceeds after 10 minutes; (c) a required second owner's approval | nothing blocked; (b) is built | yes, to confirm |
 | OD-76 | The set of rules break-glass may override (maturation BG) | **open**; provisional decision D-4 built | (a) the code's set (five tagged rules), never an approval requirement, never the critical cooling period, the documents corrected to the code; within it D-19: no grant for connection plans, the terminate statement never ends replication or backup sessions; (b) a wider set | nothing blocked; default (a) is built | yes, (a) recommended |
 | OD-77 | Numeric defaults of break-glass (maturation BG) | **open**; provisional decision D-5 built as policy parameters | (a) as built: risk tiers elevated 120 min / 10 uses, high 60 / 5, critical 30 / 3, degraded 30 / 3; default 1 use (D-17); one active grant per person and target; 4 activations and 360 grant-minutes per day; review due at the end, overdue after 7 days; escalation after 15 minutes; (b) other values (owner-only parameter changes) | nothing blocked; default (a) is built | yes |
 | OD-86 | Verify-check details are target data | **open** (provisional default taken 2026-12-05, D-MIG-5) | on production a failing check's `detail` only for a person who may read production rows (`data.read`, `humans_only` for agents, no sensitive columns on the target); a marker for everyone else; nonprod unchanged | nothing (the default is built) | yes |
@@ -2367,17 +2367,24 @@ History:
 
 ## OD-75. Co-sign or veto window for critical break-glass grants
 
-- **Status.** OPEN (raised 2026-12-05 by the maturation workstream BG; discovery report
-  [`break-glass.md` §8.4](../14-roadmap/maturation/discovery/break-glass.md)). The provisional
-  decision [D-3](../14-roadmap/maturation/decisions.md) (none) is built.
+- **Status.** DECIDED: (b), 2026-12-22, under the owner's delegation; the owner can change it.
+  Reason: a grant that overrides the backup rule on production is the most dangerous one, and a
+  review afterwards comes too late for it. Ten minutes let another owner stop it without making
+  the access depend on somebody being reachable. Raised 2026-12-05 by the maturation workstream
+  BG; discovery report
+  [`break-glass.md` §8.4](../14-roadmap/maturation/discovery/break-glass.md). Recorded as
+  [D-33](../14-roadmap/maturation/decisions.md), which replaces the provisional D-3 (none).
 - **Question.** Where two or more owners exist, should a `critical` grant need a second owner
   before it takes effect?
 - **Options.** (a) None: the activation proceeds; the review afterwards must be independent.
   (b) A veto window: the other owners are told, any of them may approve at once or veto; without
   a veto the activation proceeds after 10 minutes. (c) A required approval of a second owner.
-- **Default if undecided.** (a), as built (D-3): break-glass is the path for when others are
-  unreachable. (b) is the recommended later option for `critical` grants; it is not built.
-- **Owner check.** Choose (a), (b) or (c); (b) and (c) need new work.
+- **As built.** `critical` grants wait 10 minutes while there is another owner; any owner or admin
+  may object by revoking, another owner may release at once. With one owner, and no
+  other in the last 24 hours, nothing changes.
+  Details: [operations-engine.md §8](../02-control-plane/operations-engine.md#8-break-glass).
+- **Owner check.** Confirm (b), or choose (a) or (c). The 10 minutes and the 24 hours for which a
+  former owner still counts are fixed in the database; other values need a new bundle.
 
 ## OD-76. The set of rules break-glass may override
 

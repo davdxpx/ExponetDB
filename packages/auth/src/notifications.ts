@@ -26,12 +26,29 @@ export const NOTIFICATION_KINDS = [
 ] as const
 export type NotificationKind = (typeof NOTIFICATION_KINDS)[number]
 
+/**
+ * What an announcement of a break-glass activation says (operations-engine.md §8): who, on which
+ * targets, which rules, from when it can be used while another owner can still object, and the
+ * page of each grant, where to object. In memory only, like the address; never the reason.
+ */
+export interface BreakGlassFacts {
+  readonly activatedBy: string | null
+  /** One grant per target; `url` is its page, where another owner objects to that grant alone. */
+  readonly grants: readonly { readonly target: string; readonly url: string }[]
+  readonly rules: readonly string[]
+  /** Null when the grant can be used at once (no objection window). */
+  readonly opensAt: string | null
+  readonly expiresAt: string | null
+}
+
 export interface OutboundNotification {
   readonly kind: NotificationKind
   /** Resolved at delivery time from the recipient identity; never stored with the notification. */
   readonly to: string
   /** One-time link for an invitation or recovery; in memory only. */
   readonly link?: string
+  /** For `breakglass.activated`. */
+  readonly breakGlass?: BreakGlassFacts
 }
 
 export type DeliveryResult =
@@ -62,6 +79,7 @@ export async function recordNotification(
     readonly subjectIdentityId?: IdentityId
     readonly to: string | null
     readonly link?: string
+    readonly breakGlass?: BreakGlassFacts
   },
 ): Promise<PendingDelivery | undefined> {
   const deliverable = channel !== undefined && input.to !== null
@@ -87,6 +105,7 @@ export async function recordNotification(
       kind: input.kind,
       to: input.to,
       ...(input.link === undefined ? {} : { link: input.link }),
+      ...(input.breakGlass === undefined ? {} : { breakGlass: input.breakGlass }),
     },
   }
 }

@@ -1,8 +1,8 @@
 import { type ChildProcess, execFile, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { chmod, chown, mkdir, mkdtemp, rm, statfs, writeFile } from 'node:fs/promises'
-import { connect, createServer } from 'node:net'
+import { chmod, chown, mkdir, mkdtemp, rename, rm, statfs, writeFile } from 'node:fs/promises'
+import { connect } from 'node:net'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
@@ -22,6 +22,7 @@ import { composeAccess } from '../../src/composition/access.ts'
 import type { GatewayConfig, ServeConfig, WorkerConfig } from '../../src/config/env.ts'
 import { createPublicApp, httpMetrics } from '../../src/interfaces/http/app.ts'
 import { runGateway, runWorker } from '../../src/roles/roles.ts'
+import { freePort } from './free-port.ts'
 import {
   type BrowserResponse,
   enrollOwner,
@@ -74,6 +75,14 @@ export const run = promisify(execFile)
 export function agentUpTo(version: string): boolean {
   const release = process.env['EXDB_NODE_AGENT_RELEASE']
   return release !== undefined && release.localeCompare(version, 'en', { numeric: true }) <= 0
+}
+
+/**
+ * The agent under test is of a release without `ability` (tooling/dev/agent-abilities.txt;
+ * mixed-versions.sh asks the history). Never true for the agent of this commit.
+ */
+export function agentLacks(ability: string): boolean {
+  return (process.env['EXDB_NODE_AGENT_LACKS'] ?? '').split(' ').includes(ability)
 }
 
 export interface Instance {
@@ -248,17 +257,6 @@ async function writeRecord(record: RunRecord): Promise<void> {
 }
 
 // ----- small helpers -----
-
-export async function freePort(): Promise<number> {
-  return new Promise((done) => {
-    const s = createServer()
-    s.listen(0, '127.0.0.1', () => {
-      const address = s.address()
-      const port = typeof address === 'object' && address !== null ? address.port : 0
-      s.close(() => done(port))
-    })
-  })
-}
 
 export async function eventually<T>(
   what: string,
@@ -528,8 +526,8 @@ export class HostWorld {
   }
 
   /** The outcome and the journaled steps of the operation's one apply job. */
-  async statementOf(operationId: string) {
-    const jobs = await this.applyJobs(operationId)
+  async statementOf(operationId: string, capability?: string) {
+    const jobs = await this.applyJobs(operationId, capability)
     expect(jobs.length, `apply jobs of ${operationId}`).toBe(1)
     const rows = await this.sql(
       `SELECT completion->>'outcome' AS outcome, completion->'steps' AS steps FROM nodes.jobs WHERE job_id = $1`,
@@ -601,14 +599,24 @@ export class HostWorld {
   /** Arms the agent's failure seam once (`crash` kills it with SIGKILL; `hold` waits). */
   async inject(capability: string, point: string, action: 'crash' | 'hold') {
     const node = this.requireNode()
-    await writeFile(node.faults, `${capability} ${point} ${action}\n`, { mode: 0o600 })
-    await chown(node.faults, node.uid, node.gid)
+    // In one step: a job that is held at another point goes on and finds the new one.
+    const next = `${node.faults}.next`
+    await writeFile(next, `${capability} ${point} ${action}\n`, { mode: 0o600 })
+    await chown(next, node.uid, node.gid)
+    await rename(next, node.faults)
   }
 
   /** Arms the helper's failure seam once (root-owned). */
-  async injectHelper(op: string, point: string, action: 'crash' | 'hold') {
+  async injectHelper(
+    op: string,
+    point: string,
+    action: 'crash' | 'hold',
+    then?: { op: string; point: string },
+  ) {
     const node = this.requireNode()
-    await writeFile(node.helperFaults, `${op} ${point} ${action}\n`, { mode: 0o600 })
+    // `then`: a second crash, once the first one happened.
+    const next = then === undefined ? '' : `${then.op} ${then.point} crash\n`
+    await writeFile(node.helperFaults, `${op} ${point} ${action}\n${next}`, { mode: 0o600 })
   }
 
   /** A point in the logs: `logs(mark)` returns only what was written after it. */

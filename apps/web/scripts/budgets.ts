@@ -85,6 +85,8 @@ export const BUDGETS: Budgets = {
     // chunk stood at 39.8 kB of 40 and every signed-in page loaded these words: 9.5 kB,
     // 10.0 kB with everything under way then.
     'catalog-infrastructure': 11_000,
+    // Who may do what in a database, its own page only: 3.3 kB on 2026-12-23.
+    'catalog-database-access': 4_000,
   },
 }
 

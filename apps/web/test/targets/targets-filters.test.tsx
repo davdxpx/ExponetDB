@@ -60,8 +60,13 @@ function twoProducts(): World {
   return world
 }
 
+/** Opens the filters, which are closed while the address brings none. */
+function openFilters(): void {
+  fireEvent.click(screen.getByRole('button', { name: 'Filters' }))
+}
+
 async function ready(): Promise<void> {
-  await screen.findByRole('table', { name: 'Targets' })
+  await screen.findByRole('table', { name: 'Databases' })
 }
 
 describe('the product and project filters', () => {
@@ -83,6 +88,7 @@ describe('the product and project filters', () => {
     const world = twoProducts()
     const { router } = mountApp('/targets', world)
     await ready()
+    openFilters()
     const project = screen.getByLabelText('Project')
     expect(project).toBeDisabled()
     expect(
@@ -121,6 +127,7 @@ describe('the product and project filters', () => {
     const world = twoProducts()
     mountApp('/targets', world)
     await ready()
+    openFilters()
     const product = await screen.findByLabelText('Product')
     await waitFor(() => expect(within(product).getAllByRole('option')).toHaveLength(3))
     let release: () => void = () => {}
@@ -148,21 +155,19 @@ describe('the product and project filters', () => {
   it('says the server lists no target for a product after a successful empty read, not that nothing is registered', async () => {
     const world = twoProducts()
     mountApp('/targets?product=nothing', world)
-    expect(await screen.findByText('No target matches')).toBeInTheDocument()
+    expect(await screen.findByText('No database matches')).toBeInTheDocument()
     expect(
-      screen.getByText(
-        'The read succeeded and the server lists no target for this product and project.',
-      ),
+      screen.getByText('The list was read. This product and project have no database you may see.'),
     ).toBeInTheDocument()
-    expect(screen.queryByText('No target is registered')).toBeNull()
+    expect(screen.queryByText('No database is visible to you')).toBeNull()
     // The address names a product the list does not know: it stays visible, marked.
     expect(
       await within(screen.getByLabelText('Product')).findByRole('option', {
         name: 'nothing (not in the list)',
       }),
     ).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }))
-    expect(await screen.findByRole('table', { name: 'Targets' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Clear search and filters' }))
+    expect(await screen.findByRole('table', { name: 'Databases' })).toBeInTheDocument()
   })
 
   it('shows a failed read of the product list as failed, keeps the list and never claims there are no products', async () => {
@@ -190,6 +195,7 @@ describe('the product and project filters', () => {
     const world = twoProducts()
     const { queryClient } = mountApp('/targets', world)
     await ready()
+    openFilters()
     await waitFor(() =>
       expect(within(screen.getByLabelText('Product')).getAllByRole('option')).toHaveLength(3),
     )
@@ -207,6 +213,7 @@ describe('the product and project filters', () => {
     world.productsMore = true
     mountApp('/targets', world)
     await ready()
+    openFilters()
     expect(await screen.findByText('More products exist than this list shows.')).toBeInTheDocument()
     expect(world.gets('/api/v1/products')).toHaveLength(5)
   })
@@ -216,6 +223,7 @@ describe('the product and project filters', () => {
     world.products = []
     mountApp('/targets', world)
     await ready()
+    openFilters()
     expect(
       await screen.findByText('The read succeeded and no product is registered.'),
     ).toBeInTheDocument()

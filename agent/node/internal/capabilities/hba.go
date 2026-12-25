@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"strings"
+	"time"
 
 	"github.com/davdxpx/ExponetDB/agent/node/internal/agent"
 	"github.com/davdxpx/ExponetDB/agent/node/internal/canon"
@@ -364,11 +365,42 @@ func protectedOf(args canon.Object) []protectedAccess {
 	return out
 }
 
+// prolonged is ctx with a little more time after it ended: a job that is cut
+// off after the write leaves pg_hba.conf and what PostgreSQL loaded alike.
+func prolonged(ctx context.Context, more time.Duration) (context.Context, func()) {
+	out, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	stop := context.AfterFunc(ctx, func() {
+		select {
+		case <-out.Done():
+		case <-time.After(more):
+			cancel()
+		}
+	})
+	return out, func() { stop(); cancel() }
+}
+
+// reloadHba has PostgreSQL load a pg_hba.conf that nothing has checked. One with
+// errors or without any rule it refuses, and keeps the rules it had.
+func reloadHba(ctx context.Context, c *pgwire.Conn) error {
+	if err := reload(ctx, c); err != nil {
+		return err
+	}
+	rows, err := c.Query(ctx, `SELECT count(*) > 0 AND count(error) = 0 AS taken FROM pg_catalog.pg_hba_file_rules`)
+	if err != nil {
+		return err
+	}
+	if !rows.Each()[0].Bool("taken") {
+		return errors.New("it has errors or no rules")
+	}
+	return nil
+}
+
 // Run writes the managed block through the helper, checks the written file
 // before PostgreSQL loads it (parse errors, ExponetDB's own access still
 // accepted with its method), puts the previous file back and fails when
-// either check fails, reloads, and probes a fresh session afterwards (G5
-// item 7).
+// either check fails or could not be made, reloads, and probes a fresh session
+// afterwards (G5 item 7). From the write on, taking the change back and loading
+// it have a little more time than the job.
 func (p hbaApply) Run(ctx context.Context, job *verify.Job, run *agent.Run) (canon.Object, error) {
 	in, c, err := p.env.session(ctx, job.Args, "")
 	if err != nil {
@@ -384,22 +416,76 @@ func (p hbaApply) Run(ctx context.Context, job *verify.Job, run *agent.Run) (can
 	if err := step(run, "check"); err != nil {
 		return nil, err
 	}
-	if err := run.BeginEffect(); err != nil {
-		return nil, err
-	}
-	written, err := p.env.Helper.Call(ctx, helperproto.OpHbaWrite, job.Envelope)
+	longer, done := prolonged(ctx, agent.UndoLimit)
+	defer done()
+	// Loading the new rules leaves the rest of that time for the way back.
+	loading, loaded := prolonged(ctx, agent.UndoLimit/3)
+	defer loaded()
+	// Only this session has PostgreSQL load the file. It outlives a lockout, and
+	// the end of ctx, which can break the other one between two queries.
+	loader, err := p.env.connect(longer, in, "")
 	if err != nil {
 		return nil, err
 	}
-	if err := step(run, "write_file"); err != nil {
+	defer loader.Close()
+	onLoader := func(ctx context.Context, do func(context.Context, *pgwire.Conn) error) error {
+		err := do(ctx, loader)
+		if err == nil || errors.Is(err, errNotLoaded) || ctx.Err() != nil {
+			return err
+		}
+		// The session may have broken.
+		fresh, ferr := p.env.connect(ctx, in, "")
+		if ferr != nil {
+			return err
+		}
+		defer fresh.Close()
+		return do(ctx, fresh)
+	}
+	if err := p.env.beginWithHelper(ctx, run); err != nil {
 		return nil, err
 	}
-	restore := func(reason error) (canon.Object, error) {
-		if _, err := p.env.Helper.Call(ctx, helperproto.OpHbaRestore, job.Envelope); err != nil {
-			return nil, fmt.Errorf("%v; and the previous pg_hba.conf could not be restored: %w", reason, err)
+	// undo puts the previous file back and says so after reason. inEffect:
+	// PostgreSQL may work with the new rules already, so it loads the file again.
+	undo := func(reason error, inEffect bool) (canon.Object, error) {
+		// Without its end in the statement the file may be back or not.
+		_ = run.Step("restore", "running", nil)
+		_, err := p.env.Helper.Call(longer, helperproto.OpHbaRestore, job.Envelope)
+		said := "; the previous pg_hba.conf was restored"
+		var refusal *helperproto.ErrorBody
+		if err == nil {
+			_ = step(run, "restore")
+		} else {
+			if errors.As(err, &refusal) && !inEffect &&
+				(refusal.Code == helperproto.CodeReplayed || refusal.Code == helperproto.CodePreconditionFailed) {
+				return nil, reason // the file is not one that this job wrote
+			}
+			said = "; and the previous pg_hba.conf could not be restored: " + err.Error()
 		}
-		_ = step(run, "restore")
-		return nil, fmt.Errorf("the previous pg_hba.conf was restored: %w", reason)
+		// It may be back although the helper failed or did not answer. Only a
+		// reload journaled after the restore tells the Control Plane that
+		// PostgreSQL works with the previous rules (HbaApplyKind.hostState).
+		if inEffect {
+			if err := onLoader(longer, reloadHba); err != nil {
+				said += "; it is not confirmed that PostgreSQL loaded pg_hba.conf again: " + err.Error()
+			} else {
+				_ = step(run, StepReload)
+			}
+		}
+		return nil, fmt.Errorf("%w%s", reason, said)
+	}
+	restore := func(reason error) (canon.Object, error) { return undo(reason, false) }
+	written, err := p.env.Helper.Call(ctx, helperproto.OpHbaWrite, job.Envelope)
+	if err != nil {
+		// A refusal says that nothing was written, except when the write itself
+		// failed. Without an answer the file may be written, too.
+		var refusal *helperproto.ErrorBody
+		if errors.As(err, &refusal) && refusal.Code != helperproto.CodeFailed {
+			return nil, err
+		}
+		return restore(err)
+	}
+	if err := step(run, "write_file"); err != nil {
+		return restore(err)
 	}
 	errs, err := ruleErrors(ctx, c)
 	if err != nil {
@@ -429,22 +515,22 @@ func (p hbaApply) Run(ctx context.Context, job *verify.Job, run *agent.Run) (can
 			"matchedLine", line))
 	}
 	if err := step(run, "check_rules"); err != nil {
-		return nil, err
+		return restore(err)
 	}
-	if err := reload(ctx, c); err != nil {
-		return nil, err
+	if err := onLoader(loading, reload); err != nil {
+		return undo(err, true)
 	}
 	if err := step(run, "reload"); err != nil {
-		return nil, err
+		return undo(err, true)
 	}
 	// The probe: a fresh session of the agent's own access after the reload.
 	probe, err := p.env.connect(ctx, in, "")
 	if err != nil {
-		// The existing session is not affected by the reload: it loads the
-		// restored file again.
-		_, rerr := restore(errors.New("the agent's own session is refused after the reload"))
-		_ = reload(ctx, c)
-		return nil, rerr
+		reason := errors.New("the agent's own session is refused after the reload")
+		if ctx.Err() != nil {
+			reason = fmt.Errorf("the job was cut off before the agent's own session was checked: %w", ctx.Err())
+		}
+		return undo(reason, true)
 	}
 	_ = probe.Close()
 	if err := step(run, "probe"); err != nil {

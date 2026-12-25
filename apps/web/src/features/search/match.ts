@@ -1,6 +1,6 @@
 import type { SchemaObjectRef, TargetSummary } from '@exponetdb/sdk/operations'
 import { ULID } from '../../lib/navigation/links.ts'
-import { objectHref } from '../schema/search.ts'
+import { objectHref, rowsHref } from '../schema/search.ts'
 import { splitTargetPath, type TargetRoute } from '../target/params.ts'
 
 /**
@@ -194,6 +194,8 @@ export function objectHits(
   route: TargetRoute,
   objects: readonly SchemaObjectRef[],
   words: SchemaPlan['words'],
+  /** The person may read rows there: a table leads to them, everything else to its structure. */
+  rows: boolean,
 ): readonly ObjectHit[] {
   if (words === undefined) return []
   const slugs = slugsOf(route)
@@ -203,7 +205,8 @@ export function objectHits(
     if (!name.includes(words.name)) return []
     if (!words.all.every((word) => full.includes(word) || slugs.includes(word))) return []
     const inName = words.all.filter((word) => name.includes(word)).length
-    const href = objectHref(route, { kind: object.kind, key: object.key })
+    const key = { kind: object.kind, key: object.key }
+    const href = (rows ? rowsHref(route, key) : undefined) ?? objectHref(route, key)
     if (href === undefined) return []
     const order = KIND_ORDER.indexOf(object.kind)
     const kind = KIND_ORDER.length - (order === -1 ? KIND_ORDER.length : order)

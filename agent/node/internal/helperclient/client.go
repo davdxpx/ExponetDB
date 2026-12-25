@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"time"
 
@@ -24,6 +25,35 @@ type Client struct {
 // operation may or may not have run (an effect is then unknown).
 // The Control Plane recognizes this text at the start of an excerpt (excerptCause in packages/nodes).
 var ErrUnavailable = errors.New("helper unavailable")
+
+// readyLimit bounds Ready: starting the helper takes far less.
+const readyLimit = 10 * time.Second
+
+// Ready returns once the helper runs and takes requests. systemd starts it at
+// the first connection, but not while the agent is being stopped, because the
+// helper is ordered to stop after it. So the agent asks before it begins a
+// change that needs the helper. The connection carries no request, and a helper
+// of any version closes it. So does systemd while it stops the socket: the
+// agent is being stopped then too, and begins nothing.
+func (c *Client) Ready(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, readyLimit)
+	defer cancel()
+	var d net.Dialer
+	conn, err := d.DialContext(ctx, "unix", c.Socket)
+	if err != nil {
+		return errors.Join(ErrUnavailable, err)
+	}
+	defer conn.Close()
+	stop := context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Unix(1, 0)) })
+	defer stop()
+	if err := conn.(*net.UnixConn).CloseWrite(); err != nil {
+		return errors.Join(ErrUnavailable, err)
+	}
+	if n, err := conn.Read(make([]byte, 1)); n != 0 || !errors.Is(err, io.EOF) {
+		return errors.Join(ErrUnavailable, err)
+	}
+	return nil
+}
 
 // Call sends op with the job envelope and waits for the answer until ctx
 // ends. A refusal is a *helperproto.ErrorBody.

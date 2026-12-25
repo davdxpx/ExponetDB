@@ -555,7 +555,7 @@ export class TargetSession {
       await client.connect()
     } catch (error) {
       release?.()
-      await client.end().catch(() => undefined)
+      await closed(client)
       const mapped = mapDriverError(error, 'connect')
       if (mapped.code === 'TARGET_UNAVAILABLE' || mapped.code === 'TARGET_TLS_FAILED') {
         options.breaker?.breaker.failure(options.breaker.key, mapped.code)
@@ -605,7 +605,7 @@ export class TargetSession {
       }
     } catch (error) {
       release?.()
-      await client.end().catch(() => undefined)
+      await closed(client)
       const mapped = mapDriverError(error, 'query')
       // A guard that did not answer within the connect deadline: the path did not open.
       throw mapped.reason === 'query_timeout'
@@ -622,7 +622,7 @@ export class TargetSession {
       )
     } catch (error) {
       release?.()
-      await client.end().catch(() => undefined)
+      await closed(client)
       throw error instanceof TargetError ? error : mapDriverError(error, 'query')
     }
     const session = new TargetSession(client, spec, limits, facts, release)
@@ -1138,11 +1138,7 @@ export class TargetSession {
       if (this.#broken) {
         destroy(this.#client)
       } else {
-        await Promise.race([
-          this.#client.end(),
-          new Promise((resolve) => setTimeout(resolve, 2000).unref()),
-        ])
-        destroy(this.#client)
+        await closed(this.#client)
       }
     } finally {
       this.#release?.()
@@ -1206,6 +1202,29 @@ function sendCancel(
       })
     })
   })
+}
+
+/** How long a server may take to close a connection it was told to end. */
+const CLOSE_MS = 2000
+
+/**
+ * Ends a connection and never waits for the other side longer than {@link CLOSE_MS}: the driver
+ * waits for the server to close the socket, which a pooler, a proxy or a broken path may never do,
+ * also after it refused the connection. Our side is closed in any case, so none stays open.
+ */
+async function closed(client: pg.Client): Promise<void> {
+  let timer: NodeJS.Timeout | undefined
+  try {
+    await Promise.race([
+      client.end().catch(() => undefined),
+      new Promise((resolve) => {
+        timer = setTimeout(resolve, CLOSE_MS).unref()
+      }),
+    ])
+  } finally {
+    clearTimeout(timer)
+    destroy(client)
+  }
 }
 
 /** The connection's socket is closed without waiting for the server (after a deadline or on error). */

@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { createElement } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { axeViolations } from '../../../../packages/ui/test/support/axe.ts'
+import { relationSuffix } from '../../src/features/database-access/search.ts'
 import { objectHref, type SchemaSearch } from '../../src/features/schema/search.ts'
 import { parseSqlLink } from '../../src/features/sql/sql-model.ts'
 import {
@@ -279,6 +280,22 @@ describe('copying a name and a link', () => {
     expect(writeText).toHaveBeenCalledWith('"public"."a""; DROP TABLE x; --"')
   })
 
+  it('leads to the rows of a table on the data page, only for a person who may read data', async () => {
+    const w = world()
+    w.permissions = ['data.read']
+    mountBrowse(link(['public', 'orders']), w)
+    const rows = await within(await detail()).findByRole('link', { name: 'See its rows' })
+    const url = new URL(String(rows.getAttribute('href')), 'http://localhost')
+    expect(url.pathname).toBe('/t/shop/platform/staging/data')
+    expect(url.searchParams.get('object')).toBe('["table","public","orders"]')
+    cleanup()
+    const none = world()
+    none.permissions = []
+    mountBrowse(link(['public', 'orders']), none)
+    await within(await detail()).findByRole('button', { name: 'Copy link' })
+    expect(screen.queryByRole('link', { name: 'See its rows' })).toBeNull()
+  })
+
   it('copies a link to the object with its tab and sort, whole, with no name in the path', async () => {
     mountBrowse(
       link(['public', 'orders'], 'table', {
@@ -374,6 +391,11 @@ describe('Open in SQL, Query this table and Draft a change', () => {
     )
     mountBrowse(link(['public', 'v'], 'view'), w)
     let panel = await detail()
+    // A view is a way to the rows of its tables: who can use it is one step away.
+    expect(within(panel).getByRole('link', { name: 'Database access' })).toHaveAttribute(
+      'href',
+      `/t/shop/platform/staging${relationSuffix({ schema: 'public', name: 'v' })}`,
+    )
     const viewHref =
       within(panel)
         .getByRole('link', { name: 'Open definition in SQL editor' })

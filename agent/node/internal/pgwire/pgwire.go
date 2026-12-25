@@ -91,12 +91,31 @@ var sessionSettings = []string{"role=none", "local_preload_libraries=", `default
 	"default_transaction_read_only=off", "default_transaction_deferrable=off", "lock_timeout=0",
 	"idle_in_transaction_session_timeout=0", "idle_session_timeout=0", "row_security=on"}
 
+// fixedOptions: compiled SQL names its schemas; pg_catalog first, nothing
+// else. Literals are quoted for standard_conforming_strings, whatever the
+// cluster's configuration says.
+const fixedOptions = "-c search_path=pg_catalog -c standard_conforming_strings=on"
+
 // eventTriggersOff keeps every event trigger, login triggers included, from
 // running in the session. The setting exists since PostgreSQL 17.
 const eventTriggersOff = "event_triggers=off"
 
 // since17 are the settings PostgreSQL 16 does not know.
 var since17 = []string{eventTriggersOff, "transaction_timeout=0"}
+
+// SessionOptions are PGOPTIONS that give psql, which runs a fixed statement as a
+// superuser, the settings Connect begins a session with. The version may be one
+// that the node does not look after: PostgreSQL refuses a setting it does not know.
+func SessionOptions(major int) string {
+	own := slices.Clone(sessionSettings)
+	if major >= 17 {
+		own = append(own, since17...)
+	}
+	if major < 14 {
+		own = slices.DeleteFunc(own, func(s string) bool { return strings.HasPrefix(s, "idle_") })
+	}
+	return fixedOptions + " -c " + strings.Join(own, " -c ")
+}
 
 // ProgramSettings are PGOPTIONS for a PostgreSQL program (pg_dump) that takes
 // neither a role nor libraries from the database it connects to.
@@ -236,10 +255,7 @@ func (c *Conn) startup(own []string) error {
 		"application_name", "exponetdb-node",
 		"client_encoding", "UTF8",
 		"DateStyle", "ISO",
-		// Compiled SQL names its schemas; pg_catalog first, nothing else.
-		// Literals are quoted for standard_conforming_strings, whatever the
-		// cluster's configuration says.
-		"options", "-c search_path=pg_catalog -c standard_conforming_strings=on -c statement_timeout=" +
+		"options", fixedOptions + " -c statement_timeout=" +
 			strconv.FormatInt(c.o.StatementTimeout.Milliseconds(), 10) +
 			" -c " + strings.Join(own, " -c ") + extraSettings(c.o.Settings),
 	}
