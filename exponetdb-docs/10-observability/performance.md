@@ -406,7 +406,13 @@ Replication and backup sessions are never terminable (policy
   calls `pg_cancel_backend` / `pg_terminate_backend` only on a row it found.
   A signaled row is `applied`; no row is `not_applied` with `PLAN_STALE` and
   `outcome: not_matched` (gone, pid reused, another query, condition gone),
-  never a success. A privilege error is `PERMISSION_DENIED`; an error during
+  never a success. The signal has a deadline: the worker reads the target's
+  clock, then asks whether its lease lasts at least 10 more seconds (else
+  nothing is sent: `not_applied` with `CONTROL_PLANE_DEGRADED` and
+  `outcome: lease_short`), and the statement signals only when it starts
+  within 5 seconds of that clock (it runs for at most 5 more). A statement
+  that arrives later ends nothing: `not_applied` with `TARGET_UNAVAILABLE`
+  and `outcome: too_late`. A privilege error is `PERMISSION_DENIED`; an error during
   the statement is an unknown outcome. The kind audits `connections.cancel`
   / `connections.terminate` with pid, backend start, condition and outcome.
 - **Conditions** of a termination, as in the contract: `stalled` (the
@@ -417,8 +423,13 @@ Replication and backup sessions are never terminable (policy
   when the backend no longer runs that query (gone, not active, or another
   `query_start`), a termination when the backend with that pid and start is
   gone; still there is `failed`, unreadable is `error`. After a lost worker,
-  reconciliation says `not_applied` when nothing changed and `unknown`
-  otherwise (the change cannot be attributed).
+  reconciliation goes by the step `signal`, which the transaction of the lease
+  check records as started and the worker as finished with its outcome. Finished
+  as sent is `applied` (verification then reads the session). Started without a
+  known outcome is `unknown`: a session that still lives may have the signal and
+  not have acted on it yet. Not started, or finished as not sent, is
+  `not_applied` when nothing changed and `unknown` otherwise (the change cannot
+  be attributed).
 
 ## 6. Performance of ExponetDB's own diagnostics
 
