@@ -79,7 +79,7 @@ Rules:
 | `backup_repositories` (`bkr_`) | cluster, engine, engine version, location (bucket/path, provider), encryption key reference (never the key), lock retention, credentials reference, health (`ok`/`degraded`/`failed` + checked_at) |
 | `backup_policies` | cluster, schedule per kind (full, incremental/differential, logical), retention per kind and `archive_timeout` (all three are notes, see above), RPO/RTO objectives per environment, drill cadence |
 | `backups` (`bkp_`) | repository, engine label, kind, started/finished, LSN start/stop, timeline, size, PostgreSQL major, `system_identifier`, databases contained (logical), verification state + time, source operation |
-| `wal_coverage` | repository, timeline, earliest and latest archived LSN and time, gaps (**[DECIDED]** VC-005, 2026-11-02: the node lists the archive's segment names with `pgbackrest repo-ls`, since pgBackRest reports only the oldest and newest segment, and `backup.list@2` reports every gap with the segment before and after it (`@1`: `gapEnds` per archive id, the newest 64); a listing the node could not make keeps the gaps known before and adds an `unlisted` end at the newest segment, so nothing before it counts as continuous, also on a first listing, and `backup.verify` fails on it (VC-005 review: the listing may hold 64 MiB, about 600,000 segments, not the default 1 MiB; all gaps of `backup.list@2` are kept and a view names the newest 64 with `gapCount`; a log's missing last segment is found from the segment count per log, the smallest power of two above the highest segment number listed); `wal_gap` and `walContinuous` follow from them); **[DECIDED]** VC-062, 2026-11-02: the time the archive reaches is the archiver's `lastArchivedAt` from `wal.archive_status@1` when this repository holds the archiver's last segment in its current archive id (the highest database id; never an older major's archive id after a `stanza-upgrade`, whose WAL names restart) as its newest, or below it as a lower bound; never a segment it does not hold, another timeline or a future time, and `backup.catalog.refresh` reads `wal.archive_status@1` itself before it lists, so a refresh alone makes a point in time selectable; without a time a point-in-time selection is refused `archive_time_unknown` (run a refresh), never `no_backup_selectable`) |
+| `wal_coverage` | repository, timeline, earliest and latest archived LSN and time, gaps (**[DECIDED]** VC-005, 2026-11-02: the node lists the archive's segment names with `pgbackrest repo-ls`, since pgBackRest reports only the oldest and newest segment, and `backup.list@2` reports every gap with the segment before and after it (`@1`: `gapEnds` per archive id, the newest 64); a listing the node could not make keeps the gaps known before and adds an `unlisted` end at the newest segment, so nothing before it counts as continuous, also on a first listing, and `backup.verify` fails on it (VC-005 review: the listing may hold 64 MiB, about 600,000 segments, not the default 1 MiB; all gaps of `backup.list@2` are kept and a view names the newest 64 with `gapCount`; a log's missing last segment is found from the segment count per log, the smallest power of two above the highest segment number listed); `wal_gap` and `walContinuous` follow from them); **[DECIDED]** VC-062, 2026-11-02: the time the archive reaches is the archiver's `lastArchivedAt` from `wal.archive_status` when this repository holds the archiver's last segment in its current archive id (the highest database id; never an older major's archive id after a `stanza-upgrade`, whose WAL names restart) as its newest, or below it as a lower bound; never a segment it does not hold, another timeline or a future time, and `backup.catalog.refresh` reads `wal.archive_status` itself before it lists, so a refresh alone makes a point in time selectable; without a time a point-in-time selection is refused `archive_time_unknown` (run a refresh), never `no_backup_selectable`) |
 | `restores` (`rst_`) | source (backup or point in time), destination, purpose (`drill`, `recovery`, `clone`), plan, timings per phase, verification results, disposal |
 
 The mirror is refreshed by `backup.list` after every backup job and on a
@@ -168,8 +168,9 @@ segment for all of them, and the node lists every gap inside a timeline, so:
 **[DECIDED]** (2026-12-23) The state separates what is wrong from what nobody has proven yet:
 
 - A proof that is missing makes the cluster `unproven`, never `at_risk`, and never hides:
-  `lock_not_proven`, `subkey_check_missing`, `wal_continuity_unproven`, and a drill that is
-  missing or overdue. The Web App and the CLI list the first three apart, as "not proven yet".
+  `lock_not_proven`, `subkey_check_missing`, `wal_continuity_unproven`, `wal_archive_unknown`,
+  and a drill that is missing or overdue. The Web App and the CLI list the first four apart, as
+  "not proven yet".
 - Something known to be wrong makes it `at_risk`: `lock_ineffective` (the repository was
   declared without a lock and no check made since the adoption passed, or a recorded check could delete or overwrite an object), `subkeys_weak` (a recorded
   check found a weak sub-key or could not be made), an engine below the floor, a gap in the WAL and the others.
@@ -178,6 +179,16 @@ segment for all of them, and the node lists every gap inside a timeline, so:
   list, that is when it cuts off something that can be restored. WAL missing from before every
   backup is needed by none. When the engine did not say where a backup starts, every gap
   counts.
+- `wal_archive_stalled`: files wait for the archive and none leaves, and PostgreSQL counts no
+  failure ([health.md §3.1](../10-observability/health.md#31-archiving-that-stands-still)). It
+  comes from the health samples of the cluster's databases or from the agent
+  (`wal.archive_status@2`), whichever looked last: both ask the server the same. It counts like
+  `wal_archive_failing`, and is replaced by it as soon as a failed attempt is counted.
+- `wal_archive_unknown`: no answer of the last three minutes says whether files leave (no
+  database of the cluster is watched, the read is not permitted or timed out, or the server that
+  is watched does not archive, such as a standby), and the agent, asked within the last 10
+  minutes, neither knows the waiting files (one without `wal.archive_status@2` never does) nor
+  names a file archived in that time.
 - `wal_continuity_unproven` stays while the recovery point rests on the archive. The
   archive is listed by name, and the check of one backup reads that backup's own WAL only: a
   damaged segment between two backups passes it (seen with pgBackRest 2.60). **[PLANNED]** A
@@ -216,7 +227,7 @@ task `backups.catalog_refresh` (every 5 minutes) plans and accepts one refresh a
 actor (`system:worker`) for every cluster with a repository that is neither retired nor
 `external`, unless a refresh of that cluster is already open (a per-cluster lock and the open
 operation are checked first). The kind is `low` and read-only on the host (the engine's own
-catalog command, `wal.archive_status@1` and `backup.list`), so it needs no approval on any
+catalog command, `wal.archive_status` and `backup.list`), so it needs no approval on any
 tier; it runs through the worker's dispatch re-check like a person's refresh. A cluster whose
 node is offline or lacks the capability is skipped with the warning
 `backups.system_refresh_unreachable` and tried again on the next pass; any other failure

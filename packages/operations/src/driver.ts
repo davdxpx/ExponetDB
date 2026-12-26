@@ -147,7 +147,10 @@ export async function withLease<T>(
     clearTimeout(end)
     controller.abort()
   }
-  const armed = () => setTimeout(giveUp, Math.max(0, heldUntil - renewMs - performance.now()))
+  // Never more than a third of the lease: a renewal interval as long as the lease must not end it
+  // at once.
+  const margin = Math.min(renewMs, leaseMs / 3)
+  const armed = () => setTimeout(giveUp, Math.max(0, heldUntil - margin - performance.now()))
   let end = armed()
   const timer = setInterval(() => {
     const attempt = performance.now()
@@ -386,6 +389,9 @@ async function drive(
               deadlineMs,
             )
             if (checked === DEADLINE) throw new StartDeadline()
+            // Giving up the lease stops the check: what it then reports is no finding about the
+            // target. Nothing has run, so this is a failed start, tried again.
+            if (leaseSignal.aborted) throw new OperationError('operation_lease_lost')
             let found = checked
             if (found.length === 0 && options.admit !== undefined) {
               found = await options.admit(sp, plan, operation)
