@@ -35,8 +35,8 @@ import {
   cutLockName,
   type LockSeverity,
   mergeProceduralReasons,
+  outranks,
   proceduralReasons,
-  SEVERITY_ORDER,
   type StoredCodeCatalog,
   worstSeverity,
 } from '@exponetdb/postgres/parser'
@@ -356,7 +356,8 @@ function followEvidence(
 }
 
 /**
- * The first lock of the plan with the plan's lock severity (round-2 UXT-5 N8), counted like the
+ * The strongest lock mode of the plan with the plan's lock severity (round-2 UXT-5 N8), the first
+ * of equal ones, counted like the
  * severity: a lock on a table the same transaction created is left out. Null when none.
  */
 function lockBehind(
@@ -364,14 +365,16 @@ function lockBehind(
   report: LintReport,
   severity: LockSeverity,
 ): NonNullable<MigrationFacts['lockDetail']> | null {
+  let found: (NonNullable<MigrationFacts['lockDetail']> & { severity: LockSeverity }) | null = null
   for (const [i, r] of order.entries()) {
     const statements = report.bundles[i]?.statements ?? []
     const path = searchPathOf(r)
     for (const s of statements) {
       for (const l of s.locks) {
         if (r.transactional && onNewTable(statements, path, s.index, l)) continue
-        if (l.severity !== severity) continue
-        return {
+        if (l.severity !== severity || (found !== null && !outranks(l, found))) continue
+        found = {
+          severity,
           migrationId: r.migrationId,
           statement: s.index + 1,
           mode: l.mode,
@@ -381,13 +384,15 @@ function lockBehind(
       }
     }
   }
-  return null
+  if (found === null) return null
+  const { severity: _, ...detail } = found
+  return detail
 }
 
 /**
  * The strongest lock of the plan whether it counts or not (round-2 UXT-1 N-07): with
  * `onNewTable` when it is on a table the same transaction created, so a reader sees why the
- * counted severity can be lower than a statement's lock. The first of equal severity wins.
+ * counted severity can be lower than a statement's lock. Of equal severity the stronger mode wins, then the first.
  */
 function strongestLockOf(order: readonly StoredRevision[], report: LintReport) {
   let best: {
@@ -398,13 +403,12 @@ function strongestLockOf(order: readonly StoredRevision[], report: LintReport) {
     on: string
     onNewTable: boolean
   } | null = null
-  const rank = (s: LockSeverity) => SEVERITY_ORDER.indexOf(s)
   for (const [i, r] of order.entries()) {
     const statements = report.bundles[i]?.statements ?? []
     const path = searchPathOf(r)
     for (const s of statements) {
       for (const l of s.locks) {
-        if (best !== null && rank(l.severity) <= rank(best.severity)) continue
+        if (best !== null && !outranks(l, best)) continue
         best = {
           migrationId: r.migrationId,
           statement: s.index + 1,

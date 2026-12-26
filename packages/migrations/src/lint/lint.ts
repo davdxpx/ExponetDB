@@ -29,7 +29,7 @@ import {
   validateBundle,
 } from '../format/index.ts'
 import { buildGraph, type MigrationGraph } from '../graph/index.ts'
-import { LinkedLocks, uncertain } from './linked-locks.ts'
+import { keepsWritersOut, LinkedLocks, uncertain } from './linked-locks.ts'
 import { plain } from './live-tables.ts'
 import { LINT_RULES, type LintLevel, type LintRule, type LintRuleId } from './rules.ts'
 
@@ -679,8 +679,8 @@ export function lintBundles(inputs: readonly BundleInput[], ctx: LintContext): L
     for (const c of finalCreated) createdInRequest.add(c)
     const transactional = m.execution.transactional
     const autocommit = statements.filter((s) => s.autocommitOnly)
-    // Tables whose ACCESS EXCLUSIVE or SHARE ROW EXCLUSIVE lock an earlier statement of this
-    // transactional bundle holds until COMMIT (VC-032), with the statement that took it.
+    // Tables an earlier statement of this bundle locked against writers (`keepsWritersOut`): a
+    // transactional bundle holds that until COMMIT (VC-032), with the statement that took it.
     const heldLocks = new Map<string, number>()
     for (const s of statements) {
       if (s.forbidden !== null) {
@@ -802,7 +802,7 @@ export function lintBundles(inputs: readonly BundleInput[], ctx: LintContext): L
           )
         }
         for (const l of s.locks) {
-          if (l.mode !== 'ACCESS EXCLUSIVE' && l.mode !== 'SHARE ROW EXCLUSIVE') continue
+          if (!keepsWritersOut(s, l.mode)) continue
           const on = lockedRelation(l.on)
           if (on === null) continue
           const held = key(on.schema ?? searchPath[0] ?? null, on.name)

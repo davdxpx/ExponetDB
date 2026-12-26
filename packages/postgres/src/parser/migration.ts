@@ -1057,6 +1057,18 @@ function setsViewSecurity(options: unknown): boolean {
   )
 }
 
+/**
+ * Storage parameters PostgreSQL 16 to 18 changes under SHARE UPDATE EXCLUSIVE (`reloptions.c`):
+ * they apply to later writes, plans and vacuums only. Any other one keeps ACCESS EXCLUSIVE.
+ */
+const GENTLE_PARAMETERS =
+  /^(fillfactor|deduplicate_items|parallel_workers|toast_tuple_target|vacuum_index_cleanup|vacuum_truncate|vacuum_max_eager_freeze_failure_rate|log_autovacuum_min_duration|autovacuum_(enabled|(vacuum|analyze)_(threshold|scale_factor)|vacuum_(max_threshold|insert_threshold|insert_scale_factor|cost_delay|cost_limit)|(multixact_)?freeze_(min_age|max_age|table_age)))$/
+
+const gentleParameters = (options: unknown): boolean => {
+  const names = list(options).map((o) => str(nodeType(o)?.body['defname']) ?? '')
+  return names.length > 0 && names.every((n) => GENTLE_PARAMETERS.test(n))
+}
+
 export const LOCK_ORDER: readonly LockMode[] = [
   'ACCESS SHARE',
   'ROW SHARE',
@@ -1651,14 +1663,21 @@ function alterTable(d: Draft, body: JsonNode): void {
       case 'AT_ReplicaIdentity':
       case 'AT_ClusterOn':
       case 'AT_DropCluster':
-        if (
-          setsViewSecurity(
-            cmd.body['def'] === undefined ? [] : obj(obj(cmd.body['def'])['List'])['items'],
-          )
-        ) {
-          d.details.viewSecurity = true
+        {
+          const options =
+            cmd.body['def'] === undefined ? [] : obj(obj(cmd.body['def'])['List'])['items']
+          if (setsViewSecurity(options)) d.details.viewSecurity = true
+          // Neither readers nor writers wait for these.
+          const relation = sub === 'AT_SetRelOptions' || sub === 'AT_ResetRelOptions'
+          if (
+            relation
+              ? gentleParameters(options)
+              : sub !== 'AT_SetStorage' && sub !== 'AT_ReplicaIdentity'
+          ) {
+            // The severity stays `high`: it decides about an approval (D-20).
+            lock = 'SHARE UPDATE EXCLUSIVE'
+          }
         }
-        lock = sub === 'AT_SetStatistics' ? 'SHARE UPDATE EXCLUSIVE' : 'ACCESS EXCLUSIVE'
         d.compatibility.push('additive')
         d.underivedParts = true
         break
@@ -3514,13 +3533,15 @@ function classify(
       d.underivedParts = true
       return d
     }
-    case 'LockStmt':
+    case 'LockStmt': {
       d.kind = 'LOCK'
+      // The parser numbers the modes from 1; an unknown number counts as the strongest.
+      const mode = LOCK_ORDER[Number(body['mode']) - 1] ?? 'ACCESS EXCLUSIVE'
       for (const r of list(body['relations'])) {
         const rel = rangeVar(r)
         if (rel !== null) {
           d.locks.push({
-            mode: 'ACCESS EXCLUSIVE',
+            mode,
             on: lockName(rel),
             duration: 'query',
             severity: 'high',
@@ -3530,6 +3551,7 @@ function classify(
       d.compatibility.push('additive')
       d.underivedParts = true
       return d
+    }
     case 'AlterObjectSchemaStmt': {
       // ALTER TABLE … SET SCHEMA moves the relation under a new name and takes ACCESS EXCLUSIVE
       // like every ALTER TABLE (review REV-MIG round 3, R3-2); other object kinds as before.
@@ -3834,6 +3856,16 @@ export function mostSevere(classes: readonly CompatibilityClass[]): Compatibilit
     if (i > worst) worst = i
   }
   return COMPATIBILITY_ORDER[worst] as CompatibilityClass
+}
+
+/** Whether lock `a` tells more about a plan than `b`: the severity first, then the mode. */
+export function outranks(
+  a: { readonly severity: LockSeverity; readonly mode: string },
+  b: { readonly severity: LockSeverity; readonly mode: string },
+): boolean {
+  const by = SEVERITY_ORDER.indexOf(a.severity) - SEVERITY_ORDER.indexOf(b.severity)
+  const mode = (m: string) => (LOCK_ORDER as readonly string[]).indexOf(m)
+  return by === 0 ? mode(a.mode) > mode(b.mode) : by > 0
 }
 
 /** The most severe lock severity of a list. */

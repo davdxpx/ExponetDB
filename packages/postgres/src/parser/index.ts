@@ -78,6 +78,7 @@ export {
   mostSevere,
   type ObjectKind,
   type ObjectRef,
+  outranks,
   type PlanCode,
   planCode,
   SEVERITY_ORDER,
