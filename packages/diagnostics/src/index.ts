@@ -55,6 +55,7 @@ export {
   type SessionBinding,
   type SessionFacts,
   sessionBindings,
+  signalDeadline,
   signalSession,
   TERMINATE_CONDITIONS,
   TERMINATE_KIND,
